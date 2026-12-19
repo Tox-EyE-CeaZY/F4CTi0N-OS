@@ -5,7 +5,8 @@ on:
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
   schedule:
-    - cron: "0 6 * * *"   # pick up base (Bazzite/Fedora) security updates daily
+    - cron: "17 */6 * * *"   # every 6 h: rebuild only if Bazzite's base image changed (see "check")
+    - cron: "0 6 * * *"      # plus one unconditional daily rebuild (picks up our own deps/security rpms)
   workflow_dispatch:
 
 
@@ -14,7 +15,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    # Skip the 6-hourly schedule when neither Bazzite base image changed since our last build.
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.c.outputs.build }}
+      digests: ${{ steps.c.outputs.digests }}
+    steps:
+      - id: c
+        run: |
+          kde=$(skopeo inspect --format '{{.Digest}}' docker://ghcr.io/ublue-os/bazzite:stable)
+          gnome=$(skopeo inspect --format '{{.Digest}}' docker://ghcr.io/ublue-os/bazzite-gnome:stable)
+          digests="$kde,$gnome"
+          echo "digests=$digests" >> "$GITHUB_OUTPUT"
+          build=true
+          if [ "${{ github.event_name }}" = schedule ] && [ "${{ github.event.schedule }}" != "0 6 * * *" ]; then
+            owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')
+            name=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')
+            last=$(skopeo inspect --format '{{index .Labels "io.faction.base-digests"}}' "docker://ghcr.io/$owner/$name:stable" 2>/dev/null || true)
+            [ "$last" = "$digests" ] && build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "base digests: $digests (build=$build)"
+
   test:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +52,7 @@ jobs:
         env: { QT_QPA_PLATFORM: offscreen }
 
   build:
-    needs: test
+    needs: [check, test]
     runs-on: ubuntu-24.04
     permissions: { contents: read, packages: write, id-token: write }
     strategy:
@@ -70,6 +96,7 @@ jobs:
             --build-arg FACTION_VERSION=${{ steps.v.outputs.version }} \
             --build-arg BASE_IMAGE=${{ matrix.base }} \
             --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label io.faction.base-digests=${{ needs.check.outputs.digests }} \
             --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
             -t "$REGISTRY/$IMAGE:stable" -t "$REGISTRY/$IMAGE:${{ steps.v.outputs.version }}" .
       - name: Push
