@@ -29,8 +29,12 @@ async def serve(component: str, interface_obj) -> MessageBus:
     return bus
 
 
-async def proxy(component: str, bus: MessageBus | None = None):
-    """Interface proxy for another component; opens the right bus if none given."""
+async def proxy(a, b=None):
+    """Interface proxy for another component.
+
+    proxy("Media") opens the right bus; proxy(bus, "Media") reuses an open one.
+    """
+    bus, component = (b, a) if isinstance(a, str) else (a, b)
     bus = bus or await connect(component)
     name, path = names(component)
     intro = await bus.introspect(name, path)
