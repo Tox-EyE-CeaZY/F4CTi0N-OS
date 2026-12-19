@@ -175,10 +175,12 @@ class Media(QObject):
     itemsChanged = Signal()
     filterChanged = Signal()
     toast = Signal(str, str, str)
+    problem = Signal(str, str)            # title, body: USB drive failed to mount / opened read-only
 
     def __init__(self, bus, parent=None):
         super().__init__(parent)
         self.bus = bus
+        self._problems = set()
         self._volumes, self._items, self._recent = [], [], []
         self._kind, self._volume = "all", ""
         bus.factionSignal.connect(self._on_signal)
@@ -245,7 +247,20 @@ class Media(QObject):
                 vol = {}
             self.toast.emit("USB drive connected", f"{vol.get('label', 'Drive')} — finding media…", "usb")
             self.refresh()
+        elif member == "VolumeProblem":
+            try:
+                p = json.loads(args[0])
+            except (ValueError, IndexError, TypeError):
+                return
+            key = (p.get("volume_id", ""), p.get("kind", ""))
+            if key in self._problems:
+                return
+            self._problems.add(key)
+            self.problem.emit(p.get("title") or "Drive problem", p.get("body") or "")
+            self.refresh()
         elif member == "VolumeRemoved":
+            if args:
+                self._problems = {k for k in self._problems if k[0] != args[0]}
             self.refresh()
         elif member == "ScanFinished":
             try:
@@ -910,6 +925,8 @@ class Shell(QObject):
         self.network = Network(bus, use_mock, self)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes):
             o.toast.connect(self.toast)
+        self.media.problem.connect(lambda t, b: self.prompts.ask(
+            json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
         self.network.message.connect(lambda m: self.toast.emit("Network", m, "wifi"))
         self._jf_rows: list = []
         self._games: list = []

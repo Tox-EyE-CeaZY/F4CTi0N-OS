@@ -15,7 +15,7 @@ FocusScope {
         width: 420; height: parent.height - y - 60
         spacing: 10
         model: [{id: "", label: "Everything", icon: "folder"}].concat(Media.volumes.map(function (v) {
-            return {id: v.id, label: v.label, icon: v.removable ? "usb" : "download", removable: v.removable} }))
+            return {id: v.id, label: v.label, icon: v.removable ? "usb" : "download", removable: v.removable, readOnly: !!v.read_only} }))
         focus: true
         keyNavigationEnabled: true
         delegate: FocusScope {
@@ -29,8 +29,12 @@ FocusScope {
                 x: 22; anchors.verticalCenter: parent.verticalCenter; spacing: 16
                 Icon { name: modelData.icon; size: 34; anchors.verticalCenter: parent.verticalCenter
                        dark: parent.parent.activeFocus }
-                Text { text: modelData.label; anchors.verticalCenter: parent.verticalCenter; width: 300; elide: Text.ElideRight
+                Text { text: modelData.label; anchors.verticalCenter: parent.verticalCenter; width: modelData.readOnly ? 190 : 300; elide: Text.ElideRight
                        color: parent.parent.activeFocus ? "#0b0f1d" : Theme.text; font.family: Theme.font; font.pixelSize: Theme.body; font.weight: Font.Medium }
+                Rectangle { visible: !!modelData.readOnly; anchors.verticalCenter: parent.verticalCenter; width: 100; height: 34; radius: 17
+                            color: parent.parent.activeFocus ? "#f4d27a" : Qt.rgba(0.98, 0.75, 0.14, 0.25)
+                    Text { anchors.centerIn: parent; text: "Read-only"; font.family: Theme.font; font.pixelSize: 19; font.weight: Font.DemiBold
+                           color: parent.parent.parent.activeFocus ? "#3a2a00" : Theme.warn } }
             }
             Keys.onPressed: (e) => {
                 if (Theme.isSelect(e.key)) { Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }

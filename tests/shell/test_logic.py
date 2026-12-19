@@ -271,3 +271,18 @@ def test_remap_load_and_unbound(qapp, tmp_path):
     sh.bus.factionSignal.emit("Input", "Unbound", ["bt:xbox", "BTN_TL"])
     spin(qapp)
     assert seen and seen[0][0] == "bt:xbox"
+
+
+def test_volume_problem_notice_and_badge(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    shown = []
+    sh.prompts.currentChanged.connect(lambda: shown.append(dict(sh.prompts.current)))
+    p = {"kind": "ntfs_dirty", "title": "Drive opened read-only", "body": "Shut Windows down fully.",
+         "volume_id": "usb-windows", "label": "WINDOWS_USB", "fstype": "ntfs"}
+    sh.bus.factionSignal.emit("Media", "VolumeProblem", [json.dumps(p)])
+    sh.bus.factionSignal.emit("Media", "VolumeProblem", [json.dumps(p)])     # same problem: one notice
+    assert spin(qapp, until=lambda: shown)
+    assert shown[0]["title"] == "Drive opened read-only" and shown[0]["options"] == ["Close"]
+    assert len(sh.prompts._queue) == 0
+    sh.media.refresh()
+    assert spin(qapp, until=lambda: any(v.get("read_only") for v in sh.media.volumes))

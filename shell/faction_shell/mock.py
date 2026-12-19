@@ -166,6 +166,8 @@ class Media(MockService):
     component = "Media"
     VOLS = [
         {"id": "usb-sandisk", "label": "SanDisk 64GB", "mount": "/run/media/tv/SANDISK", "size": 64_000_000_000, "removable": True},
+        {"id": "usb-windows", "label": "WINDOWS_USB", "mount": "/run/media/tv/WINDOWS_USB", "size": 500_000_000_000,
+         "removable": True, "read_only": True, "fstype": "ntfs"},
         {"id": "downloads", "label": "Downloads", "mount": "~/Downloads", "size": 0, "removable": False},
     ]
 
