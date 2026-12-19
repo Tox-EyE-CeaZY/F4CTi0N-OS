@@ -23,6 +23,16 @@ keys on the uinput device **"F4CTi0N Remote"** (docs/REMOTE-API.md), plus `org.f
 scancode so remotes without a kernel keymap work. Saved to `/var/lib/faction/remotes/<device id>.json`
 (device-wide, USERS.md). `ResetDevice` drops it. 20 s timeout. Actions may be `launch:<app id>` for app buttons.
 
+## Mode switcher and remapping
+- `Action("mode_switch", device_id)` = open the F4CTi0N / Steam / Desktop switcher; `switch:tv|steam|desktop` jump directly;
+  `quick_menu`, `launch:<app id>`, `none` also exist. These are signal-only (no key reaches the focused app), on the system
+  bus, so they work while Steam or the desktop has focus. Whoever owns the session (integration thread) listens and acts.
+- Defaults: onn **Input** button (KEY_TV / SWITCHVIDEOMODE / AUX / VIDEO / SCREEN, name unconfirmed until tested on a real remote),
+  hold Guide on a gamepad, hold the TV button on the Siri Remote.
+- Remap UI: `ListActions()` (catalog incl. system actions; UI adds `launch:<id>` per app), `Bindings(device_id)`,
+  `StartLearn(any action, device_id)`; pressing an unbound button raises `Unbound(device_id, code)` so the shell can offer to program it.
+  Any button on any device can be bound to any action, or to `none`.
+
 ## Integration needed (files outside this workstream)
 - RPM deps: `python3-evdev python3-pyudev python3-dbus-fast` (pyudev optional; fallback is a 2 s /dev/input rescan).
 - System unit `faction-inputd.service`: `User=faction`, `SupplementaryGroups=input`, `ExecStart=/usr/bin/python3 -m faction.input`,

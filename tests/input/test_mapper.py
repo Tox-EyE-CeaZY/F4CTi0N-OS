@@ -2,7 +2,7 @@ from faction.input.classify import classify
 from faction.input.events import Button, Click, Ev, Key, Pointer, Scroll, Swipe
 from faction.input.mapper import Mapper
 from faction.input import siri
-import input_fakes as fakes
+import fakes
 
 
 def mk(store, info):
@@ -21,7 +21,9 @@ def test_xbox_buttons_and_raw(store):
     m = mk(store, fakes.xbox())
     assert run(m, fakes.key("BTN_SOUTH", 1)) == [Button("a"), Key("select", 1)]
     assert run(m, fakes.key("BTN_SOUTH", 0)) == [Key("select", 0)]
-    assert run(m, fakes.key("BTN_MODE", 1)) == [Button("guide"), Key("home", 1)]
+    # Guide has a hold rule (hold = mode switcher), so a tap emits home on release
+    assert run(m, fakes.key("BTN_MODE", 1), 0.0) == [Button("guide")]
+    assert run(m, fakes.key("BTN_MODE", 0), 0.1) == [Key("home", 1), Key("home", 0)]
     assert run(m, fakes.key("BTN_WEST", 1))[0] == Button("x")
     assert run(m, fakes.key("BTN_SOUTH", 2)) == []          # kernel repeat ignored
 

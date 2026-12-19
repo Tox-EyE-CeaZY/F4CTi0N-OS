@@ -45,7 +45,11 @@
     "KEY_VOICECOMMAND": "search",
     "KEY_ASSISTANT": "search",
     "KEY_FIND": "search",
-    "KEY_KEYBOARD": "keyboard"
+    "KEY_KEYBOARD": "keyboard",
+    "KEY_SWITCHVIDEOMODE": "mode_switch",
+    "KEY_AUX": "mode_switch",
+    "KEY_VIDEO": "mode_switch",
+    "KEY_SCREEN": "mode_switch"
   },
   "hold": {},
   "touch": {

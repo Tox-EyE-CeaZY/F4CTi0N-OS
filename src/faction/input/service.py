@@ -2,7 +2,7 @@
 
 Beyond IPC.md (additive): signal Button(button, device_id) for gamepads (a b x y lb rb up down
 left right guide start select; press only, emitted in every mode). Methods InjectKey(s)->b, InjectClick(s)/InjectButton(s) (left|right|middle), InjectScroll(ii), Mode()->s,
-ReloadProfiles(). Action strings may also be "swipe:<dir>" and "launch:<app id>".
+ReloadProfiles(), ListActions()->s, Bindings(device_id)->s. Action strings may also be "swipe:<dir>" and "launch:<app id>".
 Every Action carries the stable device_id, so the greeter can sign in the profile linked to the
 controller whose Guide button was pressed (USERS.md §3).
 """
@@ -82,6 +82,15 @@ class InputInterface(ServiceInterface):
         self.core.inject_scroll(dx, dy)
 
     @method()
+    def ListActions(self) -> "s":
+        from .core import action_catalog
+        return json.dumps(action_catalog())
+
+    @method()
+    def Bindings(self, device_id: "s") -> "s":
+        return json.dumps(self.core.bindings(device_id))
+
+    @method()
     def ReloadProfiles(self):
         self.core.reload_profiles()
 
@@ -93,6 +102,11 @@ class InputInterface(ServiceInterface):
     @signal()
     def Button(self, button, device_id) -> "ss":
         return [button, device_id]
+
+    @signal()
+    def Unbound(self, device_id, code) -> "ss":
+        """A button with no binding was pressed; shell may offer to program it (StartLearn)."""
+        return [device_id, code]
 
     @signal()
     def DevicesChanged(self, devices_json) -> "s":

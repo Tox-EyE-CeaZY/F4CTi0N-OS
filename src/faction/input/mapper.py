@@ -301,6 +301,9 @@ class Mapper:
             self._last_poll = None
         return out
 
+    def has_hold(self, ev_code: str) -> bool:
+        return ev_code in self._hold
+
     def forget(self, ev_code: str) -> None:
         """Learn mode consumed this press: its release must not emit anything."""
         if ev_code:

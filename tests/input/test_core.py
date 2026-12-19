@@ -3,7 +3,7 @@ import json
 from faction.input.core import InputCore
 from faction.input.emitter import RecordingEmitter, char_to_key
 from faction.input.events import Ev
-import input_fakes as fakes
+import fakes
 
 
 class FakeHandle:
@@ -58,7 +58,8 @@ def test_gamepad_emits_keys_and_passthrough_releases_grab(store):
     feed(core, pad, fakes.key("BTN_SOUTH", 1))
     assert em.log == []                              # game reads the pad directly
     feed(core, pad, fakes.key("BTN_MODE", 1))
-    assert em.log == [("key", "KEY_HOMEPAGE", 1)]    # but Guide still brings TV home
+    feed(core, pad, fakes.key("BTN_MODE", 0))
+    assert em.log == [("key", "KEY_HOMEPAGE", 1), ("key", "KEY_HOMEPAGE", 0)]   # Guide still brings TV home
     core.set_mode("dpad")
     assert h.grabbed
 
@@ -145,3 +146,65 @@ def test_phone_control_chars_and_keys(store):
     assert em.log[-1] == ("key", "BTN_MIDDLE", 0)
     core.inject_scroll(0, -2)
     assert em.log[-1] == ("rel", 0, 0, -2, 0)
+
+
+def test_mode_switcher_on_onn_input_button(store):
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_TV", 1))
+    feed(core, onn, fakes.key("KEY_TV", 0))
+    assert ("Action", "mode_switch", onn.id) in sigs
+    assert em.log == []                      # signal only: no stray key reaches Steam/desktop
+
+
+def test_guide_hold_opens_mode_switcher_tap_is_home(store):
+    t = [0.0]
+    sigs = []
+    em = RecordingEmitter()
+    core = InputCore(em, store, signal=lambda *a: sigs.append(a), clock=lambda: t[0])
+    pad = core.add_device(fakes.xbox(), FakeHandle())
+    core.handle(pad.id, Ev("EV_KEY", "BTN_MODE", 1))
+    t[0] = 0.8
+    core.poll()
+    core.handle(pad.id, Ev("EV_KEY", "BTN_MODE", 0))
+    assert ("Action", "mode_switch", pad.id) in sigs
+    assert not any(s == ("Action", "home", pad.id) for s in sigs)
+    core.handle(pad.id, Ev("EV_KEY", "BTN_MODE", 1))
+    core.handle(pad.id, Ev("EV_KEY", "BTN_MODE", 0))
+    assert ("Action", "home", pad.id) in sigs
+
+
+def test_remap_any_button_to_any_system_action(store):
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    for act in ("switch:steam", "switch:desktop", "switch:tv", "mode_switch", "quick_menu",
+                "launch:org.jellyfin", "mute"):
+        assert core.start_learn(act, onn.id), act
+        feed(core, onn, fakes.key("KEY_MUTE", 1))
+        feed(core, onn, fakes.key("KEY_MUTE", 0))
+        assert sigs[-1] == ("Learned", act, onn.id, "KEY_MUTE")
+    assert not core.start_learn("launch:", onn.id) and not core.start_learn("bogus", onn.id)
+    feed(core, onn, fakes.key("KEY_MUTE", 1))
+    # a learned system action never leaks a key
+    core.start_learn("switch:steam", onn.id)
+    feed(core, onn, fakes.key("KEY_MUTE", 1)); feed(core, onn, fakes.key("KEY_MUTE", 0))
+    em.log.clear()
+    feed(core, onn, fakes.key("KEY_MUTE", 1)); feed(core, onn, fakes.key("KEY_MUTE", 0))
+    assert em.log == [] and ("Action", "switch:steam", onn.id) in sigs
+    # unbinding
+    core.start_learn("none", onn.id)
+    feed(core, onn, fakes.key("KEY_MUTE", 1)); feed(core, onn, fakes.key("KEY_MUTE", 0))
+    em.log.clear()
+    feed(core, onn, fakes.key("KEY_MUTE", 1))
+    assert em.log == []
+    assert core.bindings(onn.id)["learned"]["keys"]["KEY_MUTE"] is None
+
+
+def test_unbound_button_raises_signal_and_catalog(store):
+    from faction.input.core import action_catalog
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_PROG3", 1))
+    assert ("Unbound", onn.id, "KEY_PROG3") in sigs
+    names = {a["action"] for a in action_catalog()}
+    assert {"mode_switch", "switch:steam", "switch:desktop", "switch:tv", "select", "mute", "none"} <= names

@@ -17,7 +17,8 @@ Profile schema (all sections optional):
   "pointer":   {"move": "left", "scroll": "right"},        # sticks (or "touch") used in pointer mode
   "grab": true
 }
-Actions: docs/REMOTE-API.md list, plus "launch:<app id>" (signal only, for app buttons).
+Actions: docs/REMOTE-API.md list, plus signal-only system actions (core.SYSTEM_ACTIONS):
+"mode_switch", "switch:tv|steam|desktop", "quick_menu", "launch:<app id>"; null/"none" unbinds.
 The learned bindings file has the same keys/scancodes/hold
 sections and is layered on top of the matched profile.
 """
@@ -147,7 +148,7 @@ class ProfileStore:
             sec, key = "scancodes", normalize_scan(code[5:])
         else:
             sec, key = "keys", code
-        data.setdefault(sec, {})[key] = action
+        data.setdefault(sec, {})[key] = None if action == "none" else action
         self._write(device_id, data)
 
     def reset(self, device_id: str) -> None:

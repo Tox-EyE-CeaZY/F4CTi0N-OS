@@ -17,6 +17,35 @@ from .profiles import ProfileStore
 
 log = logging.getLogger(__name__)
 
+# System actions beyond common.actions.ACTIONS. They have no standard key, so they are delivered
+# only as Action signals (system bus), which the shell/greeter/session see even while Steam or the
+# desktop has focus. "none" unbinds a button.
+SYSTEM_ACTIONS = ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu", "none")
+SIGNAL_ONLY_PREFIXES = ("launch:", "switch:")
+SIGNAL_ONLY = {"mode_switch", "quick_menu"}
+
+
+def valid_action(action: str) -> bool:
+    return (action in ACTIONS or action in SYSTEM_ACTIONS
+            or (action.startswith("launch:") and len(action) > 7))
+
+
+def signal_only(action: str) -> bool:
+    return action in SIGNAL_ONLY or action.startswith(SIGNAL_ONLY_PREFIXES)
+
+
+def action_catalog() -> list[dict[str, str]]:
+    """What the remap UI offers. launch:<app id> is added by the UI per installed app."""
+    labels = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "select": "Select / OK",
+              "back": "Back", "home": "Home", "menu": "Menu / options", "play_pause": "Play / pause",
+              "next": "Next / fast forward", "prev": "Previous / rewind", "vol_up": "Volume up",
+              "vol_down": "Volume down", "mute": "Mute", "power": "Power / sleep", "search": "Search",
+              "keyboard": "On-screen keyboard", "mode_switch": "Mode switcher (F4CTi0N / Steam / Desktop)",
+              "switch:tv": "Go to F4CTi0N", "switch:steam": "Go to Steam", "switch:desktop": "Go to Desktop",
+              "quick_menu": "Quick menu", "none": "Do nothing"}
+    return [{"action": a, "label": labels.get(a, a)} for a in (*ACTIONS, *SYSTEM_ACTIONS)]
+
+
 TRACKED = {"remote", "ir", "gamepad", "keyboard", "media", "touch"}
 LEARN_TIMEOUT = 20.0
 PASSTHROUGH_MODES = ("gamepad", "passthrough")
@@ -187,11 +216,16 @@ class InputCore:
                 self.learning = None
                 self.signal("Learned", action, dev.id, lr.code)
                 return
+        lr = next((o for o in outs if isinstance(o, Learnable)), None)
+        if lr and dev.kind in ("remote", "ir", "media", "gamepad") and not any(
+                isinstance(o, (Key, Click)) for o in outs) and not dev.mapper.has_hold(lr.ev_code):
+            # a button nothing is bound to: the shell can offer "Program this button?"
+            self.signal("Unbound", dev.id, lr.code)
         for o in outs:
             if isinstance(o, Key):
                 if o.value == 1:
                     self.signal("Action", o.action, dev.id)
-                if o.action.startswith("launch:"):
+                if signal_only(o.action):
                     continue
                 if self._emits(dev, o.action):
                     self.emitter.action(o.action, o.value)
@@ -210,7 +244,7 @@ class InputCore:
 
     # ------------------------------------------------------------ learn
     def start_learn(self, action: str, device_id: str = "") -> bool:
-        if not (action in ACTIONS or action.startswith("launch:")):
+        if not valid_action(action):
             return False
         if device_id and device_id not in self.devices:
             return False
@@ -226,12 +260,22 @@ class InputCore:
         if dev:
             dev.mapper.profile = self.store.resolve(dev.info, dev.kind)
 
+    def bindings(self, device_id: str) -> dict[str, Any]:
+        """Effective bindings for the remap UI: what each button does now, and what was learned."""
+        dev = self.devices.get(device_id)
+        if not dev:
+            return {}
+        p = dev.mapper.profile
+        return {"device_id": device_id, "profile": p.get("id"), "keys": p.get("keys") or {},
+                "scancodes": p.get("scancodes") or {}, "hold": p.get("hold") or {},
+                "learned": self.store.load_learned(device_id)}
+
     # ------------------------------------------------------------ injection (phone, OSK, apps)
     def inject_action(self, action: str, source: str = "api") -> bool:
-        if action not in ACTIONS and not action.startswith("launch:"):
+        if not valid_action(action) or action == "none":
             return False
         self.signal("Action", action, source)
-        if not action.startswith("launch:"):
+        if not signal_only(action):
             self.emitter.action(action, 1)
             self.emitter.action(action, 0)
         return True
