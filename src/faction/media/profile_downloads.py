@@ -8,6 +8,7 @@ Polls ~/Downloads every 2 s (one scandir; cheaper than a watcher on old hardware
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import signal
 
 from dbus_fast.service import ServiceInterface, signal as dbus_signal
@@ -15,6 +16,12 @@ from dbus_fast.service import ServiceInterface, signal as dbus_signal
 from faction.common import bus as lbus, paths, settings
 from .downloads import DownloadSorter
 from .packages import package_kind
+
+
+def claimed_by_browser(*candidates) -> bool:
+    """The browser already prompted for this file (browser/README.md: browser-claims)."""
+    d = paths.RUNTIME / "browser-claims"
+    return any((d / hashlib.sha1(str(c).encode()).hexdigest()).exists() for c in candidates)
 
 
 class DownloadsInterface(ServiceInterface):
@@ -43,7 +50,7 @@ async def run(interval: float = 2.0) -> None:
         if settings.load().get("downloads.auto_sort", True):
             for src, dest, cat in sorter.sort_all():
                 iface.DownloadSorted(str(src), str(dest), cat)
-                if package_kind(dest):
+                if package_kind(dest) and not claimed_by_browser(src, dest):
                     iface.PackageFound(str(dest), "downloads")
         try:
             await asyncio.wait_for(stop.wait(), interval)

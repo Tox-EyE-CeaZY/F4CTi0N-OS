@@ -1,0 +1,72 @@
+#!/bin/bash
+# faction-browser-chrome-setup — optional Google Chrome (Flatpak) engine for DRM sites (Widevine:
+# Netflix, Prime Video, Disney+ ...). Chromium stays installed; this only adds Chrome next to it.
+#
+#   faction-browser-chrome-setup            install Chrome + wire up the F4CTi0N OS overlay
+#   faction-browser-chrome-setup --remove   go back to Chromium
+#
+# Called from Settings → Browser → "Use Chrome for streaming services".
+set -euo pipefail
+REF=com.google.Chrome
+EXT_ID=mokjfccjecogefgboilnhdkgbcpimamh
+SHARE="${FACTION_SHARE:-/usr/share/faction}"
+CONF="$HOME/.var/app/$REF/config"
+UPDATE_URL="$(cat "$SHARE/browser/chrome-update-url" 2>/dev/null || true)"
+
+set_engine() {
+  python3 - "$1" <<'PY'
+import sys
+try:
+    from faction.common import settings
+    settings.save({"browser.engine": sys.argv[1]})
+except Exception as e:
+    print("could not save setting:", e, file=sys.stderr)
+PY
+}
+
+if [ "${1:-}" = --remove ]; then
+  set_engine chromium
+  flatpak uninstall -y --noninteractive "$REF" || true
+  exit 0
+fi
+
+# 1. Chrome itself (system install per docs/USERS.md; per-user fallback).
+if ! flatpak info "$REF" >/dev/null 2>&1; then
+  flatpak install -y --noninteractive --system flathub "$REF" || flatpak install -y --noninteractive --user flathub "$REF"
+fi
+
+# 2. Let the sandboxed browser start our native host on the host system.
+flatpak override --user --talk-name=org.freedesktop.Flatpak "$REF"
+flatpak override --user --filesystem=xdg-download "$REF"
+
+# 3. Native messaging host manifest + wrapper, inside paths the sandbox can see.
+mkdir -p "$CONF/google-chrome/NativeMessagingHosts" "$CONF/faction"
+install -m 0755 /usr/libexec/faction/faction-browser-host-flatpak "$CONF/faction/faction-browser-host"
+cat > "$CONF/google-chrome/NativeMessagingHosts/org.faction.browser.json" <<JSON
+{
+  "name": "org.faction.browser",
+  "description": "F4CTi0N OS: app install prompts for browser downloads",
+  "path": "$CONF/faction/faction-browser-host",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://$EXT_ID/"]
+}
+JSON
+
+# 4. The overlay. Branded Chrome no longer accepts --load-extension, so it is force-installed by
+#    policy from the signed CRX that CI publishes with each GitHub release.
+#    NOTE: where the Flathub Chrome build reads managed policy from is not verified yet.
+if [ -n "$UPDATE_URL" ]; then
+  POLICY_JSON="{\"ExtensionInstallForcelist\": [\"$EXT_ID;$UPDATE_URL\"], \"PromptForDownloadLocation\": false}"
+  for dir in "$CONF/google-chrome/policies/managed" ; do
+    mkdir -p "$dir" && printf '%s\n' "$POLICY_JSON" > "$dir/faction.json"
+  done
+  if [ -w /var/lib/flatpak/extension ] || [ "$(id -u)" = 0 ]; then
+    d=/var/lib/flatpak/extension/$REF.Policy.x86_64/1/policies/managed
+    mkdir -p "$d" && printf '%s\n' "$POLICY_JSON" > "$d/faction.json"
+  fi
+else
+  echo "faction-browser-chrome-setup: no CRX update URL in $SHARE/browser/chrome-update-url;"        "the TV overlay won't load in Chrome until a release publishes one." >&2
+fi
+
+set_engine chrome
+echo "Chrome is set up. F4CTi0N's browser will use it from the next launch."

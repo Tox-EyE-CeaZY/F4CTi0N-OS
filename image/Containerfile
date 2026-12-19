@@ -18,9 +18,10 @@ COPY image/files/ /
 # F4CTi0N code
 COPY src/faction/ /usr/lib/faction/python/faction/
 COPY shell/ /usr/share/faction/shell/
-COPY browser/ /usr/share/faction/browser/
+COPY browser/ /tmp/faction-browser/
 COPY sdk/ /usr/share/faction/sdk/
 
+RUN /tmp/faction-browser/install.sh / && rm -rf /tmp/faction-browser
 RUN echo "${FACTION_VERSION}" > /usr/share/faction/version && \
     /tmp/faction-scripts/configure.sh && \
     rm -rf /tmp/faction-scripts /var/cache/* /var/log/* && \

@@ -1,0 +1,245 @@
+#!/usr/bin/python3
+"""Native messaging host "org.faction.browser" for the F4CTi0N OS extension.
+
+Bridges the browser to F4CTi0N over D-Bus:
+  ping                 -> is F4CTi0N running, device tier
+  inspect {path}       -> org.faction.Packages.Inspect (system bus)
+  prompt {path,manifest} -> org.faction.Shell.Prompt (session bus), used when the page can't show one
+  install {path}       -> org.faction.Packages.Install, then streams JobProgress/JobFinished
+
+Protocol: Chromium native messaging (uint32 length, native byte order, then UTF-8 JSON).
+Only files inside the person's Downloads folder are accepted.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import struct
+import sys
+from pathlib import Path
+
+VERSION = "1.0.0"
+MAX_MSG = 1024 * 1024
+
+
+# --------------------------------------------------------------------------- framing
+def read_message(stream) -> dict | None:
+    raw = stream.read(4)
+    if len(raw) < 4:
+        return None
+    (n,) = struct.unpack("=I", raw)
+    if n > MAX_MSG:
+        raise ValueError("message too large")
+    data = stream.read(n)
+    if len(data) < n:
+        return None
+    return json.loads(data.decode("utf-8"))
+
+
+def encode_message(obj: dict) -> bytes:
+    data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    return struct.pack("=I", len(data)) + data
+
+
+# --------------------------------------------------------------------------- helpers
+def downloads_dir() -> Path:
+    try:
+        from faction.common import paths  # type: ignore
+        return Path(paths.DOWNLOADS)
+    except Exception:
+        return Path(os.environ.get("XDG_DOWNLOAD_DIR", Path.home() / "Downloads"))
+
+
+def runtime_dir() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "faction"
+
+
+def safe_path(p: str) -> Path:
+    """Resolve and require the file to be a regular file inside ~/Downloads."""
+    if not isinstance(p, str) or not p:
+        raise ValueError("no path")
+    real = Path(p).resolve(strict=True)
+    root = downloads_dir().resolve()
+    if root != real and root not in real.parents:
+        raise ValueError("only files in Downloads can be installed from the browser")
+    if not real.is_file():
+        raise ValueError("not a file")
+    return real
+
+
+def claim(path: Path) -> None:
+    """Tell faction-downloads / mediad the browser already prompted for this file,
+    so the person doesn't get a second "Install?" dialog for the same download."""
+    d = runtime_dir() / "browser-claims"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / hashlib.sha1(str(path).encode()).hexdigest()).write_text(str(path))
+    except OSError:
+        pass
+
+
+def device_tier() -> str:
+    t = os.environ.get("FACTION_TIER")
+    if t in ("full", "lite"):
+        return t
+    for f in (runtime_dir() / "tier", Path("/run/faction/tier")):
+        try:
+            t = f.read_text().strip()
+            if t in ("full", "lite"):
+                return t
+        except OSError:
+            pass
+    return "full"
+
+
+def reduce_motion() -> bool:
+    try:
+        from faction.common import settings  # type: ignore
+        return bool(settings.load().get("ui.reduce_motion"))
+    except Exception:
+        return False
+
+
+def parse_json(s, default=None):
+    try:
+        return json.loads(s) if isinstance(s, str) else s
+    except ValueError:
+        return default
+
+
+# --------------------------------------------------------------------------- D-Bus
+async def dbus_proxy(component: str):
+    from faction.common import bus  # type: ignore  (dbus-fast; picks system/session bus)
+    return await bus.proxy(component)
+
+
+class Host:
+    """Message handler. `proxy` is injectable for tests: async (component) -> interface."""
+
+    def __init__(self, proxy=dbus_proxy):
+        self._proxy = proxy
+        self._cache: dict[str, object] = {}
+
+    async def iface(self, component: str):
+        if component not in self._cache:
+            self._cache[component] = await asyncio.wait_for(self._proxy(component), timeout=3)
+        return self._cache[component]
+
+    async def handle(self, msg: dict, emit) -> None:
+        t = msg.get("t")
+        try:
+            if t == "ping":
+                return emit(await self.ping())
+            if t == "inspect":
+                return emit(await self.inspect(msg.get("path")))
+            if t == "prompt":
+                return emit(await self.prompt(msg.get("path"), msg.get("manifest") or {}))
+            if t == "install":
+                return await self.install(msg.get("path"), emit)
+            emit({"ok": False, "error": f"unknown request {t!r}"})
+        except Exception as e:  # report every failure to the extension, never crash silently
+            emit({"t": "done" if t == "install" else t, "ok": False, "error": str(e), "message": str(e)})
+
+    async def ping(self) -> dict:
+        faction = True
+        try:
+            await self.iface("Packages")
+        except Exception:
+            faction = False
+        return {"ok": True, "faction": faction, "version": VERSION, "tier": device_tier(), "reduceMotion": reduce_motion()}
+
+    async def inspect(self, path: str) -> dict:
+        p = safe_path(path)
+        pk = await self.iface("Packages")
+        info = parse_json(await pk.call_inspect(str(p)), {}) or {}
+        installable = bool(info.get("installable"))
+        if installable:
+            claim(p)
+        manifest = {k: v for k, v in info.items() if k not in ("installable", "reason")}
+        return {"ok": True, "installable": installable, "reason": info.get("reason"), "manifest": manifest}
+
+    async def prompt(self, path: str, manifest: dict) -> dict:
+        p = safe_path(path)
+        shell = await self.iface("Shell")
+        name = manifest.get("name") or p.name
+        req = {
+            "kind": "install",
+            "title": f"Install {name}?",
+            "body": manifest.get("description") or f"{p.name} was downloaded in the browser.",
+            "accept": "Install",
+            "cancel": "Not now",
+            "path": str(p),
+        }
+        resp = parse_json(await shell.call_prompt(json.dumps(req)), {}) or {}
+        accepted = bool(resp.get("accepted") or resp.get("choice") in ("accept", "Install", 0))
+        return {"ok": True, "accepted": accepted}
+
+    async def install(self, path: str, emit) -> None:
+        p = safe_path(path)
+        pk = await self.iface("Packages")
+        done = asyncio.get_running_loop().create_future()
+        job_id: dict[str, str | None] = {"id": None}
+        early: list[tuple] = []  # signals that arrive before Install() returns the id
+
+        def on_progress(job, percent, message):
+            if job_id["id"] is None:
+                early.append(("p", job, percent, message))
+            elif job == job_id["id"]:
+                emit({"t": "progress", "job": job, "percent": percent, "message": message})
+
+        def on_finished(job, ok, message):
+            if job_id["id"] is None:
+                early.append(("f", job, ok, message))
+            elif job == job_id["id"] and not done.done():
+                done.set_result((ok, message))
+
+        pk.on_job_progress(on_progress)
+        pk.on_job_finished(on_finished)
+        try:
+            job_id["id"] = await pk.call_install(str(p))
+            for ev in early:
+                (on_progress if ev[0] == "p" else on_finished)(*ev[1:])
+            emit({"t": "progress", "job": job_id["id"], "percent": 0, "message": "Installing"})
+            ok, message = await asyncio.wait_for(done, timeout=30 * 60)
+            emit({"t": "done", "job": job_id["id"], "ok": bool(ok), "message": message})
+        finally:
+            for off, cb in ((getattr(pk, "off_job_progress", None), on_progress), (getattr(pk, "off_job_finished", None), on_finished)):
+                if off:
+                    off(cb)
+
+
+# --------------------------------------------------------------------------- main loop
+async def serve(stdin, stdout, host: Host | None = None) -> None:
+    host = host or Host()
+    loop = asyncio.get_running_loop()
+    tasks: set[asyncio.Task] = set()
+
+    def emit(obj: dict) -> None:
+        stdout.write(encode_message(obj))
+        stdout.flush()
+
+    while True:
+        msg = await loop.run_in_executor(None, read_message, stdin)
+        if msg is None:
+            break
+        task = asyncio.create_task(host.handle(msg, emit))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+    # stdin closed (one-shot sendNativeMessage, or the port was disconnected):
+    # finish what is in flight, e.g. an install already started.
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def main() -> int:
+    try:
+        asyncio.run(serve(sys.stdin.buffer, sys.stdout.buffer))
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

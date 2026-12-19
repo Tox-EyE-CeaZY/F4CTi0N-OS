@@ -1,0 +1,95 @@
+#!/bin/bash
+# faction-browser — start the TV browser (Chromium + F4CTi0N OS overlay, or Google Chrome Flatpak for DRM).
+#
+#   faction-browser [URL]            full browser, fullscreen, TV menu replaces the toolbar
+#   faction-browser --app URL        web app window (used by faction-pkg for "type": "web" apps)
+#   faction-browser --engine chrome  force an engine for this run (chromium|chrome)
+#
+# Per-profile by design (docs/USERS.md): uses the profile's default ~/.config/chromium, never a
+# shared --user-data-dir. Settings (~/.config/faction/settings.json):
+#   browser.engine  auto|chromium|chrome   (auto = Chrome Flatpak if it's installed, else Chromium)
+#   browser.scale   number                  (device scale factor; default 1.5 for 10-foot reading)
+set -euo pipefail
+
+SHARE="${FACTION_SHARE:-/usr/share/faction}"
+EXT_DIR="${FACTION_BROWSER_EXT:-$SHARE/browser/extension}"
+CHROME_REF="com.google.Chrome"
+
+setting() { # setting KEY DEFAULT
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || printf '%s\n' "$2"
+import json, os, sys
+key, default = sys.argv[1], sys.argv[2]
+val = default
+for f in ("/etc/faction/settings.json", os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "faction/settings.json")):
+    try:
+        val = json.load(open(f)).get(key, val)
+    except (OSError, ValueError):
+        pass
+print(val)
+PY
+}
+
+engine="$(setting browser.engine auto)"
+scale="${FACTION_BROWSER_SCALE:-$(setting browser.scale 1.5)}"
+app_url=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --app) app_url="${2:?--app needs a URL}"; shift 2 ;;
+    --app=*) app_url="${1#--app=}"; shift ;;
+    --engine) engine="${2:?}"; shift 2 ;;
+    --engine=*) engine="${1#--engine=}"; shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+
+have_chrome() { command -v flatpak >/dev/null && flatpak info "$CHROME_REF" >/dev/null 2>&1; }
+chromium_bin() {
+  for b in chromium-browser chromium; do command -v "$b" >/dev/null && { command -v "$b"; return; }; done
+  return 1
+}
+if [ "$engine" = auto ]; then
+  if have_chrome; then engine=chrome; else engine=chromium; fi
+fi
+
+tier="${FACTION_TIER:-}"
+[ -z "$tier" ] && [ -r "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/tier" ] && tier="$(cat "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/tier")"
+[ -z "$tier" ] && [ -r /run/faction/tier ] && tier="$(cat /run/faction/tier)"
+export FACTION_TIER="${tier:-full}"
+
+flags=(
+  --no-first-run --no-default-browser-check --hide-crash-restore-bubble
+  --password-store=basic                       # no desktop keyring in the TV session
+  --force-device-scale-factor="$scale"
+  --autoplay-policy=no-user-gesture-required   # TV: media starts without a mouse click
+  --ozone-platform-hint=auto                   # Wayland under cage, X11/XWayland under gamescope
+  --class=faction-browser
+  --check-for-update-interval=31536000         # the OS updates the browser, not the browser
+  --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL
+)
+if [ "$FACTION_TIER" = lite ]; then
+  # 2010 Mac mini class GPUs: keep scrolling and video cheap.
+  flags+=(--disable-smooth-scrolling --disable-features=BackForwardCache)
+fi
+# Guest profiles: the home is on tmpfs and wiped at sign-out, so normal mode already leaves nothing
+# behind; --incognito would disable the TV overlay (unpacked extensions are off in incognito).
+# Set FACTION_BROWSER_INCOGNITO=1 to force it anyway.
+[ "${FACTION_BROWSER_INCOGNITO:-0}" = 1 ] && flags+=(--incognito)
+
+if [ -n "$app_url" ]; then
+  flags+=(--app="$app_url" --start-fullscreen)
+else
+  flags+=(--start-fullscreen)
+fi
+
+case "$engine" in
+  chrome)
+    # Branded Chrome ignores --load-extension (Chrome 137+); the overlay is force-installed by
+    # policy (see faction-browser-chrome-setup).
+    exec flatpak run --branch=stable "$CHROME_REF" "${flags[@]}" "${args[@]}"
+    ;;
+  chromium|*)
+    bin="$(chromium_bin)" || { echo "faction-browser: Chromium is not installed" >&2; exit 127; }
+    exec "$bin" --load-extension="$EXT_DIR" "${flags[@]}" "${args[@]}"
+    ;;
+esac

@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+# PAM helper (pam_exec). "--required" exits 0 when the profile has no passkey.
+exec python3 -m faction.session.pin "$@"

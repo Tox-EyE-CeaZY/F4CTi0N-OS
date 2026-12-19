@@ -1,0 +1,4 @@
+#!/bin/sh
+# Native host entry point for the Google Chrome Flatpak: the host runs outside the sandbox.
+# Needs: flatpak override --user --talk-name=org.freedesktop.Flatpak com.google.Chrome
+exec flatpak-spawn --host /usr/libexec/faction/faction-browser-host "$@"

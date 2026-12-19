@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>grid</title>
+<style>
+body { margin: 0; font: 20px sans-serif; }
+.row { display: flex; gap: 20px; padding: 20px; }
+a, button { display: inline-block; width: 160px; height: 90px; background: #ddd; }
+.tall { height: 3000px; }
+</style></head>
+<body>
+<div class="row"><a id="a1" href="#a1">A1</a><a id="a2" href="#a2">A2</a><a id="a3" href="#a3">A3</a></div>
+<div class="row"><button id="b1">B1</button><button id="b2">B2</button><div id="d1" role="button" onclick="window.clicked='d1'" style="width:160px;height:90px;background:#ccc">D1</div></div>
+<form id="f" class="row"><input id="q" type="search" placeholder="search"></form>
+<div class="tall"></div>
+<button id="bottom">bottom</button>
+<script>
+window.clicked = null; window.submitted = null;
+document.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => (window.clicked = b.id)));
+document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault(); window.submitted = document.getElementById("q").value; });
+</script>
+</body></html>

@@ -1,0 +1,57 @@
+// F4CTi0N boot animation: two wings chase each other around a ring (in the spirit of a
+// three-dot menu morph). The shell continues the same motion and merges them into the
+// logo when boot is done (image/plymouth/SPEC.md). Plymouth refreshes at 50 Hz.
+
+Window.SetBackgroundTopColor(0.024, 0.031, 0.063);
+Window.SetBackgroundBottomColor(0.024, 0.031, 0.063);
+
+sw = Window.GetWidth();
+sh = Window.GetHeight();
+scale = sh / 1080;
+cx = sw / 2;
+cy = 480 * scale;
+
+wa = Image("wing-a.png");
+wb = Image("wing-b.png");
+if (scale != 1) {
+  wa = wa.Scale(wa.GetWidth() * scale, wa.GetHeight() * scale);
+  wb = wb.Scale(wb.GetWidth() * scale, wb.GetHeight() * scale);
+}
+
+// Pre-rotate 72 steps (5 degrees) once, so each frame is just a sprite swap.
+STEPS = 72;
+for (i = 0; i < STEPS; i++) {
+  ra[i] = wa.Rotate(i * 2 * Math.Pi / STEPS);
+  rb[i] = wb.Rotate(i * 2 * Math.Pi / STEPS);
+}
+
+sa = Sprite(); sb = Sprite();
+sa.SetZ(10); sb.SetZ(10);
+fade = 0;
+frame = 0;
+
+fun step_of(deg) {
+  d = deg % 360;
+  if (d < 0) d += 360;
+  return Math.Int(d / (360 / STEPS)) % STEPS;
+}
+
+fun refresh() {
+  t = frame / 50;
+  // SPEC: angle_a = 300 t ; angle_b = angle_a + 180 + 40 sin(2 pi t / 1.4)
+  a = 300 * t;
+  b = a + 180 + 40 * Math.Sin(2 * Math.Pi * t / 1.4);
+  ia = ra[step_of(a)];
+  ib = rb[step_of(b)];
+  sa.SetImage(ia); sb.SetImage(ib);
+  sa.SetPosition(cx - ia.GetWidth() / 2, cy - ia.GetHeight() / 2);
+  sb.SetPosition(cx - ib.GetWidth() / 2, cy - ib.GetHeight() / 2);
+  if (fade < 1) fade += 0.04;          // 0.5 s fade-in
+  sa.SetOpacity(fade); sb.SetOpacity(fade);
+  frame++;
+}
+Plymouth.SetRefreshFunction(refresh);
+
+// No text, no password box on a TV. Messages are hidden on purpose.
+fun noop(text) {}
+Plymouth.SetMessageFunction(noop);

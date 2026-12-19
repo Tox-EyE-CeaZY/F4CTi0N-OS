@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Browser
+GenericName=Web Browser
+Comment=Full web browser you can use with a remote or controller
+Exec=faction-browser %U
+Icon=faction-browser
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=faction-browser
+X-F4CTi0N-Input=dpad;pointer
+X-F4CTi0N-Builtin=true

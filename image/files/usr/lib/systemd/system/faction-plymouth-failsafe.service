@@ -1,0 +1,6 @@
+[Unit]
+Description=Quit the boot splash (failsafe)
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth quit

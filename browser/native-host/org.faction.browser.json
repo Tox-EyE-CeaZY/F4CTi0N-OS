@@ -1,0 +1,7 @@
+{
+  "name": "org.faction.browser",
+  "description": "F4CTi0N OS: app install prompts for browser downloads",
+  "path": "/usr/libexec/faction/faction-browser-host",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://mokjfccjecogefgboilnhdkgbcpimamh/"]
+}

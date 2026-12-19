@@ -1,0 +1,236 @@
+"""org.faction.Accounts — Xbox-style profiles backed by real Linux users (docs/USERS.md).
+
+Runs as root (inside faction-system). Only group `faction` may call it (D-Bus policy).
+"""
+from __future__ import annotations
+
+import grp
+import json
+import os
+import pwd
+import re
+import subprocess
+from pathlib import Path
+
+from dbus_fast.service import ServiceInterface, method, signal as dbus_signal
+
+from faction.common import paths
+from . import pin
+
+PROFILE_GROUPS = "faction,input,video,audio,render"
+AVATARS = [f"avatar-{i:02d}" for i in range(1, 25)]
+SWITCH_FILE = Path("/run/faction/switch-to")
+SETUP_DONE = paths.STATE / "setup-done"
+NAME_RE = re.compile(r"^[^\x00-\x1f/\\]{1,32}$")
+
+
+class Store:
+    """Profile cards in /var/lib/faction/profiles/<user>.json + user accounts."""
+
+    def __init__(self, root: Path | None = None, dry_run: bool = False):
+        self.root = root or paths.PROFILES
+        self.dry_run = dry_run
+
+    def _card(self, user: str) -> Path:
+        return self.root / f"{user}.json"
+
+    def list(self) -> list[dict]:
+        out = []
+        for f in sorted(self.root.glob("*.json")):
+            try:
+                card = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            user = f.stem
+            card.update(user=user, has_pin=pin.has_pin(user, self.root))
+            card.setdefault("linked_devices", [])
+            out.append(card)
+        return out
+
+    def get(self, user: str) -> dict | None:
+        return next((p for p in self.list() if p["user"] == user), None)
+
+    def _next_login(self) -> str:
+        used = {p["user"] for p in self.list()}
+        try:
+            used |= {u.pw_name for u in pwd.getpwall()}
+        except Exception:
+            pass
+        i = 1
+        while f"p{i}" in used:
+            i += 1
+        return f"p{i}"
+
+    def _run(self, *cmd: str) -> None:
+        if not self.dry_run:
+            subprocess.run(cmd, check=True, capture_output=True)
+
+    def create(self, data: dict) -> str:
+        name = str(data.get("name", "")).strip()
+        if not NAME_RE.match(name):
+            raise ValueError("invalid name")
+        guest = bool(data.get("guest"))
+        user = "guest" if guest else self._next_login()
+        if not self.dry_run:
+            try:
+                pwd.getpwnam(user)
+            except KeyError:
+                self._run("useradd", "-m", "-c", name, "-G", PROFILE_GROUPS, user)
+                self._run("passwd", "-d", user)
+        card = {"name": name, "avatar": data.get("avatar") or AVATARS[0],
+                "accent": data.get("accent") or "#78c8ff", "guest": guest,
+                "pin_when": "always", "linked_devices": [], "auto_signin": True}
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._card(user).write_text(json.dumps(card, indent=1))
+        if data.get("pin"):
+            pin.set_pin(user, data["pin"], root=self.root)
+        return user
+
+    def update(self, user: str, data: dict) -> None:
+        f = self._card(user)
+        card = json.loads(f.read_text())
+        for k in ("name", "avatar", "accent", "pin_when", "auto_signin"):
+            if k in data:
+                if k == "name" and not NAME_RE.match(str(data[k])):
+                    raise ValueError("invalid name")
+                card[k] = data[k]
+        f.write_text(json.dumps(card, indent=1))
+
+    def delete(self, user: str) -> None:
+        if not self._card(user).exists():
+            raise KeyError(user)
+        self._run("userdel", "-r", user)
+        self._card(user).unlink(missing_ok=True)
+        pin.clear_pin(user, self.root)
+
+    def link(self, user: str, device_id: str, linked: bool) -> None:
+        # A device belongs to at most one profile.
+        for p in self.list():
+            f = self._card(p["user"])
+            card = json.loads(f.read_text())
+            devs = [d for d in card.get("linked_devices", []) if d != device_id]
+            if linked and p["user"] == user:
+                devs.append(device_id)
+            card["linked_devices"] = devs
+            f.write_text(json.dumps(card, indent=1))
+
+    def profile_for_device(self, device_id: str) -> str | None:
+        return next((p["user"] for p in self.list() if device_id in p["linked_devices"]), None)
+
+    def auto_signin_user(self) -> str | None:
+        """The profile to sign in without showing the picker, if any (USERS.md §3)."""
+        profiles = [p for p in self.list() if not p.get("guest")]
+        if len(profiles) == 1 and not profiles[0]["has_pin"] and profiles[0].get("auto_signin", True):
+            return profiles[0]["user"]
+        return None
+
+
+def active_tv_user() -> str | None:
+    try:
+        out = subprocess.run(["loginctl", "list-sessions", "--no-legend", "--json=short"],
+                             capture_output=True, text=True, timeout=5).stdout
+        for s in json.loads(out or "[]"):
+            if s.get("seat") == "seat0" and s.get("user") not in ("faction-greeter", None):
+                return s["user"]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+class AccountsInterface(ServiceInterface):
+    def __init__(self, store: Store | None = None):
+        super().__init__("org.faction.Accounts")
+        self.store = store or Store()
+
+    @method()
+    def ListProfiles(self) -> "s":
+        return json.dumps(self.store.list())
+
+    @method()
+    def CreateProfile(self, data: "s") -> "s":
+        user = self.store.create(json.loads(data))
+        self.ProfilesChanged()
+        return user
+
+    @method()
+    def UpdateProfile(self, user: "s", data: "s"):
+        self.store.update(user, json.loads(data))
+        self.ProfilesChanged()
+
+    @method()
+    def DeleteProfile(self, user: "s"):
+        if user == active_tv_user():
+            raise ValueError("cannot delete the signed-in profile")
+        self.store.delete(user)
+        self.ProfilesChanged()
+
+    @method()
+    def SetPin(self, user: "s", passkey: "s"):
+        pin.set_pin(user, passkey, root=self.store.root)
+        self.ProfilesChanged()
+
+    @method()
+    def ClearPin(self, user: "s"):
+        pin.clear_pin(user, self.store.root)
+        self.ProfilesChanged()
+
+    @method()
+    def CheckPin(self, user: "s", passkey: "s") -> "b":
+        return pin.check(user, passkey, root=self.store.root)
+
+    @method()
+    def LinkDevice(self, user: "s", device_id: "s"):
+        self.store.link(user, device_id, True)
+        self.ProfilesChanged()
+
+    @method()
+    def UnlinkDevice(self, user: "s", device_id: "s"):
+        self.store.link(user, device_id, False)
+        self.ProfilesChanged()
+
+    @method()
+    def ProfileForDevice(self, device_id: "s") -> "s":
+        return self.store.profile_for_device(device_id) or ""
+
+    @method()
+    def RequestSwitch(self, user: "s"):
+        """End the current TV session; the greeter signs `user` in ("" = show picker)."""
+        SWITCH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SWITCH_FILE.write_text(user)
+        os.chmod(SWITCH_FILE, 0o664)
+        try:
+            os.chown(SWITCH_FILE, 0, grp.getgrnam("faction").gr_gid)   # greeter clears it
+        except (KeyError, PermissionError):
+            pass
+        self.SwitchRequested(user)          # shell exits cleanly on this
+        cur = active_tv_user()
+        if cur and cur.isalnum():
+            # Fallback if the shell does not exit within 5 s.
+            subprocess.Popen(["/usr/bin/bash", "-c", f"sleep 5; loginctl terminate-user {cur}"],
+                             start_new_session=True, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+
+    @method()
+    def ActiveProfile(self) -> "s":
+        return active_tv_user() or ""
+
+    @method()
+    def SetupState(self) -> "s":
+        return json.dumps({"done": SETUP_DONE.exists(), "profiles": len(self.store.list())})
+
+    @method()
+    def FinishSetup(self):
+        SETUP_DONE.parent.mkdir(parents=True, exist_ok=True)
+        SETUP_DONE.touch()
+
+    @dbus_signal()
+    def ProfilesChanged(self):
+        pass
+
+    @dbus_signal()
+    def SwitchRequested(self, user: str) -> "s":
+        return user
+
+    @dbus_signal()
+    def ActiveChanged(self, user: str) -> "s":
+        return user

@@ -18,7 +18,7 @@ for s in NetworkManager-wait-online.service ModemManager.service cups.service cu
 done
 
 systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service \
-  faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service
+  faction-system.service faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service
 systemctl --global enable faction-tv.target
 
 # Silent boot
@@ -26,7 +26,17 @@ mkdir -p /usr/lib/bootc/kargs.d
 cat > /usr/lib/bootc/kargs.d/10-faction.toml <<'K'
 kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "vt.global_cursor_default=0", "systemd.show_status=auto"]
 K
-plymouth-set-default-theme faction 2>/dev/null || plymouth-set-default-theme spinner
+plymouth-set-default-theme faction
+rm -f /usr/share/plymouth/themes/faction/preview-final.png
+# Seamless handoff: systemd must not quit plymouth when greetd starts; the shell does it
+# (faction-plymouth-handoff). A failsafe quits it after 45 s if the TV session never shows.
+systemctl mask plymouth-quit.service plymouth-quit-wait.service
+systemctl enable faction-plymouth-failsafe.timer
+
+# Rebuild the initramfs so the boot animation starts as early as possible.
+KVER=$(ls /usr/lib/modules | sort -V | tail -n1)
+dracut --no-hostonly --kver "$KVER" --reproducible --zstd --add "ostree plymouth" \
+  -f "/usr/lib/modules/$KVER/initramfs.img"
 
 # Make the faction package importable system-wide.
 site=$(python3 -c 'import sysconfig;print(sysconfig.get_paths()["purelib"])')

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New Tab</title>
+<link rel="stylesheet" href="newtab.css">
+</head>
+<body>
+  <div class="bg"></div>
+  <main>
+    <header>
+      <div class="clock" id="clock"></div>
+      <div class="date" id="date"></div>
+    </header>
+    <form id="search" autocomplete="off">
+      <input id="q" type="search" placeholder="Search or type a web address" aria-label="Search">
+    </form>
+    <section>
+      <h2>Watch</h2>
+      <div class="tiles" id="watch"></div>
+    </section>
+    <section id="top-wrap" hidden>
+      <h2>Frequently visited</h2>
+      <div class="tiles" id="top"></div>
+    </section>
+    <p class="hint">Arrows move · Select opens · Hold Select for cursor · Menu for tabs and address bar</p>
+  </main>
+  <script src="../lib/keys.js"></script>
+  <script src="../lib/spatial.js"></script>
+  <script src="../lib/osk.js"></script>
+  <script src="../content/style.js"></script>
+  <script src="../content/overlay.js"></script>
+  <script src="newtab.js"></script>
+</body>
+</html>

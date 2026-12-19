@@ -1,0 +1,9 @@
+{
+  "PromptForDownloadLocation": false,
+  "DownloadDirectory": "${home}/Downloads",
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false,
+  "AutoplayAllowed": true,
+  "HardwareAccelerationModeEnabled": true,
+  "NativeMessagingAllowlist": ["org.faction.browser"]
+}

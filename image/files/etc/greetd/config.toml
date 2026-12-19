@@ -1,11 +1,8 @@
 [terminal]
 vt = 1
 
-# Autologin straight into F4CTi0N; no greeter is ever shown.
-[initial_session]
-command = "/usr/bin/faction-session"
-user = "tv"
-
+# No initial_session: faction-greeter-launch signs in a single profile instantly (or the
+# profile a switch asked for) and otherwise shows the picker / first-time setup.
 [default_session]
-command = "/usr/bin/faction-session"
-user = "tv"
+command = "/usr/bin/faction-greeter-launch"
+user = "faction-greeter"

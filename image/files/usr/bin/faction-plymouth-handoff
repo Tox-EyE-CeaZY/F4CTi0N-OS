@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+# Called by the shell once its first frame is on screen: keep the last splash frame
+# (no black flash) and let the shell crossfade over it.
+exec /usr/bin/plymouth quit --retain-splash

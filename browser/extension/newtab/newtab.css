@@ -1,0 +1,31 @@
+:root { color-scheme: dark; --accent: #5aa0ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #07080d; color: #fff; overflow-x: hidden;
+  font-family: "Inter", "Noto Sans", "Cantarell", system-ui, sans-serif; font-size: clamp(15px, 1.5vw, 30px); }
+.bg { position: fixed; inset: -20%; z-index: -1;
+  background: radial-gradient(40% 50% at 20% 25%, rgba(90,160,255,.35), transparent 70%),
+              radial-gradient(35% 45% at 80% 70%, rgba(170,90,255,.28), transparent 70%),
+              radial-gradient(30% 40% at 60% 10%, rgba(40,220,200,.18), transparent 70%);
+  animation: drift 40s ease-in-out infinite alternate; }
+@keyframes drift { to { transform: translate(4%, -3%) rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .bg { animation: none; } }
+main { max-width: 70em; margin: 0 auto; padding: 3em 2.5em; display: flex; flex-direction: column; gap: 2em; }
+header { display: flex; align-items: baseline; gap: 1em; }
+.clock { font-size: 3.2em; font-weight: 300; letter-spacing: -.02em; }
+.date { opacity: .7; }
+#q { width: 100%; font: inherit; font-size: 1.2em; color: #fff; padding: .8em 1.2em; border-radius: 1.2em; outline: none;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); backdrop-filter: blur(24px);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2); }
+#q:focus { box-shadow: 0 0 0 3px var(--accent), 0 0 30px rgba(90,160,255,.4); }
+h2 { margin: 0 0 .6em; font-size: .85em; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; opacity: .65; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5em, 1fr)); gap: 1em; }
+.tile { position: relative; display: flex; flex-direction: column; justify-content: flex-end; aspect-ratio: 16 / 9;
+  padding: .8em 1em; border-radius: 1em; color: #fff; text-decoration: none; overflow: hidden; outline: none;
+  background: linear-gradient(145deg, var(--c1, #2a3350), var(--c2, #141826)); border: 1px solid rgba(255,255,255,.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 .6em 1.6em rgba(0,0,0,.4); transition: transform .14s ease, box-shadow .14s ease; }
+.tile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,.18), transparent 45%); pointer-events: none; }
+.tile:focus { transform: scale(1.08); box-shadow: 0 0 0 3px #fff, 0 0 0 7px rgba(90,160,255,.55), 0 1em 2.4em rgba(90,160,255,.35); z-index: 1; }
+.tile .n { font-weight: 650; font-size: 1.05em; }
+.tile .s { font-size: .7em; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .fav { position: absolute; top: .8em; left: 1em; width: 1.6em; height: 1.6em; border-radius: .4em; }
+.hint { opacity: .45; font-size: .75em; text-align: center; }

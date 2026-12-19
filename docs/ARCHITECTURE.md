@@ -88,7 +88,7 @@ Each profile is a real Linux user: separate browser history, app/game sign-ins, 
 
 ## 6c. Boot animation & seamless handoff
 
-Plymouth theme `faction` (animated logo) → greetd → shell/greeter. Plymouth quits with `--retain-splash`; the shell's first frame is the same logo on the same background and animates into Home (or the profile picker), so there is no black flash or text between boot and TV. Compositor and shell start on the same DRM device plymouth used.
+Plymouth theme `faction`: two wings spinning (three-dot-menu-morph style) that merge into the F4CTi0N logo when boot finishes. Exact geometry and timing: **image/plymouth/SPEC.md**. Plymouth → greetd → shell/greeter. Plymouth quits with `--retain-splash`; the shell's first frame is the same logo on the same background and animates into Home (or the profile picker), so there is no black flash or text between boot and TV. Compositor and shell start on the same DRM device plymouth used.
 
 ## 7. Input model
 

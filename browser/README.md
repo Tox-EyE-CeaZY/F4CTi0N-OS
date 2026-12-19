@@ -1,0 +1,65 @@
+# F4CTi0N browser
+
+A full Chromium with a TV overlay extension, so every site works with a remote, a controller, or the phone remote.
+Nothing about Chromium is cut down: tabs, downloads, sign-ins and extensions all still work.
+
+## Pieces
+
+| Path | What it is |
+|------|-----------|
+| `extension/` | MV3 extension "F4CTi0N OS" (ID `mokjfccjecogefgboilnhdkgbcpimamh`, fixed by `key` in the manifest) |
+| `extension/content/overlay.js` | Spatial navigation, focus ring, cursor mode, on-screen keyboard, TV menu, toasts, install prompt |
+| `extension/lib/` | DOM-free logic (spatial scoring, OSK model, key routing, download categories), unit-tested with Node |
+| `extension/background.js` | Download sorting, install prompts, tabs/zoom/window commands, OSK relay, phone keyboard socket |
+| `extension/newtab/` | TV new-tab page: clock, search, "Watch" tiles, frequently visited |
+| `native-host/faction-browser-host` | Native messaging host `org.faction.browser` → D-Bus `org.faction.Packages` / `org.faction.Shell` |
+| `bin/faction-browser` | Launcher (`faction-browser [URL]`, `faction-browser --app URL` for web apps) |
+| `bin/faction-browser-chrome-setup` | Optional Google Chrome Flatpak for Widevine DRM sites |
+| `policies/faction.json` | Chromium managed policy (no download prompt, Downloads folder, autoplay) |
+| `install.sh` | Puts all of the above into an image root |
+
+## Controls
+
+| Remote / controller | In a page |
+|---|---|
+| D-pad / arrows | Move focus to the nearest thing in that direction. If nothing's there, scroll. |
+| Select (Enter, A) | Activate. On a text field: open the on-screen keyboard. |
+| Hold Select (½ s), or Y | Cursor mode: arrows / left stick move a pointer, Select clicks, pushing an edge scrolls. Back leaves it. |
+| Back (Esc, B) | Close keyboard/menu → stop editing → leave cursor mode → page's own Escape → history back |
+| Menu (KEY_COMPOSE, Start) | TV menu: back/forward/reload, address bar, cursor mode, zoom, toolbar, new/close tab, tabs, recent downloads, exit |
+| Search key | TV menu with the address bar and keyboard open |
+| Right stick | Scroll |
+
+Sites already built for remotes (`youtube.com/tv`, Plex TV) get keys untouched (`passthrough` setting).
+Fullscreen video gets keys untouched, so players' own seek/volume keys work.
+A real pointer (inputd `pointer` profile, touchpad) works too; the focus ring hides until the next d-pad press.
+
+The phone remote: while the overlay's keyboard is open, the extension tells faction-remote
+(`ws://127.0.0.1:7381/api`, `{"t":"osk",...}`) and phone typing comes straight into the field.
+
+## Downloads
+
+- Saved straight into `~/Downloads/{Videos,Music,Images,Files,Apps}` (`lib/categorize.js`).
+- `.faction`, `.flatpak`, `.flatpakref`, `.apk` and `.zip` are inspected by `org.faction.Packages.Inspect`.
+  If installable, the page shows "Install <name>?"; Install starts `org.faction.Packages.Install` and progress shows as toasts.
+  On pages the extension can't draw on (chrome://), it falls back to `org.faction.Shell.Prompt`.
+- The host only accepts files inside `~/Downloads` (symlinks resolved).
+- It writes `$XDG_RUNTIME_DIR/faction/browser-claims/<sha1(path)>` so the downloads sorter/mediad can skip a second prompt.
+
+## Engines
+
+- **Chromium** (default, Fedora RPM): extension loaded with `--load-extension` (still supported in unbranded Chromium).
+- **Google Chrome Flatpak** (optional, for Widevine): `faction-browser-chrome-setup`. Branded Chrome dropped `--load-extension`
+  in v137, so the extension is force-installed by policy from a signed CRX that CI publishes
+  (`/usr/share/faction/browser/chrome-update-url`). The native host runs on the host through `flatpak-spawn --host`.
+
+Profiles: each F4CTi0N profile is a Linux user, so the launcher uses the default `~/.config/chromium` and never a
+shared `--user-data-dir`. Guest runs in normal mode because its home is wiped at sign-out
+and incognito would switch the overlay off. `FACTION_BROWSER_INCOGNITO=1` forces incognito.
+
+## Tests
+
+```
+pytest tests/browser                      # host + static checks + Node unit tests
+pytest tests/browser/test_overlay_chromium.py   # real Chromium, needs `pip install playwright && playwright install chromium`
+```

@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "F4CTi0N OS",
+  "version": "1.0.0",
+  "description": "Makes Chromium usable from a TV remote or game controller: spatial navigation, cursor mode, on-screen keyboard, TV menu, and app install prompts.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzXzpSAwgzIAdaIH/qCXAq/JJ8+xe2ZFs48rhueYmhgO15y2dphh6SHK7MyP2j0KYH2JW2gbuVuuVVZvmOhPGbvlc/HrdirwjLVXTcYbq5YGDOprc2x39wzpEELBfoKRJwv55+uzKFu4I3pgkp/Kqw5AZQd9/MZOpPJGvU5qV30VUC8je3ZVN6c8mcOFZNsKaoUWcG5L5HX5vwPdJBjnEtexjkT3CfZF2X42wjMEjdLpq2qra3L5qWxOQfmOEVdB0qxT+OD+ia45oVEPT4zKUtuXrKNuuyQhvz5zmNH+tYaayJrRQxg5mFSRLRLob3OsknZV64FvGlqnU2bj/1UxE1QIDAQAB",
+  "minimum_chrome_version": "121",
+  "icons": { "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["downloads", "downloads.open", "nativeMessaging", "storage", "tabs", "search", "topSites", "declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "incognito": "spanning",
+  "chrome_url_overrides": { "newtab": "newtab/index.html" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "match_about_blank": true,
+      "run_at": "document_idle",
+      "js": ["lib/keys.js", "lib/spatial.js", "lib/osk.js", "content/style.js", "content/overlay.js"]
+    },
+    {
+      "matches": ["https://www.youtube.com/tv*"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["content/yt-tv.js"]
+    }
+  ],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "youtube_tv", "enabled": true, "path": "rules/youtube-tv-ua.json" }]
+  }
+}

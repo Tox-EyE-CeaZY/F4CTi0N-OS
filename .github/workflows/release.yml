@@ -1,0 +1,23 @@
+name: Release
+# Manual: Actions → Release → Run. Creates a GitHub release and builds both ISOs onto it.
+# Installed systems update from the ghcr.io image (build-image.yml), not from releases.
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Version, e.g. 0.1.0", required: true }
+
+jobs:
+  create:
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    outputs: { tag: "${{ steps.t.outputs.tag }}" }
+    steps:
+      - id: t
+        run: echo "tag=v${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "${{ steps.t.outputs.tag }}" -R "${{ github.repository }}" --target "${{ github.sha }}" --generate-notes --title "${{ github.event.repository.name }} ${{ inputs.version }}"
+  isos:
+    needs: create
+    permissions: { contents: write, packages: read }
+    uses: ./.github/workflows/build-iso.yml
+    with: { tag: "${{ needs.create.outputs.tag }}" }

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=F4CTi0N
+Description=Two spinning wings that merge into the logo
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/faction
+ScriptFile=/usr/share/plymouth/themes/faction/faction.script

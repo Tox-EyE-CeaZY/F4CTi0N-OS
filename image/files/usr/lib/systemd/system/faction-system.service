@@ -1,0 +1,13 @@
+[Unit]
+Description=F4CTi0N profiles and network service
+After=dbus.service NetworkManager.service
+
+[Service]
+Type=dbus
+BusName=org.faction.Accounts
+ExecStart=/usr/bin/faction-system
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

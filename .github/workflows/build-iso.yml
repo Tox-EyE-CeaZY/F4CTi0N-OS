@@ -1,0 +1,58 @@
+name: Build installer ISOs
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, packages: read }
+    strategy:
+      matrix:
+        variant: [interactive, auto]
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - uses: actions/checkout@v4
+      - name: Lowercase names (GHCR requires lowercase)
+        run: |
+          echo "IMAGE=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "REGISTRY=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: Prepare config
+        run: |
+          owner="$OWNER"
+          sed -e "s#@OWNER@#$owner#g" -e "s#@IMAGE@#$IMAGE#g" image/iso/${{ matrix.variant }}.toml > config.toml
+          echo "REF=ghcr.io/$owner/$IMAGE:stable" >> "$GITHUB_ENV"
+      - name: Pull image
+        run: sudo podman pull "$REF"
+      - name: Build ISO
+        run: |
+          mkdir -p output
+          sudo podman run --rm --privileged --pull=newer \
+            --security-opt label=type:unconfined_t \
+            -v ./config.toml:/config.toml:ro -v ./output:/output \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            quay.io/centos-bootc/bootc-image-builder:latest \
+            --type anaconda-iso --rootfs btrfs --use-librepo=True "$REF"
+          name="${IMAGE}-${{ matrix.variant }}"
+          [ "${{ matrix.variant }}" = auto ] && name="${IMAGE}-autoinstall-ERASES-DISK"
+          sudo mv output/bootiso/install.iso "$name.iso"
+          sha256sum "$name.iso" > "$name.iso.sha256"
+          ls -lh "$name.iso"
+          echo "ISO=$name.iso" >> "$GITHUB_ENV"
+      - name: Attach to release
+        if: github.event_name == 'release' || inputs.tag != ''
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          TAG: "${{ inputs.tag || github.event.release.tag_name }}"
+        run: gh release upload "$TAG" "$ISO" "$ISO.sha256" --clobber -R "${{ github.repository }}"
+      - name: Upload artifact
+        if: github.event_name != 'release' && inputs.tag == ''
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.variant }}-iso", path: "*.iso*", retention-days: 7 }

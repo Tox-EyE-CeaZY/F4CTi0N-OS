@@ -1,0 +1,9 @@
+[Unit]
+Description=Quit the boot splash if the TV session never takes over
+
+[Timer]
+OnBootSec=45s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

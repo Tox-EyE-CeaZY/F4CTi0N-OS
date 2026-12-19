@@ -1,0 +1,228 @@
+"""End-to-end: load the extension into a real Chromium and drive it with remote keys.
+Skipped unless Playwright and its Chromium are installed (CI / dev machines, not the image)."""
+import functools
+import http.server
+import threading
+from pathlib import Path
+
+import pytest
+
+pw = pytest.importorskip("playwright.sync_api")
+
+ROOT = Path(__file__).resolve().parents[2]
+EXT = str(ROOT / "browser/extension")
+PAGES = Path(__file__).parent / "pages"
+
+
+@pytest.fixture(scope="module")
+def server():
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(PAGES))
+    handler.log_message = lambda *a: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def pwr():
+    with pw.sync_playwright() as p:
+        yield p
+
+
+def launch(p, profile, **kw):
+    try:
+        return p.chromium.launch_persistent_context(
+            str(profile), channel="chromium", headless=True,
+            args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"], **kw)
+    except Exception as e:  # browser binary missing
+        pytest.skip(f"chromium unavailable: {e}")
+
+
+@pytest.fixture(scope="module")
+def ctx(pwr, tmp_path_factory):
+    c = launch(pwr, tmp_path_factory.mktemp("profile"), viewport={"width": 1280, "height": 720})
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def page(ctx, server):
+    pg = ctx.new_page()
+    pg.goto(server + "/grid.html")
+    pg.wait_for_function("document.querySelector('faction-tv-overlay') !== null || document.readyState === 'complete'")
+    pg.wait_for_timeout(300)
+    yield pg
+    pg.close()
+
+
+def active(pg):
+    return pg.evaluate("document.activeElement && document.activeElement.id")
+
+
+def press(pg, key, n=1):
+    for _ in range(n):
+        pg.keyboard.press(key)
+        pg.wait_for_timeout(60)
+
+
+def test_spatial_navigation(page):
+    press(page, "ArrowDown")
+    assert active(page) == "a1"
+    press(page, "ArrowRight")
+    assert active(page) == "a2"
+    press(page, "ArrowDown")
+    assert active(page) == "b2"
+    press(page, "ArrowRight")
+    assert active(page) == "d1", "role=button div is reachable"
+    press(page, "Enter")
+    assert page.evaluate("window.clicked") == "d1"
+
+
+def test_select_on_button_clicks(page):
+    press(page, "ArrowDown", 2)
+    assert active(page) == "b1"
+    press(page, "Enter")
+    assert page.evaluate("window.clicked") == "b1"
+
+
+def test_osk_types_and_submits(page):
+    press(page, "ArrowDown", 3)
+    assert active(page) == "q"
+    press(page, "Enter")                 # opens keyboard on "q" key (row 2, first key)
+    press(page, "Enter")                 # types q
+    press(page, "ArrowRight")
+    press(page, "Enter")                 # types w
+    assert page.evaluate("document.getElementById('q').value") == "qw"
+    # Bottom row, last key = Done
+    press(page, "ArrowDown", 3)
+    press(page, "ArrowLeft")             # wraps to the last key
+    press(page, "Enter")
+    assert page.evaluate("window.submitted") == "qw"
+
+
+def test_arrows_leave_unedited_field_and_back_blurs(page):
+    press(page, "ArrowDown", 3)
+    assert active(page) == "q"
+    press(page, "ArrowUp")
+    assert active(page) in ("b1", "b2", "d1")
+
+
+def test_scrolls_when_nothing_below(page):
+    press(page, "ArrowDown", 4)
+    y = page.evaluate("scrollY")
+    press(page, "ArrowDown", 3)
+    assert page.evaluate("scrollY") > y
+
+
+def test_long_press_cursor_mode_click(page):
+    press(page, "ArrowDown", 2)          # ring on b1
+    page.keyboard.down("Enter")
+    for _ in range(8):                   # key repeat while held
+        page.wait_for_timeout(90)
+        page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    assert page.evaluate("window.clicked") is None, "long press must not click"
+    # cursor starts on b1; move right ~ one button
+    page.keyboard.down("ArrowRight")
+    page.wait_for_timeout(450)
+    page.keyboard.up("ArrowRight")
+    press(page, "Enter")
+    assert page.evaluate("window.clicked") in ("b2", "d1")
+
+
+def test_menu_opens_and_back_closes(page):
+    press(page, "ArrowDown")
+    press(page, "ContextMenu")
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.activeElement.tagName") == "FACTION-TV-OVERLAY"
+    press(page, "Escape")
+    page.wait_for_timeout(100)
+    assert active(page) == "a1"
+
+
+def test_download_sort_rule_in_worker(ctx):
+    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+    assert sw.evaluate("self.LumenCategorize.suggestPath('x.mkv')") == "Videos/x.mkv"
+
+
+def test_iframe_field_uses_top_keyboard(page, server):
+    page.goto(server + "/frame.html")
+    page.wait_for_timeout(400)
+    press(page, "ArrowDown")
+    assert active(page) == "top1"
+    press(page, "ArrowDown")                       # ring onto the iframe
+    press(page, "Enter")                           # focus moves into the frame
+    press(page, "ArrowDown")                       # first element inside: the input
+    frame = page.frame_locator("#fr")
+    assert frame.locator("#iq").evaluate("e => document.activeElement === e")
+    press(page, "Enter")                           # opens the keyboard (drawn by the top frame)
+    page.wait_for_timeout(200)
+    press(page, "Enter")                           # types "q" through the worker relay
+    page.wait_for_timeout(300)
+    assert frame.locator("#iq").input_value() == "q"
+
+
+def test_newtab_page_renders(ctx):
+    pg = ctx.new_page()
+    ext_id = None
+    for sw in ctx.service_workers:
+        ext_id = sw.url.split("/")[2]
+    pg.goto(f"chrome-extension://{ext_id}/newtab/index.html")
+    pg.wait_for_timeout(300)
+    assert pg.locator(".tile").count() >= 6
+    assert pg.evaluate("document.activeElement.id") == "q"
+    press(pg, "ArrowDown")
+    assert pg.evaluate("document.activeElement.className") == "tile"
+    pg.close()
+
+
+FAKE_HOST = r'''#!/usr/bin/env python3
+import json, struct, sys
+log = open(sys.argv[0] + ".log", "a")
+def rd():
+    h = sys.stdin.buffer.read(4)
+    if len(h) < 4: return None
+    return json.loads(sys.stdin.buffer.read(struct.unpack("=I", h)[0]))
+def wr(o):
+    d = json.dumps(o).encode(); sys.stdout.buffer.write(struct.pack("=I", len(d)) + d); sys.stdout.buffer.flush()
+while (m := rd()) is not None:
+    log.write(json.dumps(m) + "\n"); log.flush()
+    if m["t"] == "ping": wr({"ok": True, "faction": True, "tier": "full"})
+    elif m["t"] == "install":
+        wr({"t": "progress", "percent": 50, "message": "Installing"}); wr({"t": "done", "ok": True, "message": "ok"})
+    else: wr({"ok": False})
+'''
+
+
+def test_install_prompt_round_trip(pwr, tmp_path, server):
+    """Worker asks the page to show the install prompt; Select accepts; worker talks to the native host."""
+    import json as _json
+    profile = tmp_path / "profile"
+    hostdir = profile / "NativeMessagingHosts"
+    hostdir.mkdir(parents=True)
+    host = tmp_path / "fake-host"
+    host.write_text(FAKE_HOST)
+    host.chmod(0o755)
+    m = _json.loads((ROOT / "browser/native-host/org.faction.browser.json").read_text())
+    m["path"] = str(host)
+    (hostdir / "org.faction.browser.json").write_text(_json.dumps(m))
+    c = launch(pwr, profile)
+    try:
+        pg = c.pages[0] if c.pages else c.new_page()
+        pg.goto(server + "/grid.html")
+        pg.wait_for_timeout(400)
+        sw = c.service_workers[0] if c.service_workers else c.wait_for_event("serviceworker")
+        sw.evaluate("promptInstall('/home/p1/Downloads/Apps/tube.faction', {name: 'Tube', version: '1.2.0'})")
+        pg.wait_for_timeout(300)
+        assert pg.evaluate("document.activeElement.tagName") == "FACTION-TV-OVERLAY", "prompt took focus"
+        press(pg, "Enter")                       # "Install" is focused by default
+        log = Path(str(host) + ".log")
+        for _ in range(30):
+            if log.exists() and '"install"' in log.read_text():
+                break
+            pg.wait_for_timeout(100)
+        assert '"t": "install"' in log.read_text()
+        assert "tube.faction" in log.read_text()
+    finally:
+        c.close()

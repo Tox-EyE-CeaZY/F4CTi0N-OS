@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from faction.common import paths, settings
 
@@ -59,6 +60,33 @@ def bootc_status() -> dict:
     return {"booted": ver("booted"), "staged": ver("staged"), "rollback": ver("rollback")}
 
 
+STAGED_CHANGELOG = paths.STATE / "staged-changelog.json"
+
+
+def staged_root() -> str | None:
+    """Filesystem root of the staged deployment (ostree), if any."""
+    r = _run(["rpm-ostree", "status", "--json"], timeout=60)
+    try:
+        for d in json.loads(r.stdout)["deployments"]:
+            if d.get("staged"):
+                return f"/ostree/deploy/{d['osname']}/deploy/{d['checksum']}.{d['serial']}"
+    except (ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def save_staged_changelog() -> None:
+    root = staged_root()
+    if not root:
+        return
+    src = Path(root) / "usr/share/faction/changelog.json"
+    try:
+        STAGED_CHANGELOG.write_text(src.read_text())
+        STAGED_CHANGELOG.chmod(0o644)
+    except OSError as e:
+        print(f"no staged changelog: {e}", file=sys.stderr)
+
+
 def update_os() -> int:
     if not settings.load().get("updates.auto", True):
         return 0
@@ -70,10 +98,14 @@ def update_os() -> int:
     after = bootc_status().get("staged")
     if after and after != before:
         print(f"staged {after}")
+        save_staged_changelog()
         # Tell the logged-in TV session (best-effort; shell shows "Update ready").
-        _run(["runuser", "-u", "tv", "--", "busctl", "--user", "call", "org.faction.Shell",
-              "/org/faction/Shell", "org.faction.Shell", "Notify", "sss",
-              "Update ready", "Restart to finish installing the update.", "update"], timeout=10)
+        from faction.session.accounts import active_tv_user
+        user = active_tv_user()
+        if user:
+            _run(["busctl", f"--machine={user}@.host", "--user", "call", "org.faction.Shell",
+                  "/org/faction/Shell", "org.faction.Shell", "Notify", "sss", "Update ready",
+                  "Restart to finish installing the update.", "update"], timeout=10)
     return 0
 
 

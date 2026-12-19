@@ -67,7 +67,7 @@ Per-profile (session bus, run inside the TV session): `org.faction.Shell`, Jelly
 
 ## 6. Per-component impact
 - **Shell:** greeter mode (`--greeter`, talks greetd IPC via `$GREETD_SOCK`), profile picker, create-profile flow, switcher in quick menu, avatar in top bar, everything reads per-user settings.
-- **Browser:** profile = Linux user, so separate history is automatic. Launcher must use `~/.config/chromium` (default) and never a shared `--user-data-dir`. Guest → `--incognito`.
+- **Browser:** profile = Linux user, so separate history is automatic. Launcher must use `~/.config/chromium` (default) and never a shared `--user-data-dir`. Guest runs a normal (non-incognito) profile: the guest home is on tmpfs and wiped at sign-out, so history never persists while downloads and add-on prompts still work.
 - **Packages:** app files install to `/var/lib/faction/apps/` (system service, group `faction`), per-user state in `apps.json` under `~/.local/share/faction/` only for pins/data. Launch sets `FACTION_APP_DATA=~/.local/share/faction/appdata/<id>`. Flatpaks install `--system`.
 - **Jellyfin/games:** config per `$HOME` (already). Steam: add shared library folder on first run; Steam sign-in per profile.
 - **Phone remote:** device-level service; phones pair to the TV, not to a profile. Phone UI shows the active profile and can switch profiles (PIN entered on phone). Typed text goes to whoever is active.

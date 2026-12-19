@@ -1,0 +1,18 @@
+#!/bin/bash
+# Install the browser workstream into an image root.  Used by image/Containerfile:
+#   RUN /src/browser/install.sh /        (or DESTDIR=/tmp/root ./install.sh)
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")" && pwd)"
+DEST="${1:-${DESTDIR:-/}}"
+
+install -d "$DEST/usr/share/faction/browser" "$DEST/usr/libexec/faction" "$DEST/usr/bin" \
+           "$DEST/etc/chromium/native-messaging-hosts" "$DEST/etc/chromium/policies/managed" \
+           "$DEST/usr/share/applications" "$DEST/usr/share/icons/hicolor/128x128/apps"
+rm -rf "$DEST/usr/share/faction/browser/extension"
+cp -r "$SRC/extension" "$DEST/usr/share/faction/browser/extension"
+install -m 0755 "$SRC/bin/faction-browser" "$SRC/bin/faction-browser-chrome-setup" "$DEST/usr/bin/"
+install -m 0755 "$SRC/native-host/faction-browser-host" "$SRC/native-host/faction-browser-host-flatpak" "$DEST/usr/libexec/faction/"
+install -m 0644 "$SRC/native-host/org.faction.browser.json" "$DEST/etc/chromium/native-messaging-hosts/"
+install -m 0644 "$SRC/policies/faction.json" "$DEST/etc/chromium/policies/managed/faction.json"
+install -m 0644 "$SRC/data/faction-browser.desktop" "$DEST/usr/share/applications/"
+install -m 0644 "$SRC/data/faction-browser.png" "$DEST/usr/share/icons/hicolor/128x128/apps/"
