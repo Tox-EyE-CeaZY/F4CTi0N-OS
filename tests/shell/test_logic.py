@@ -182,3 +182,92 @@ def test_who_is_this_and_guide(qapp, tmp_path):
     sh.bus.factionSignal.emit("Input", "Action", ["home", "bt:xbox"])   # linked to p1
     spin(qapp)
     assert offers == ["p1"]
+
+
+def test_mode_switch_actions(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    opened, quick, remote = [], [], []
+    sh.modes.openRequested.connect(lambda: opened.append(1))
+    sh.modes.quickMenuRequested.connect(lambda: quick.append(1))
+    sh.remoteAction.connect(lambda a, d: remote.append(a))
+    sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "bt:xbox"])
+    assert spin(qapp, until=lambda: opened)
+    sh.bus.factionSignal.emit("Input", "Action", ["quick_menu", "bt:xbox"])
+    assert spin(qapp, until=lambda: quick)
+    assert remote == []                     # signal-only: nothing leaks into the normal remote path
+    tiles = {t["id"]: t for t in sh.modes.tiles}
+    assert set(tiles) == {"tv", "steam", "desktop"} and tiles["tv"]["current"]
+
+
+def test_steam_tile_rules(qapp, tmp_path):
+    sh = make_shell(tmp_path)               # mock, full tier
+    sh.modes.refresh()
+    assert spin(qapp, until=lambda: next(t for t in sh.modes.tiles if t["id"] == "steam")["enabled"])
+    sh.modes._steam = {"ok": False, "reason": "Steam isn't installed"}
+    sh.modes._rebuild()
+    st = next(t for t in sh.modes.tiles if t["id"] == "steam")
+    assert not st["enabled"] and st["reason"] == "Steam isn't installed"
+    toasts = []
+    sh.modes.toast.connect(lambda *a: toasts.append(a))
+    sh.modes._steam = {"ok": False, "reason": "Steam isn't installed"}
+    sh.modes._go_steam()
+    assert toasts and toasts[-1][0] == "Steam unavailable"
+
+
+def test_steam_tile_lite_tier(qapp, tmp_path):
+    sh = make_shell(tmp_path, tier="lite")
+    sh.modes._steam = {"ok": True, "reason": ""}
+    sh.modes._rebuild()
+    st = next(t for t in sh.modes.tiles if t["id"] == "steam")
+    assert not st["enabled"] and "full tier" in st["reason"]
+
+
+def test_direct_switch_desktop_and_tv(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    calls, nav = [], []
+    sh.switchToDesktop = lambda: calls.append("desktop")
+    sh.navigate.connect(nav.append)
+    sh.bus.factionSignal.emit("Input", "Action", ["switch:desktop", "x"])
+    spin(qapp)
+    assert calls == ["desktop"]
+    sh.modes._current = "steam"
+    sh.bus.factionSignal.emit("Input", "Action", ["switch:tv", "x"])
+    spin(qapp)
+    assert sh.modes.current == "tv" and nav == ["home"]
+
+
+def test_greeter_ignores_mode_switch(qapp, tmp_path):
+    sh = make_shell(tmp_path, greeter=True)
+    opened = []
+    sh.modes.openRequested.connect(lambda: opened.append(1))
+    sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "x"])
+    spin(qapp)
+    assert not opened
+
+
+def test_remap_rows(qapp, tmp_path):
+    from faction_shell.backend import build_remap_rows
+    cat = [{"action": "select", "label": "Select"}, {"action": "mode_switch", "label": "Mode switcher"},
+           {"action": "home", "label": "Home"}]
+    b = {"keys": {"BTN_SOUTH": "select", "BTN_MODE": "home"}, "scancodes": {},
+         "hold": {"home": {"ms": 700, "action": "mode_switch"}},
+         "learned": {"keys": {"BTN_SOUTH": None, "BTN_WEST": "select"}}}
+    rows = {r["action"]: r for r in build_remap_rows(cat, b, [{"action": "launch:netflix", "label": "Open Netflix"}])}
+    assert rows["select"]["buttons"] == "X"             # learned override replaced A
+    assert rows["home"]["buttons"] == "Guide"
+    assert rows["mode_switch"]["buttons"].startswith("hold") and rows["mode_switch"]["system"]
+    assert rows["launch:netflix"]["buttons"] == ""
+
+
+def test_remap_load_and_unbound(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh.devices.refresh()
+    spin(qapp, until=lambda: sh.devices.devices)
+    sh.devices.loadRemap("bt:xbox")
+    assert spin(qapp, until=lambda: sh.devices.remap.get("rows"))
+    assert sh.devices.remap["name"].startswith("Xbox")
+    seen = []
+    sh.devices.unbound.connect(lambda i, c, n: seen.append((i, c, n)))
+    sh.bus.factionSignal.emit("Input", "Unbound", ["bt:xbox", "BTN_TL"])
+    spin(qapp)
+    assert seen and seen[0][0] == "bt:xbox"

@@ -9,6 +9,7 @@ Overlay {
         {id: "pair", label: "Controllers", icon: "gamepad"},
         {id: "qr", label: "Phone remote", icon: "phone"},
         {id: "wifi", label: "Wi-Fi", icon: "wifi"},
+        {id: "mode", label: "Switch mode", icon: "tv"},
         {id: "desktop", label: "Desktop", icon: "desktop"},
         {id: "sleep", label: "Sleep", icon: "moon"},
         {id: "restart", label: "Restart", icon: "restart"},
@@ -22,6 +23,7 @@ Overlay {
         case "pair": Devices.startSeeking("user"); Nav.go("pairing"); break
         case "qr": Nav.go("qr"); break
         case "wifi": Nav.go("settings", "network"); break
+        case "mode": Modes.open(); break
         case "desktop": Nav.go("confirmDesktop"); break
         case "sleep": Shell.power("suspend"); break
         case "restart": Shell.power("reboot"); break

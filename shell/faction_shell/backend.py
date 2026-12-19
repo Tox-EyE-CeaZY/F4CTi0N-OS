@@ -261,6 +261,47 @@ class Media(QObject):
 
 
 # --------------------------------------------------------------------------- Devices / pairing / learn
+def build_remap_rows(catalog, bindings, app_actions=()):
+    """Catalog [{action,label}] + Bindings {keys,scancodes,hold,learned:{keys,scancodes,hold}} ->
+    [{action,label,buttons:str,system:bool}]. Learned bindings override the profile; null/none unbinds."""
+    cur: dict = {}
+    for sec in ("keys", "scancodes"):
+        merged = dict(bindings.get(sec) or {})
+        merged.update((bindings.get("learned") or {}).get(sec) or {})
+        for code, act in merged.items():
+            if act:
+                cur.setdefault(act, []).append(("scan " if sec == "scancodes" else "") + _pretty_code(code))
+    hold = dict(bindings.get("hold") or {})
+    hold.update((bindings.get("learned") or {}).get("hold") or {})
+    for src, h in hold.items():
+        act = h.get("action") if isinstance(h, dict) else h
+        if act:
+            cur.setdefault(act, []).append("hold " + _pretty_code(src))
+    rows = []
+    for c in list(catalog) + list(app_actions):
+        a = c.get("action")
+        if not a:
+            continue
+        rows.append({"action": a, "label": c.get("label", a), "buttons": ", ".join(cur.get(a, [])),
+                     "system": a in ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu")})
+    return rows
+
+
+_PAD = {"BTN_SOUTH": "A", "BTN_EAST": "B", "BTN_WEST": "X", "BTN_NORTH": "Y", "BTN_TL": "LB", "BTN_TR": "RB",
+        "BTN_MODE": "Guide", "BTN_START": "Menu", "BTN_SELECT": "View", "BTN_THUMBL": "Left stick click",
+        "BTN_THUMBR": "Right stick click"}
+
+
+def _pretty_code(code: str) -> str:
+    if code in _PAD:
+        return _PAD[code]
+    c = str(code)
+    for pre in ("BTN_", "KEY_"):
+        if c.startswith(pre):
+            c = c[len(pre):]
+    return c.replace("_", " ").title() if c.isupper() else c
+
+
 class Devices(QObject):
     devicesChanged = Signal()
     pairingChanged = Signal()
@@ -275,14 +316,49 @@ class Devices(QObject):
         self._devices, self._pairing = [], {"state": "idle", "candidates": []}
         self._learn = {"active": False, "action": "", "device": "", "code": ""}
         self._passkey = {}
+        self._remap = {"device": "", "rows": []}
         bus.factionSignal.connect(self._on_signal)
         bus.availabilityChanged.connect(lambda c, up: up and c in ("Input", "Pairing") and self.refresh())
 
     passkeyChanged = Signal()
+    remapChanged = Signal()
+    unbound = Signal(str, str, str)       # device_id, code, device name
     devices = _prop("QVariantList", "_devices", devicesChanged)
     passkey = _prop("QVariantMap", "_passkey", passkeyChanged)
     pairing = _prop("QVariantMap", "_pairing", pairingChanged)
     learn = _prop("QVariantMap", "_learn", learnChanged)
+    remap = _prop("QVariantMap", "_remap", remapChanged)
+
+    # --- button remap (org.faction.Input ListActions / Bindings / StartLearn) ---
+    @Slot(str)
+    def loadRemap(self, device_id):
+        """Build {device, name, rows:[{action,label,buttons}]} for the remap screen."""
+        st = {"device": device_id, "name": self._name_of(device_id), "rows": [], "loading": True}
+        self._remap = st
+        self.remapChanged.emit()
+        box = {}
+
+        def have():
+            if "cat" in box and "bind" in box:
+                self._remap = {"device": device_id, "name": st["name"], "loading": False,
+                               "rows": build_remap_rows(box["cat"], box["bind"], self._app_actions())}
+                self.remapChanged.emit()
+        self.bus.call_json("Input", "ListActions", cb=lambda r, e: (box.update(cat=r or []), have()), default=[])
+        self.bus.call_json("Input", "Bindings", device_id, cb=lambda r, e: (box.update(bind=r or {}), have()), default={})
+
+    def _app_actions(self):
+        return getattr(self, "app_actions", [])
+
+    def _name_of(self, device_id):
+        for d in self._devices:
+            if d.get("id") == device_id:
+                return d.get("name", device_id)
+        return device_id
+
+    @Slot(str)
+    def unbindNext(self, device_id):
+        """The next button pressed on this device is set to do nothing."""
+        self.startLearn("none", device_id)
 
     @Slot()
     def refresh(self):
@@ -354,6 +430,10 @@ class Devices(QObject):
             elif member == "Learned":
                 self._learn = {"active": False, "action": args[0], "device": args[1], "code": args[2]}
                 self.learnChanged.emit()
+                if self._remap.get("device"):
+                    self.loadRemap(self._remap["device"])
+            elif member == "Unbound" and len(args) >= 2:
+                self.unbound.emit(args[0], args[1], self._name_of(args[0]))
             elif member == "NoInputDevices":
                 self.overlayRequested.emit("boot")
             elif member == "InputDeviceAvailable":
@@ -696,6 +776,110 @@ class Osk(QObject):
 
 
 # --------------------------------------------------------------------------- Root
+class Modes(QObject):
+    """F4CTi0N / Steam / Desktop switcher. inputd emits signal-only Actions on the system bus:
+    mode_switch (open the switcher), switch:tv|steam|desktop (jump), quick_menu."""
+    tilesChanged = Signal()
+    openRequested = Signal()
+    toast = Signal(str, str, str)
+    quickMenuRequested = Signal()
+
+    def __init__(self, shell, parent=None):
+        super().__init__(parent)
+        self.shell = shell
+        self._current = "tv"
+        self._steam = {"ok": False, "reason": "Checking…"}
+        self._game_running = False
+        self._tiles = []
+        self._rebuild()
+
+    tiles = _prop("QVariantList", "_tiles", tilesChanged)
+    current = Property(str, lambda s: s._current, notify=tilesChanged)
+
+    def _rebuild(self):
+        sh = self.shell
+        steam_ok, steam_why = self._steam.get("ok", False), self._steam.get("reason", "")
+        if sh._tier == "lite":
+            steam_ok, steam_why = False, "Steam needs the full tier (a Vulkan GPU)"
+        self._tiles = [
+            {"id": "tv", "label": "F4CTi0N", "sub": "Home, apps and media", "icon": "tv",
+             "enabled": True, "reason": "", "current": self._current == "tv"},
+            {"id": "steam", "label": "Steam", "sub": "Big Picture on a gamepad", "icon": "gamepad",
+             "enabled": bool(steam_ok), "reason": "" if steam_ok else steam_why, "current": self._current == "steam"},
+            {"id": "desktop", "label": "Desktop", "sub": "Full desktop, TV mode closes", "icon": "desktop",
+             "enabled": True, "reason": "", "current": False},
+        ]
+        self.tilesChanged.emit()
+
+    def refresh(self, then=None):
+        def got(st):
+            self._steam = st
+            if st.get("running"):
+                self._current = "steam"
+            elif self._current == "steam" and not st.get("game"):
+                self._current = "tv"
+            self._game_running = bool(st.get("game"))
+            self._rebuild()
+            if then:
+                then()
+        self.shell.providers.steam_status(got)
+
+    def on_action(self, action):
+        if self.shell._greeter:
+            return
+        if action == "mode_switch":
+            self.open()
+        elif action.startswith("switch:"):
+            self.switchTo(action.split(":", 1)[1])
+        elif action == "quick_menu":
+            self.shell.providers.focus_shell()
+            self.quickMenuRequested.emit()
+
+    @Slot()
+    def open(self):
+        """Raise the shell above Steam/a game (they keep running), then show the tiles."""
+        self.refresh(then=lambda: (self.shell.providers.focus_shell(), self.openRequested.emit()))
+
+    @Slot()
+    def dismissed(self):
+        """Closed without choosing: give focus back to whatever was running."""
+        if self._current == "steam" or self._game_running:
+            self.shell.providers.resume_game()
+
+    @Slot(str)
+    def switchTo(self, mode):
+        sh = self.shell
+        if mode == "desktop":
+            sh.switchToDesktop()
+        elif mode == "steam":
+            self.refresh(then=self._go_steam)
+        elif mode == "tv":
+            self._current = "tv"
+            self._rebuild()
+            sh.providers.focus_shell()
+            sh.navigate.emit("home")
+
+    def _go_steam(self):
+        if not self._steam.get("ok"):
+            self.toast.emit("Steam unavailable", self._steam.get("reason", ""), "warning")
+            self.shell.providers.focus_shell()
+            return
+        if self.shell._mock:
+            self.toast.emit("Mock", "Would open Steam Big Picture", "gamepad")
+            self._current = "steam"
+            self._rebuild()
+            return
+
+        def done(err):
+            if err:
+                self.toast.emit("Couldn't open Steam", err, "warning")
+                self.shell.providers.focus_shell()
+            else:
+                self._current = "steam"
+                self._rebuild()
+        self.shell.providers.steam_bigpicture(done)
+
+
 class Shell(QObject):
     toast = Signal(str, str, str)
     navigate = Signal(str)
@@ -721,9 +905,10 @@ class Shell(QObject):
         self.remote = Remote(bus, self)
         self.updates = Updates(bus, self)
         self.osk = Osk(bus, self)
+        self.modes = Modes(self, self)
         from .network import Network
         self.network = Network(bus, use_mock, self)
-        for o in (self.media, self.devices, self.prompts, self.remote, self.updates):
+        for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes):
             o.toast.connect(self.toast)
         self.network.message.connect(lambda m: self.toast.emit("Network", m, "wifi"))
         self._jf_rows: list = []
@@ -751,6 +936,9 @@ class Shell(QObject):
             self.button.emit(args[0], args[1])
         elif member == "Action":
             a = args[0]
+            if a in ("mode_switch", "quick_menu") or a.startswith("switch:"):
+                self.modes.on_action(a)
+                return
             if a.startswith("launch:") and not self._greeter:
                 self.launchApp(a.split(":", 1)[1])
             self.remoteAction.emit(a, args[1])
@@ -796,6 +984,8 @@ class Shell(QObject):
         self._build_home()
 
     def _build_home(self):
+        self.devices.app_actions = [{"action": "launch:" + a["id"], "label": "Open " + a.get("name", a["id"])}
+                                    for a in self.apps._apps if a.get("id")]
         rows = []
         cont = [r for r in self._jf_rows if "continue" in r.get("id", "").lower()
                 or r.get("title", "").lower().startswith("continue")]

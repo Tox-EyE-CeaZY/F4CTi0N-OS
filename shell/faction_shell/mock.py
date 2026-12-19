@@ -50,6 +50,7 @@ class Input(MockService):
             {"id": "phone:1", "name": "Pixel (phone remote)", "kind": "phone", "bus": "virtual"},
         ]
         self.learning = None
+        self.learned = {}
 
     def ListDevices(self):
         return json.dumps(self.devices)
@@ -63,10 +64,31 @@ class Input(MockService):
         if self.learning:
             a, d = self.learning
             self.learning = None
-            self.emit("Learned", a, d, "0x%04x" % random.randint(0x100, 0xfff))
+            code = "0x%04x" % random.randint(0x100, 0xfff)
+            self.learned.setdefault(d, {})[code] = None if a == "none" else a
+            self.emit("Learned", a, d, code)
 
     def CancelLearn(self):
         self.learning = None
+
+    def ListActions(self):
+        names = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "select": "Select / OK", "back": "Back",
+                 "home": "Home", "menu": "Menu / options", "play_pause": "Play / pause", "vol_up": "Volume up",
+                 "vol_down": "Volume down", "mute": "Mute", "search": "Search", "keyboard": "On-screen keyboard",
+                 "mode_switch": "Mode switcher (F4CTi0N / Steam / Desktop)", "switch:tv": "Go to F4CTi0N",
+                 "switch:steam": "Go to Steam", "switch:desktop": "Go to Desktop", "quick_menu": "Quick menu",
+                 "none": "Do nothing"}
+        return json.dumps([{"action": k, "label": v} for k, v in names.items()])
+
+    def Bindings(self, device_id):
+        if "xbox" in device_id:
+            keys = {"BTN_SOUTH": "select", "BTN_EAST": "back", "BTN_MODE": "home", "BTN_START": "menu", "BTN_SELECT": "keyboard"}
+            hold = {"home": {"ms": 700, "action": "mode_switch"}}
+        else:
+            keys = {"KEY_OK": "select", "KEY_BACK": "back", "KEY_HOMEPAGE": "home", "KEY_TV": "mode_switch"}
+            hold = {}
+        return json.dumps({"device_id": device_id, "profile": "mock", "keys": keys, "scancodes": {}, "hold": hold,
+                           "learned": {"scancodes": self.learned.get(device_id, {})}})
 
     def ResetDevice(self, device_id):
         return None

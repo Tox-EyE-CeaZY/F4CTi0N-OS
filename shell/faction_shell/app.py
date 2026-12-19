@@ -82,7 +82,7 @@ def main(argv=None) -> int:
         "Shell": shell, "Apps": shell.apps, "Media": shell.media, "Devices": shell.devices,
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
-        "Changelog": shell.changelog, "Greeter": greeter,
+        "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
@@ -113,6 +113,9 @@ def main(argv=None) -> int:
                 for ch in k[5:]:
                     for t in (QEvent.KeyPress, QEvent.KeyRelease):
                         QGuiApplication.sendEvent(window, QKeyEvent(t, 0, Qt.NoModifier, ch))
+                return
+            if k.startswith("action:"):   # org.faction.Input.Action, as inputd would send it
+                bus.factionSignal.emit("Input", "Action", [k[7:], "dev:remote"])
                 return
             if k.startswith("btn:"):   # raw controller button (passkeys)
                 shell.button.emit(k[4:], "dev:pad")

@@ -34,3 +34,5 @@ GreeterView 1.0 GreeterView.qml
 PasskeyEntry 1.0 PasskeyEntry.qml
 ProfileWizard 1.0 ProfileWizard.qml
 MainView 1.0 MainView.qml
+ModeSwitcher 1.0 ModeSwitcher.qml
+RemapScreen 1.0 RemapScreen.qml

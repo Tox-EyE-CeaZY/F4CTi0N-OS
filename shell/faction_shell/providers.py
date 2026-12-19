@@ -119,3 +119,65 @@ class Providers(QObject):
                 return g.launch(game)
             return None
         self.run(work, lambda _r: None)
+
+
+    # --- mode switcher (F4CTi0N / Steam / Desktop) ---
+    STEAM_ENTRY = {"id": "steam:bigpicture", "title": "Steam", "kind": "game", "source": "custom"}
+
+    def steam_status(self, cb):
+        """cb({"ok": bool, "reason": str, "running": bool}). Steam needs the full tier and an install."""
+        def work():
+            g = _module("faction.games")
+            if self.use_mock and g is None:
+                return {"ok": True, "reason": "", "running": False}
+            if g is None:
+                return {"ok": False, "reason": "Games support isn't installed", "running": False}
+            if hasattr(g, "available") and not g.available():
+                return {"ok": False, "reason": "Steam needs the full tier (a Vulkan GPU)", "running": False}
+            st = _module("faction.games.steam")
+            installed = bool(st.is_installed()) if st is not None and hasattr(st, "is_installed") else False
+            if not installed and not self.use_mock:
+                return {"ok": False, "reason": "Steam isn't installed", "running": False}
+            r = g.running() if hasattr(g, "running") else None
+            return {"ok": True, "reason": "", "running": bool(r and r.get("id") == self.STEAM_ENTRY["id"]),
+                    "game": bool(r)}
+        self.run(work, lambda r: cb(r or {"ok": False, "reason": "Steam isn't available", "running": False}))
+
+    def steam_bigpicture(self, cb):
+        """Big Picture via faction.games.launch(): wrapped in gamescope unless we already are in it,
+        and tracked so Guide offers Back to Faction. cb(error_or_None)."""
+        def work():
+            g = _module("faction.games")
+            if g is None:
+                return "Games support isn't installed"
+            flat = False
+            st = _module("faction.games.steam")
+            try:
+                flat = bool(st and any(st.is_flatpak_root(r) for r in st.steam_roots()))
+            except Exception:
+                flat = False
+            base = ["flatpak", "run", "com.valvesoftware.Steam"] if flat else ["steam"]
+            entry = dict(self.STEAM_ENTRY, exec=base + ["-gamepadui"])
+            try:
+                g.launch(entry)
+            except Exception as e:
+                return str(e)
+            return None
+        self.run(work, lambda e: cb(e if isinstance(e, str) else None))
+
+    def focus_shell(self, cb=lambda _r: None):
+        """Raise the shell above a running game/Steam (game keeps running)."""
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "running") and g.running() is not None:
+                g.back_to_home()
+                return True
+            return False
+        self.run(work, cb)
+
+    def resume_game(self):
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "running") and g.running() is not None:
+                g.resume()
+        self.run(work, lambda _r: None)
