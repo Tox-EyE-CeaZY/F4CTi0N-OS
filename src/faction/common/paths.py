@@ -14,8 +14,12 @@ SETTINGS = CONFIG / "settings.json"
 REMOTES = CONFIG / "remotes"
 JELLYFIN = CONFIG / "jellyfin.json"
 MEDIA_DB = DATA / "media.db"
-APPS_DIR = DATA / "apps"
-APPS_DB = DATA / "apps.json"
+# Shared (device-wide) installs vs per-profile data: docs/USERS.md §2
+APPS_DIR = STATE / "apps"            # installed app files, shared by all profiles
+APPS_DB = STATE / "apps.json"        # installed app registry (shared)
+APP_DATA = DATA / "appdata"          # per-profile app data: APP_DATA / <id>
+PROFILES = STATE / "profiles"        # public profile cards for the picker
+STEAM_LIBRARY = STATE / "steam-library"
 PINS = DATA / "pins.json"
 NEXT_SESSION = STATE / "next-session"
 
@@ -24,5 +28,5 @@ DOWNLOAD_CATEGORIES = ("Videos", "Music", "Images", "Files", "Apps")
 
 
 def ensure() -> None:
-    for d in (CONFIG, REMOTES, DATA, APPS_DIR, RUNTIME):
+    for d in (CONFIG, REMOTES, DATA, APP_DATA, RUNTIME):
         d.mkdir(parents=True, exist_ok=True)

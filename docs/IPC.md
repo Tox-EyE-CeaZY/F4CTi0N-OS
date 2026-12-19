@@ -1,8 +1,14 @@
-# IPC contract (D-Bus session bus)
+# IPC contract (D-Bus)
 
 All services: bus name `org.faction.<Name>`, object `/org/faction/<Name>`, interface `org.faction.<Name>`.
 Complex values are passed as **JSON strings** (`s`) to keep bindings trivial across Python/QML/JS.
-Implementations use `dbus-next` (asyncio). The shell uses `QtDBus`.
+Implementations use **`dbus-fast`** (asyncio; API mirrors dbus-next: `dbus_fast.aio.MessageBus`,
+`dbus_fast.service.ServiceInterface, method, signal`). The shell uses `QtDBus`.
+
+**Which bus** (see docs/USERS.md §4): device-level services run once per machine as the `faction`
+system user on the **system bus**: Input, Pairing, Media, Remote, Updater, Accounts, Packages (install side).
+Per-profile services run in the TV session on the **session bus**: Shell, Downloads sorter, app launching.
+`common/bus.py` picks the bus per component; services must not hardcode it.
 
 ## org.faction.Input  (faction-inputd)
 Methods
@@ -28,18 +34,25 @@ Signals
 - `StateChanged(state_json: s)`
 - `Paired(address: s, name: s, kind: s)`
 - `PairFailed(address: s, reason: s)`
+- `PasskeyRequested(address: s, name: s, code: s)` — keyboards: shell shows the code to type
 
 ## org.faction.Media  (faction-mediad)
 Methods
 - `ListVolumes() -> s` JSON `[{id, label, mount, size, removable}]`
 - `Query(kind: s, volume_id: s, offset: i, limit: i) -> s` — kind `video|audio|image|all`; JSON `[{path, title, kind, size, mtime, duration?, thumb?}]`
 - `Rescan(volume_id: s)`
+- `Eject(volume_id: s) -> b` — unmount + power off (safe removal)
 - `ListPackages() -> s` — installable packages discovered on USB roots + Downloads `[{path, source: usb|downloads, kind}]`
 Signals
 - `VolumeAdded(volume_json: s)`, `VolumeRemoved(volume_id: s)`
 - `ScanFinished(volume_id: s, counts_json: s)`
 - `PackageFound(path: s, source: s)` — shell shows install prompt
 - `DownloadSorted(src: s, dest: s, category: s)`
+
+## org.faction.Downloads  (per profile, session bus)
+Sorts the profile's ~/Downloads into Videos/Music/Images/Files/Apps.
+Signals: `DownloadSorted(src: s, dest: s, category: s)`, `PackageFound(path: s, source: s)` (source = "downloads").
+The device-level `org.faction.Media` only reports USB packages (source = "usb").
 
 ## org.faction.Packages  (faction-pkg service)
 Methods
@@ -62,9 +75,14 @@ Signals
 ## org.faction.Updater
 Methods
 - `Status() -> s` JSON `{os:{current, staged?, checking}, flatpak:{pending}, apps:{pending}}`
+- `Changelog(which: s) -> s` — `current|staged|all`; JSON per ARCHITECTURE §10
+- `AppChangelog(app_id: s) -> s`
 - `CheckNow()`, `RebootToApply()`, `Rollback()`
 Signals
 - `UpdateReady(kind: s, version: s)`
+
+## org.faction.Accounts  (system bus)
+See docs/USERS.md §5.
 
 ## org.faction.Shell  (faction-shell)
 Methods

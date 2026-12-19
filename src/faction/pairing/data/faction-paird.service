@@ -1,0 +1,22 @@
+# Proposed unit for image/files/usr/lib/systemd/system/ (image/ is owned by the integration thread).
+# Device-level daemon on the system bus (docs/USERS.md §4). Needs the D-Bus policy that lets
+# group `faction` own org.faction.Pairing and talk to org.bluez, and polkit for BlueZ pairing.
+[Unit]
+Description=F4CTi0N Bluetooth auto-pairing
+Wants=bluetooth.service
+After=bluetooth.service dbus.service
+
+[Service]
+Type=dbus
+BusName=org.faction.Pairing
+User=faction
+Group=faction
+ExecStart=/usr/bin/python3 -m faction.pairing
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

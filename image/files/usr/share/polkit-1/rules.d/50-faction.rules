@@ -11,3 +11,15 @@ polkit.addRule(function(action, subject) {
     return polkit.Result.YES;
   }
 });
+
+// Device daemons (system user "faction", no session): USB mount/eject and Bluetooth pairing.
+polkit.addRule(function(action, subject) {
+  if (subject.user !== "faction") return;
+  var id = action.id;
+  if (id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0 ||
+      id.indexOf("org.freedesktop.udisks2.eject-media") === 0 ||
+      id.indexOf("org.freedesktop.udisks2.power-off-drive") === 0 ||
+      id.indexOf("org.bluez.") === 0) {
+    return polkit.Result.YES;
+  }
+});

@@ -1,7 +1,11 @@
-"""D-Bus helpers (dbus-next, asyncio). Every service follows docs/IPC.md naming."""
-from dbus_next.aio import MessageBus
+"""D-Bus helpers (dbus-fast, asyncio). Naming per docs/IPC.md, bus choice per docs/USERS.md §4."""
+from dbus_fast import BusType
+from dbus_fast.aio import MessageBus
 
 BUS_PREFIX = "org.faction."
+
+# Device-level services: one per machine, system bus. Everything else: session bus.
+SYSTEM_COMPONENTS = {"Input", "Pairing", "Media", "Remote", "Updater", "Accounts", "Packages"}
 
 
 def names(component: str) -> tuple[str, str]:
@@ -9,15 +13,25 @@ def names(component: str) -> tuple[str, str]:
     return BUS_PREFIX + component, "/org/faction/" + component
 
 
+def bus_type(component: str) -> BusType:
+    return BusType.SYSTEM if component in SYSTEM_COMPONENTS else BusType.SESSION
+
+
+async def connect(component: str) -> MessageBus:
+    return await MessageBus(bus_type=bus_type(component)).connect()
+
+
 async def serve(component: str, interface_obj) -> MessageBus:
-    bus = await MessageBus().connect()
+    bus = await connect(component)
     name, path = names(component)
     bus.export(path, interface_obj)
     await bus.request_name(name)
     return bus
 
 
-async def proxy(bus: MessageBus, component: str):
+async def proxy(component: str, bus: MessageBus | None = None):
+    """Interface proxy for another component; opens the right bus if none given."""
+    bus = bus or await connect(component)
     name, path = names(component)
     intro = await bus.introspect(name, path)
     return bus.get_proxy_object(name, path, intro).get_interface(name)

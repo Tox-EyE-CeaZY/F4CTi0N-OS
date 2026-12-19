@@ -19,6 +19,7 @@ F4CTi0N never installs without an on-screen confirmation.
   "name": "Tube Viewer",
   "version": "1.2.0",
   "type": "web",
+  "kind": ["app"],
   "entry": "https://www.youtube.com/tv",
   "icon": "icon.png",
   "banner": "banner.png",
@@ -42,3 +43,42 @@ F4CTi0N never installs without an on-screen confirmation.
 
 Install location: `~/.local/share/faction/apps/<id>/` (extracted), metadata in `~/.local/share/faction/apps.json`.
 Version comparison: PEP 440-ish / semver.
+
+## Add-on kinds: Apps and Customizations
+`kind` is a list: `["app"]`, `["customization"]`, or `["app", "customization"]` (an app may bundle customizations).
+
+- **App**: something you launch (tile in Apps).
+- **Customization**: changes how the OS looks or behaves. Declared in `customizations`:
+```json
+"customizations": [
+  { "type": "theme",       "path": "theme/" },            // colors, glass, fonts, sounds, wallpaper
+  { "type": "home_row",    "path": "rows/anime.qml" },    // adds a row to Home (e.g. MyAnimeList "Continue watching")
+  { "type": "provider",    "path": "providers/mal.py" },  // content provider: search/metadata/"watch on" links into apps
+  { "type": "qml_override","target": "Home", "path": "qml/Home.qml" },
+  { "type": "service",     "exec": "bin/daemon" },        // background helper in the user session
+  { "type": "system",      "path": "system/" }            // files outside the sandbox (keymaps, udev, configs)
+]
+```
+Customizations can interlink apps, e.g. a provider that maps a MyAnimeList entry to "watch in <app>" actions offered by other installed apps (apps declare `"handles": ["anime:watch", "video:url"]`).
+
+### Risk levels and warnings
+Computed by faction-pkg from what the add-on declares (never trusted from the author):
+| Level | Triggers | What the user sees before install |
+|-------|----------|-----------------------------------|
+| **safe** | app only, theme, home_row | normal install prompt |
+| **caution** | provider, service, network access from a customization | yellow notice: "This add-on runs code in the background and can change what you see." |
+| **unsafe** | qml_override, system | red full-screen warning: "This can break F4CTi0N or change it in ways that stop it working. Updates to F4CTi0N may also break it." Requires holding Select for 2 s to confirm. Shown again when the add-on updates. |
+
+Safety net: holding **Back + Home for 10 s** (or `faction.safe=1` in the boot menu) starts in **Safe Mode** with all customizations disabled; Settings → Add-ons can remove them. Customizations are disabled automatically if the shell crashes 3 times in a row after enabling one.
+
+## Add-on index (the built-in catalog)
+The OS repo has `addons/` with one folder per official/community add-on (manifest + assets, or a pointer to the add-on's own GitHub repo). CI builds `addons/index.json` and publishes it with each image build; the Store app (software center) reads it from
+`https://raw.githubusercontent.com/<owner>/<repo>/main/addons/index.json`.
+```json
+{ "version": 1, "generated": "2026-12-19T00:00:00Z",
+  "addons": [ { "id": "...", "name": "...", "kind": ["app"], "risk": "safe",
+                "summary": "...", "icon": "https://...", "source": {"type":"github","repo":"alice/tubeviewer"},
+                "categories": ["video"], "verified": true } ] }
+```
+- Users can add extra indexes (Settings → Add-ons → Sources) by URL or QR. Add-ons from outside the official index show "Unverified source".
+- Submitting: PR to `addons/` with a `addon.json` (`{source, categories}`); CI validates the manifest and computes `risk`.

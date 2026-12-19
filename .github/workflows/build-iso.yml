@@ -7,9 +7,6 @@ on:
     inputs:
       tag: { type: string, required: true }
 
-env:
-  IMAGE: ${{ github.event.repository.name }}
-  OWNER: ${{ github.repository_owner }}
 
 jobs:
   iso:
@@ -22,9 +19,14 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
+      - name: Lowercase names (GHCR requires lowercase)
+        run: |
+          echo "IMAGE=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "REGISTRY=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
       - name: Prepare config
         run: |
-          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          owner="$OWNER"
           sed -e "s#@OWNER@#$owner#g" -e "s#@IMAGE@#$IMAGE#g" image/iso/${{ matrix.variant }}.toml > config.toml
           echo "REF=ghcr.io/$owner/$IMAGE:stable" >> "$GITHUB_ENV"
       - name: Pull image

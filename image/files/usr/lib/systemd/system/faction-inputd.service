@@ -1,0 +1,22 @@
+[Unit]
+Description=F4CTi0N input and remote daemon
+After=dbus.service systemd-udevd.service
+Wants=systemd-udevd.service
+
+[Service]
+Nice=-5
+Type=dbus
+BusName=org.faction.Input
+User=faction
+Group=faction
+SupplementaryGroups=input
+ExecStart=/usr/bin/faction-inputd
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=read-only
+StateDirectory=faction
+StateDirectoryMode=2775
+
+[Install]
+WantedBy=multi-user.target

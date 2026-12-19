@@ -17,7 +17,8 @@ for s in NetworkManager-wait-online.service ModemManager.service cups.service cu
   systemctl mask "$s" 2>/dev/null || true
 done
 
-systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service
+systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service \
+  faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service
 systemctl --global enable faction-tv.target
 
 # Silent boot

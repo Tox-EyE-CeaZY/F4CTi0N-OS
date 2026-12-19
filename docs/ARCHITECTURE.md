@@ -1,6 +1,6 @@
 # F4CTi0N OS — Architecture
 
-**F4CTi0N OS** (identifiers: `faction`). Installable, immutable, Linux-based TV/media OS for PCs and old Macs.
+Working name: **F4CTi0N**. Installable, immutable, Linux-based TV/media OS for PCs and old Macs.
 Everything here is the contract that parallel workstreams build against. Change it by PR, not silently.
 
 ## 1. Goals (from the spec)
@@ -60,11 +60,11 @@ All Python code lives in one package `src/faction/` (Python 3, Fedora RPM deps o
 | Component | Path | Runs as | Purpose |
 |-----------|------|---------|---------|
 | `faction-shell` | `shell/` | TV session process | The UI. Home, apps, media, games, settings, pairing, notifications, OSK |
-| `faction-inputd` | `src/faction/input` | user service | Reads all input devices (evdev), IR (rc-core/`appleir`), maps to F4CTi0N actions, emits a virtual uinput "F4CTi0N Remote", learn mode, remote API for apps |
-| `faction-paird` | `src/faction/pairing` | user service | BlueZ auto-pairing: if no usable input device, scan BT (+IR listen), auto-pair nearest gamepad/remote by RSSI |
-| `faction-mediad` | `src/faction/media` | user service | USB auto-mount watch, media index (SQLite), package discovery on USB roots, Downloads auto-sort |
+| `faction-inputd` | `src/faction/input` | system service (user `faction`) | Reads all input devices (evdev), IR (rc-core/`appleir`), maps to F4CTi0N actions, emits a virtual uinput "F4CTi0N Remote", learn mode, remote API for apps |
+| `faction-paird` | `src/faction/pairing` | system service | BlueZ auto-pairing: if no usable input device, scan BT (+IR listen), auto-pair nearest gamepad/remote by RSSI |
+| `faction-mediad` | `src/faction/media` | system service (+ per-profile Downloads sorter) | USB auto-mount watch, media index (SQLite), package discovery on USB roots, Downloads auto-sort |
 | `faction-pkg` | `src/faction/pkg` | CLI + user service | Install/remove/update apps: `.faction` packages, `.zip` bundles (auto-detect), Flatpak, `.apk` → Waydroid, GitHub install |
-| `faction-remote` | `src/faction/remote` | user service | Phone remote web app (QR pairing), keyboard, touchpad, GitHub-install-by-phone; also local WebSocket remote API |
+| `faction-remote` | `src/faction/remote` | system service | Phone remote web app (QR pairing), keyboard, touchpad, GitHub-install-by-phone; also local WebSocket remote API |
 | `faction-updater` | `src/faction/updater` | user timer + root helper | OS (`bootc upgrade`), Flatpak, add-on updates on a schedule |
 | Jellyfin | `src/faction/jellyfin` | lib used by shell | Server discovery, auth, "Continue watching"/"Next up" rows; playback via Jellyfin Media Player Flatpak or mpv |
 | Games | `src/faction/games` | lib used by shell | Steam library scan (VDF/ACF), `.desktop` apps scan, launch through gamescope |
@@ -73,7 +73,7 @@ All Python code lives in one package `src/faction/` (Python 3, Fedora RPM deps o
 
 ## 6. IPC
 
-One rule: **D-Bus session bus**, well-known names `org.faction.<Component>`, object path `/org/faction/<Component>`. Full method/signal list in `docs/IPC.md`. Shell talks only D-Bus; daemons never import shell code. Third-party apps use either D-Bus or the WebSocket remote API (`docs/REMOTE-API.md`).
+One rule: **D-Bus** (device daemons on the system bus, per-profile parts on the session bus; docs/USERS.md §4), well-known names `org.faction.<Component>`, object path `/org/faction/<Component>`. Full method/signal list in `docs/IPC.md`. Shell talks only D-Bus; daemons never import shell code. Third-party apps use either D-Bus or the WebSocket remote API (`docs/REMOTE-API.md`).
 
 Shared paths (`src/faction/common/paths.py` is the single source):
 - Config: `~/.config/faction/` (`settings.json`, `remotes/*.json`, `jellyfin.json`)
@@ -81,6 +81,14 @@ Shared paths (`src/faction/common/paths.py` is the single source):
 - System config: `/etc/faction/`, read-only defaults `/usr/share/faction/`
 - Runtime: `$XDG_RUNTIME_DIR/faction/`
 - Downloads: `~/Downloads/{Videos,Music,Images,Files,Apps}`
+
+## 6b. Profiles (Xbox-style)
+
+Each profile is a real Linux user: separate browser history, app/game sign-ins, Steam account, Jellyfin login, settings. Apps/games install once and are shared. Profile picker + fast switching via greetd. Full contract: **docs/USERS.md**.
+
+## 6c. Boot animation & seamless handoff
+
+Plymouth theme `faction` (animated logo) → greetd → shell/greeter. Plymouth quits with `--retain-splash`; the shell's first frame is the same logo on the same background and animates into Home (or the profile picker), so there is no black flash or text between boot and TV. Compositor and shell start on the same DRM device plymouth used.
 
 ## 7. Input model
 
@@ -118,6 +126,7 @@ Also runs on demand from Settings → Remotes & Controllers. Never auto-pairs au
 - **Flatpaks:** `flatpak update -y --noninteractive` on the same timer.
 - **Add-ons:** `faction-pkg update --all` checks each manifest's `update` source (GitHub Releases API: newest release asset matching `*.faction`).
 - Metered/active playback: updates defer while media is playing.
+- **Changelogs.** CI writes `/usr/share/faction/changelog.json` into every image: `[{version, date, items:[{type: new|improved|fixed, text}]}]` (from `CHANGELOG.md` "Unreleased"/version sections plus commit subjects since the previous image; `ci:`/`test:`/`chore:` commits are skipped). When an update is staged, the updater copies the staged deployment's changelog to `/var/lib/faction/staged-changelog.json`, so "Update ready" can show what's coming. After rebooting into a new version, the shell shows a **What's new** card once per profile (last seen version in `~/.local/state/faction/seen-version`). Add-on updates show the GitHub release notes (stored as `changelog` in the app registry). Setting `updates.show_changelog` (default on, per profile) turns the pop-ups off; changelogs stay available in Settings → System → Updates.
 
 ## 11. UI design language
 

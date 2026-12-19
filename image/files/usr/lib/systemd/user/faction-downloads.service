@@ -1,0 +1,13 @@
+[Unit]
+Description=F4CTi0N downloads auto-sort (per profile)
+PartOf=faction-tv.target
+
+[Service]
+ExecStart=/usr/bin/python3 -m faction.media.profile_downloads
+Type=dbus
+BusName=org.faction.Downloads
+Nice=10
+Restart=on-failure
+
+[Install]
+WantedBy=faction-tv.target

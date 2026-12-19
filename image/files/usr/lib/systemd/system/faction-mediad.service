@@ -1,0 +1,23 @@
+[Unit]
+Description=F4CTi0N USB media discovery
+After=dbus.service udisks2.service
+Wants=udisks2.service
+
+[Service]
+Nice=10
+IOSchedulingClass=idle
+Type=dbus
+BusName=org.faction.Media
+User=faction
+Group=faction
+SupplementaryGroups=disk
+ExecStart=/usr/bin/faction-mediad
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=read-only
+StateDirectory=faction
+StateDirectoryMode=2775
+
+[Install]
+WantedBy=multi-user.target

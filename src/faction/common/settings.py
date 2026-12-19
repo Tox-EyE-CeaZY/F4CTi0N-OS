@@ -11,7 +11,10 @@ DEFAULTS: dict[str, Any] = {
     "pairing.auto": True,
     "updates.auto": True,
     "updates.interval_hours": 6,
+    "updates.show_changelog": True,
     "downloads.auto_sort": True,
+    "media.automount": True,
+    "profiles.auto_signin": True,
     "remote.phone_enabled": True,
     "remote.port": 7380,
 }

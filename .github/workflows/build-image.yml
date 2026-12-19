@@ -8,9 +8,6 @@ on:
     - cron: "0 6 * * *"   # pick up base (Bazzite/Fedora) security updates daily
   workflow_dispatch:
 
-env:
-  IMAGE: ${{ github.event.repository.name }}
-  REGISTRY: ghcr.io/${{ github.repository_owner }}
 
 concurrency:
   group: image-${{ github.ref }}
@@ -23,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - run: pip install pytest dbus-next evdev pyudev aiohttp qrcode pillow
+      - run: pip install pytest dbus-fast evdev pyudev aiohttp qrcode pillow
       - run: python -m pytest -q
 
   build:
@@ -34,6 +31,11 @@ jobs:
       - name: Free disk space (base image is large)
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
+      - name: Lowercase names (GHCR requires lowercase)
+        run: |
+          echo "IMAGE=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "REGISTRY=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
       - name: Version
         id: v
         run: echo "version=$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
