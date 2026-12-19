@@ -1,0 +1,12 @@
+{
+  "id": "xbox",
+  "name": "Xbox controller",
+  "extends": "generic-gamepad",
+  "comment": "USB (xpad), Bluetooth (xpadneo / hid-microsoft) and wireless adapter (xone). Bazzite ships all three drivers. View = on-screen keyboard, Y = search, X = play/pause.",
+  "match": {
+    "usb_ids": ["045e:028e", "045e:02d1", "045e:02dd", "045e:02e0", "045e:02e3", "045e:02ea", "045e:02fd",
+                "045e:0b00", "045e:0b05", "045e:0b12", "045e:0b13", "045e:0b20", "045e:0b22"],
+    "name": "(Xbox|X-Box|Microsoft X-Box)",
+    "kinds": ["gamepad"]
+  }
+}

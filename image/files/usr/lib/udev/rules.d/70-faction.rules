@@ -5,3 +5,4 @@ SUBSYSTEM=="rc", GROUP="input", MODE="0664"
 KERNEL=="lirc[0-9]*", GROUP="input", MODE="0660"
 # HDMI-CEC adapters
 KERNEL=="cec[0-9]*", GROUP="video", MODE="0660"
+ACTION=="add", SUBSYSTEM=="rc", RUN+="/usr/bin/ir-keytable -s %k -p all"

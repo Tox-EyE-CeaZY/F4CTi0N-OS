@@ -1,0 +1,24 @@
+{
+  "id": "generic-keyboard",
+  "name": "Keyboard",
+  "comment": "Keyboards are never grabbed or re-emitted (typing must keep working); these bindings only drive the Action signal.",
+  "keys": {
+    "KEY_UP": "up",
+    "KEY_DOWN": "down",
+    "KEY_LEFT": "left",
+    "KEY_RIGHT": "right",
+    "KEY_ENTER": "select",
+    "KEY_KPENTER": "select",
+    "KEY_ESC": "back",
+    "KEY_HOMEPAGE": "home",
+    "KEY_COMPOSE": "menu",
+    "KEY_PLAYPAUSE": "play_pause",
+    "KEY_NEXTSONG": "next",
+    "KEY_PREVIOUSSONG": "prev",
+    "KEY_VOLUMEUP": "vol_up",
+    "KEY_VOLUMEDOWN": "vol_down",
+    "KEY_MUTE": "mute",
+    "KEY_SEARCH": "search"
+  },
+  "grab": false
+}

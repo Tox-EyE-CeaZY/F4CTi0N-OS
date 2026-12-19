@@ -20,6 +20,7 @@ APPS_DB = STATE / "apps.json"        # installed app registry (shared)
 APP_DATA = DATA / "appdata"          # per-profile app data: APP_DATA / <id>
 PROFILES = STATE / "profiles"        # public profile cards for the picker
 STEAM_LIBRARY = STATE / "steam-library"
+LEARNED_REMOTES = STATE / "remotes"     # device-wide learned buttons (inputd)
 PINS = DATA / "pins.json"
 NEXT_SESSION = STATE / "next-session"
 

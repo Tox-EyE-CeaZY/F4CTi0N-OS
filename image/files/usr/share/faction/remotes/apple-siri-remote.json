@@ -1,0 +1,26 @@
+{
+  "id": "apple-siri-remote",
+  "name": "Apple TV Remote (Siri Remote, touch surface)",
+  "extends": "generic-remote",
+  "comment": "Gen 1 (2015, glass touch surface) is decoded by faction-inputd's Bluetooth LE bridge (siri.py), which feeds these key names. Touch surface: swipe = d-pad steps, click = select, pointer mode = trackpad. Menu = back, hold Menu = home, TV button = home, hold TV = menu. Siri = search.",
+  "match": {
+    "name": "(Siri Remote|Apple TV Remote|Apple Remote$)",
+    "kinds": ["remote", "touch", "media"]
+  },
+  "priority": 1,
+  "keys": {
+    "KEY_MENU": "back",
+    "KEY_HOMEPAGE": "home",
+    "KEY_SELECT": "select",
+    "BTN_LEFT": "select",
+    "KEY_PLAYPAUSE": "play_pause",
+    "KEY_VOICECOMMAND": "search",
+    "KEY_VOLUMEUP": "vol_up", "KEY_VOLUMEDOWN": "vol_down"
+  },
+  "hold": {
+    "back": {"ms": 700, "action": "home"},
+    "home": {"ms": 700, "action": "menu"}
+  },
+  "touch": {"step": 0.22},
+  "pointer": {"move": "touch"}
+}

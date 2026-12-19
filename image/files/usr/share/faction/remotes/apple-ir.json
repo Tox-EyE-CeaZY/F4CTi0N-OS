@@ -1,0 +1,23 @@
+{
+  "id": "apple-ir",
+  "name": "Apple Remote (infrared)",
+  "extends": "generic-remote",
+  "comment": "White and aluminium Apple Remote via the kernel hid-appleir driver (Mac mini 2010 and other IR Macs). The kernel reports the ring as volume/track keys; we turn them back into a d-pad. Menu = back, hold Menu = home, hold Play = menu.",
+  "match": {
+    "usb_ids": ["05ac:8240", "05ac:8241", "05ac:8242", "05ac:8243", "05ac:1440"],
+    "name": "Apple Infrared Remote",
+    "kinds": ["ir", "remote", "media"]
+  },
+  "priority": 1,
+  "keys": {
+    "KEY_VOLUMEUP": "up", "KEY_VOLUMEDOWN": "down",
+    "KEY_BACK": "left", "KEY_FORWARD": "right",
+    "KEY_PREVIOUSSONG": "left", "KEY_NEXTSONG": "right",
+    "KEY_ENTER": "select", "KEY_PLAYPAUSE": "play_pause",
+    "KEY_MENU": "back"
+  },
+  "hold": {
+    "back": {"ms": 700, "action": "home"},
+    "play_pause": {"ms": 700, "action": "menu"}
+  }
+}

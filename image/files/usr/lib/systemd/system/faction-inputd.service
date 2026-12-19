@@ -1,6 +1,7 @@
 [Unit]
 Description=F4CTi0N input and remote daemon
 After=dbus.service systemd-udevd.service
+Before=greetd.service
 Wants=systemd-udevd.service
 
 [Service]
@@ -11,11 +12,11 @@ User=faction
 Group=faction
 SupplementaryGroups=input
 ExecStart=/usr/bin/faction-inputd
-Restart=on-failure
+Restart=always
 RestartSec=2
 NoNewPrivileges=yes
 ProtectHome=read-only
-StateDirectory=faction
+StateDirectory=faction faction/remotes
 StateDirectoryMode=2775
 
 [Install]

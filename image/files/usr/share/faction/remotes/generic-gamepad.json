@@ -1,0 +1,26 @@
+{
+  "id": "generic-gamepad",
+  "name": "Game controller",
+  "comment": "Linux gamepad API layout (xpad, xpadneo, xone, hid-playstation, hid-nintendo, SDL-style). A=select, B=back, Guide=home, Start=menu, sticks/d-pad=nav, shoulders/triggers=prev/next.",
+  "keys": {
+    "BTN_SOUTH": "select", "BTN_EAST": "back", "BTN_NORTH": "search", "BTN_WEST": "play_pause",
+    "BTN_MODE": "home", "BTN_START": "menu", "BTN_SELECT": "keyboard",
+    "BTN_TL": "prev", "BTN_TR": "next", "BTN_TL2": "prev", "BTN_TR2": "next",
+    "BTN_THUMBL": "keyboard",
+    "BTN_DPAD_UP": "up", "BTN_DPAD_DOWN": "down", "BTN_DPAD_LEFT": "left", "BTN_DPAD_RIGHT": "right"
+  },
+  "axes": {
+    "ABS_HAT0X": {"type": "hat", "neg": "left", "pos": "right"},
+    "ABS_HAT0Y": {"type": "hat", "neg": "up", "pos": "down"},
+    "ABS_X": {"type": "stick", "stick": "left", "axis": "x", "neg": "left", "pos": "right"},
+    "ABS_Y": {"type": "stick", "stick": "left", "axis": "y", "neg": "up", "pos": "down"},
+    "ABS_RX": {"type": "stick", "stick": "right", "axis": "x", "neg": "left", "pos": "right"},
+    "ABS_RY": {"type": "stick", "stick": "right", "axis": "y", "neg": "up", "pos": "down"},
+    "ABS_Z": {"type": "trigger", "action": "prev"},
+    "ABS_RZ": {"type": "trigger", "action": "next"},
+    "ABS_BRAKE": {"type": "trigger", "action": "prev"},
+    "ABS_GAS": {"type": "trigger", "action": "next"}
+  },
+  "pointer": {"move": "left", "scroll": "right"},
+  "grab": true
+}

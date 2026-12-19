@@ -1,0 +1,11 @@
+{
+  "id": "playstation",
+  "name": "PlayStation controller",
+  "extends": "generic-gamepad",
+  "comment": "DualShock 4 / DualSense via hid-playstation / hid-sony. Cross=select, Circle=back, PS=home, Options=menu, Create/Share=keyboard. Motion-sensor and touchpad sub-devices are ignored.",
+  "match": {
+    "usb_ids": ["054c:05c4", "054c:09cc", "054c:0ba0", "054c:0ce6", "054c:0df2"],
+    "name": "(DualSense|DualShock|Sony.*Controller|^Wireless Controller$)",
+    "kinds": ["gamepad"]
+  }
+}

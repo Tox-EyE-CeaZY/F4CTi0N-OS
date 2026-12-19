@@ -1,0 +1,147 @@
+import json
+
+from faction.input.core import InputCore
+from faction.input.emitter import RecordingEmitter, char_to_key
+from faction.input.events import Ev
+import input_fakes as fakes
+
+
+class FakeHandle:
+    def __init__(self):
+        self.grabbed = False
+
+    def grab(self):
+        self.grabbed = True
+
+    def ungrab(self):
+        self.grabbed = False
+
+
+def mk(store):
+    sigs = []
+    em = RecordingEmitter()
+    core = InputCore(em, store, signal=lambda *a: sigs.append(a), clock=lambda: 0.0)
+    return core, em, sigs
+
+
+def feed(core, dev, evs, t=0.0):
+    for e in evs:
+        core.handle(dev.id, e, t)
+
+
+def test_usable_signals_and_list(store):
+    core, em, sigs = mk(store)
+    core.announce(force=True)
+    assert sigs[-1] == ("NoInputDevices",)
+    core.add_device(fakes.macbook_kbd())           # broken internal keyboard: still nothing usable
+    assert ("InputDeviceAvailable",) not in sigs
+    pad = core.add_device(fakes.xbox(), FakeHandle())
+    assert sigs[-1] == ("InputDeviceAvailable",)
+    devs = json.loads([s for s in sigs if s[0] == "DevicesChanged"][-1][1])
+    assert {d["kind"] for d in devs} == {"keyboard", "gamepad"}
+    core.remove_device(pad.id)
+    assert sigs[-1] == ("NoInputDevices",)
+
+
+def test_gamepad_emits_keys_and_passthrough_releases_grab(store):
+    core, em, sigs = mk(store)
+    h = FakeHandle()
+    pad = core.add_device(fakes.xbox(), h)
+    assert h.grabbed
+    feed(core, pad, fakes.key("BTN_SOUTH", 1))
+    assert em.log[-1] == ("key", "KEY_ENTER", 1)
+    assert ("Action", "select", pad.id) in sigs and ("Button", "a", pad.id) in sigs
+    core.set_mode("gamepad")
+    assert ("key", "KEY_ENTER", 0) in em.log         # held key released on switch
+    assert not h.grabbed
+    em.log.clear()
+    feed(core, pad, fakes.key("BTN_SOUTH", 1))
+    assert em.log == []                              # game reads the pad directly
+    feed(core, pad, fakes.key("BTN_MODE", 1))
+    assert em.log == [("key", "KEY_HOMEPAGE", 1)]    # but Guide still brings TV home
+    core.set_mode("dpad")
+    assert h.grabbed
+
+
+def test_keyboard_never_reemitted(store):
+    core, em, sigs = mk(store)
+    h = FakeHandle()
+    kb = core.add_device(fakes.usb_kbd(), h)
+    feed(core, kb, fakes.key("KEY_UP", 1))
+    assert em.log == [] and not h.grabbed
+    assert ("Action", "up", kb.id) in sigs
+
+
+def test_learn_mode_programs_any_remote(store):
+    core, em, sigs = mk(store)
+    ir = core.add_device(fakes.rc_ir(), FakeHandle())
+    assert core.start_learn("play_pause", "")
+    feed(core, ir, [Ev("EV_MSC", "MSC_SCAN", 0x1E3B), Ev("EV_SYN", "SYN_REPORT", 0)])
+    assert sigs[-1] == ("Learned", "play_pause", ir.id, "scan:0x1e3b")
+    assert core.learning is None and em.log == []
+    feed(core, ir, [Ev("EV_MSC", "MSC_SCAN", 0x1E3B), Ev("EV_SYN", "SYN_REPORT", 0)])
+    assert em.keys_pressed() == ["KEY_PLAYPAUSE"]
+    # learn a key on the onn remote, then reset it
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    core.start_learn("menu", onn.id)
+    feed(core, onn, fakes.key("KEY_POWER", 1))
+    feed(core, onn, fakes.key("KEY_POWER", 0))      # release of the learned press emits nothing
+    assert sigs[-1][0] == "Learned" and "KEY_POWER" not in str(em.log)
+    em.log.clear()
+    feed(core, onn, fakes.key("KEY_POWER", 1))
+    assert em.keys_pressed() == ["KEY_COMPOSE"]
+    core.reset_device(onn.id)
+    em.log.clear()
+    feed(core, onn, fakes.key("KEY_POWER", 1))
+    assert em.keys_pressed() == ["KEY_POWER"]
+
+
+def test_learn_validation_and_timeout(store):
+    core, em, sigs = mk(store)
+    assert not core.start_learn("nonsense", "")
+    assert not core.start_learn("up", "missing-device")
+    assert core.start_learn("up", "")
+    core.poll(100.0)
+    assert core.learning is None
+
+
+def test_injection(store):
+    core, em, sigs = mk(store)
+    assert core.inject_action("back")
+    assert em.log == [("key", "KEY_ESC", 1), ("key", "KEY_ESC", 0)]
+    em.log.clear()
+    assert core.inject_text("Hi!") == 0
+    assert em.log[0] == ("key", "KEY_LEFTSHIFT", 1) and ("key", "KEY_H", 1) in em.log
+    assert core.inject_text("é") == 1
+    assert core.inject_key("BackSpace")
+    core.inject_pointer(5, -3)
+    assert em.log[-1] == ("rel", 5, -3, 0, 0)
+    assert char_to_key("?") == ("KEY_SLASH", True)
+    assert core.inject_action("launch:org.jellyfin")
+    assert sigs[-1] == ("Action", "launch:org.jellyfin", "api")
+
+
+def test_hold_through_core_poll(store):
+    t = [0.0]
+    em = RecordingEmitter()
+    core = InputCore(em, store, clock=lambda: t[0])
+    ir = core.add_device(fakes.apple_ir(), FakeHandle())
+    core.handle(ir.id, Ev("EV_KEY", "KEY_MENU", 1))
+    assert core.poll() == 0.7
+    t[0] = 0.8
+    core.poll()
+    assert em.keys_pressed() == ["KEY_HOMEPAGE"]
+
+
+def test_phone_control_chars_and_keys(store):
+    core, em, sigs = mk(store)
+    core.inject_text("\b\n\t\x1b\x7f")
+    assert em.keys_pressed() == ["KEY_BACKSPACE", "KEY_ENTER", "KEY_TAB", "KEY_ESC", "KEY_DELETE"]
+    em.log.clear()
+    for k in ("BackSpace", "Enter", "Tab", "Escape", "Delete", "Left", "Right", "Up", "Down",
+              "Home", "End", "PageUp", "PageDown", "space"):
+        assert core.inject_key(k), k
+    core.inject_click("middle")
+    assert em.log[-1] == ("key", "BTN_MIDDLE", 0)
+    core.inject_scroll(0, -2)
+    assert em.log[-1] == ("rel", 0, 0, -2, 0)
