@@ -286,3 +286,107 @@ def test_volume_problem_notice_and_badge(qapp, tmp_path):
     assert len(sh.prompts._queue) == 0
     sh.media.refresh()
     assert spin(qapp, until=lambda: any(v.get("read_only") for v in sh.media.volumes))
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def power_shell(tmp_path, monkeypatch, tier="full"):
+    from faction_shell import backend
+    ran = []
+    monkeypatch.setattr(backend, "_run", lambda argv: ran.append(argv) or True)
+    monkeypatch.setattr(backend, "settings_store", None)      # keep settings in memory, never on disk
+    sh = make_shell(tmp_path, tier=tier)
+    clk = Clock()
+    sh.power_._clock = clk
+    sh.power_._last_input = clk.t
+    sh.power_._entered = clk.t - 100
+    return sh, clk, ran
+
+
+def test_power_action_screen_off_and_wake_swallowed(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    pa = []
+    sh.remoteAction.connect(lambda a, d: pa.append(a))
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])
+    spin(qapp)
+    assert sh.power_.screenOff and ["wlopm", "--off", "*"] in ran
+    sh.bus.factionSignal.emit("Input", "Action", ["select", "bt:onn"])      # bounce right after: ignored
+    spin(qapp)
+    assert sh.power_.screenOff
+    clk.t += 5
+    sh.bus.factionSignal.emit("Input", "Action", ["select", "bt:onn"])      # any button wakes
+    spin(qapp)
+    assert not sh.power_.screenOff and ["wlopm", "--on", "*"] in ran
+    assert "select" not in pa and "power" not in pa                       # the wake press never reaches the UI
+
+
+def test_power_suspend_mode(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    calls = []
+    sh.power = lambda what: calls.append(what)
+    sh.power_.setSleepMode("suspend")
+    assert sh.power_.sleepMode == "suspend"
+    sh.power_.sleep()
+    assert calls == ["suspend"] and not sh.power_.screenOff
+
+
+def test_power_idle_timeout(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    assert sh.power_.idleMinutes == 30
+    sh.power_.checkIdle()
+    spin(qapp)
+    assert not sh.power_.screenOff
+    clk.t += 31 * 60
+    sh.modes._current = "steam"                  # Steam/game up: never idle out
+    sh.power_.checkIdle(); spin(qapp)
+    assert not sh.power_.screenOff
+    sh.modes._current = "tv"
+    sh.power_.setIdleMinutes(0)                  # Never
+    sh.power_.checkIdle(); spin(qapp)
+    assert not sh.power_.screenOff
+    sh.power_.setIdleMinutes(30)
+    sh.power_.checkIdle()
+    assert spin(qapp, until=lambda: sh.power_.screenOff)
+
+
+def test_inhibitor_detection():
+    from faction_shell.backend import inhibited
+    assert inhibited([[["idle:sleep", "mpv", "Playing video", "block", 1000, 42]]])
+    assert not inhibited([[["sleep", "upower", "x", "delay", 0, 1]]])
+    assert not inhibited(None)
+
+
+def test_input_watcher_swallows_wake_press(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from faction_shell.backend import InputWatcher
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    w = InputWatcher(sh.power_)
+    press = QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier)
+    rel = QKeyEvent(QEvent.KeyRelease, Qt.Key_Return, Qt.NoModifier)
+    assert not w.eventFilter(None, press)                                 # screen on: normal
+    sh.power_.enterScreenOff()
+    clk.t += 5
+    assert w.eventFilter(None, press) and not sh.power_.screenOff         # wakes, press eaten
+    assert w.eventFilter(None, rel)                                       # release eaten too
+    spin(qapp, until=lambda: not sh.power_.swallowing, timeout=1500)
+    assert not w.eventFilter(None, press)
+    pk = QKeyEvent(QEvent.KeyPress, Qt.Key_PowerOff, Qt.NoModifier)
+    clk.t += 5
+    assert w.eventFilter(None, pk) and sh.power_.screenOff                # power key = screen off
+
+
+def test_power_restore_toggle(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    assert sh.power_.restoreSupported and not sh.power_.restoreEnabled
+    sh.power_.setRestore(True)
+    assert spin(qapp, until=lambda: sh.power_.restoreEnabled)
+    sh.power_.setRestore(False)
+    assert spin(qapp, until=lambda: not sh.power_.restoreEnabled)
+    assert not any(a[0] == "pkexec" for a in ran)

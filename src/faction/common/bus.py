@@ -5,7 +5,7 @@ from dbus_fast.aio import MessageBus
 BUS_PREFIX = "org.faction."
 
 # Device-level services: one per machine, system bus. Everything else: session bus.
-SYSTEM_COMPONENTS = {"Input", "Pairing", "Media", "Remote", "Updater", "Accounts", "Packages", "Network", "Desktop"}
+SYSTEM_COMPONENTS = {"Input", "Pairing", "Media", "Remote", "Updater", "Accounts", "Packages", "Network", "Desktop", "Power"}
 
 
 def names(component: str) -> tuple[str, str]:

@@ -78,6 +78,8 @@ CI (`.github/workflows/`): `build-image.yml` (push to main + daily: tests, then 
 - A UI SDK so apps match the F4CTi0N look and feel (glass components, themes, remote helpers).
 - An ATV voice/Assistant BLE listener, HDMI-CEC remotes, and Siri Remote gen 2/3.
 - Better DRM paths for streaming services.
+- Real suspend with Bluetooth wake (Steam Deck-style); default stays screen-off idle until it is proven on the 2015 MacBook. Test and tune on hardware, per-device wake toggles.
+- Mac "power on after power loss" (smart plug) is built (`faction-power-restore`), untested; shell needs `org.faction.Power` (SetPowerRestore) or the pkexec helper `faction-power-restore on|off`.
 
 ## Decisions log
 Fedora Atomic base · Qt Quick UI · Waydroid optional · Chromium + TV overlay · two hardware tiers · public GitHub repo with CI-built updates · Apps vs Customizations add-ons · Xbox-style profiles · KDE default desktop · tvOS + Google TV look with a touch of PlayStation.

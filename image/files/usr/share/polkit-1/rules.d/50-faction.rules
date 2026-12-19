@@ -30,3 +30,11 @@ polkit.addRule(function(action, subject) {
     return polkit.Result.YES;
   }
 });
+
+// Settings → Power → "Power on after power loss" (shell falls back to pkexec faction-power-restore).
+polkit.addRule(function(action, subject) {
+  if (action.id === "org.freedesktop.policykit.exec" && subject.isInGroup("faction") && subject.active &&
+      action.lookup("program") === "/usr/bin/faction-power-restore") {
+    return polkit.Result.YES;
+  }
+});

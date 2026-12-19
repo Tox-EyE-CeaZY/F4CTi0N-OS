@@ -10,6 +10,7 @@ FocusScope {
         {id: "phone", label: "Phone Remote", icon: "phone"},
         {id: "profile", label: "Profiles", icon: "user"},
         {id: "display", label: "Display & Sound", icon: "tv"},
+        {id: "power", label: "Power", icon: "power"},
         {id: "updates", label: "Updates", icon: "download"},
         {id: "system", label: "System", icon: "settings"}
     ]
@@ -54,7 +55,7 @@ FocusScope {
             anchors.fill: parent; anchors.margins: 36
             focus: true
             sourceComponent: ({ network: netPanel, remotes: remotesPanel, phone: phonePanel, profile: profilePanel,
-                                display: displayPanel, updates: updatesPanel, system: systemPanel })[page.cat]
+                                display: displayPanel, power: powerPanel, updates: updatesPanel, system: systemPanel })[page.cat]
             Keys.onLeftPressed: catList.forceActiveFocus()
             Keys.onUpPressed: catList.forceActiveFocus()
             onLoaded: if (activeFocus) item.forceActiveFocus()
@@ -246,6 +247,28 @@ FocusScope {
         }
     }
 
+    // ---------------- Power ----------------
+    Component {
+        id: powerPanel
+        Panel {
+            Heading { text: "Power" }
+            SettingRow { label: "Sleep mode"; icon: "moon"; chevron: true
+                         value: Power.sleepMode === "suspend" ? "Real suspend" : "Screen off"
+                         detail: Power.sleepMode === "suspend" ? "The device really sleeps. Wake it with the power button."
+                                 : "Screen goes black, everything keeps running. Any button wakes it."
+                         onClicked: Power.cycleMode() }
+            SettingRow { label: "Turn off screen after"; icon: "tv"; chevron: true
+                         value: Power.idleMinutes === 0 ? "Never" : (Power.idleMinutes >= 60 ? (Power.idleMinutes / 60) + (Power.idleMinutes === 60 ? " hour" : " hours") : Power.idleMinutes + " minutes")
+                         detail: "After no input. Never while a video plays or a game is running."
+                         onClicked: Power.cycleIdle() }
+            SettingRow { label: "Sleep now"; icon: "power"; onClicked: Power.sleep() }
+            SettingRow { visible: Power.restoreSupported; label: "Power on after power loss"; icon: "restart"; toggle: true
+                         checked: Power.restoreEnabled
+                         detail: "Mac only. Starts by itself when power returns (smart plugs)."
+                         onClicked: Power.setRestore(!checked) }
+        }
+    }
+
     // ---------------- Updates ----------------
     Component {
         id: updatesPanel
@@ -302,7 +325,7 @@ FocusScope {
             SettingRow { label: Shell.safeMode ? "Leave Safe Mode" : "Safe Mode"; icon: "shield"
                          detail: Shell.safeMode ? "Customizations are off" : "Restart with all customizations off (or hold Back + Home for 10 s)"
                          onClicked: Shell.safeMode ? Shell.leaveSafeMode() : Shell.enterSafeMode() }
-            SettingRow { label: "Sleep"; icon: "moon"; onClicked: Shell.power("suspend") }
+            SettingRow { label: "Sleep"; icon: "moon"; onClicked: Power.sleep() }
             SettingRow { label: "Restart"; icon: "restart"; onClicked: Shell.power("reboot") }
             SettingRow { label: "Turn off"; icon: "power"; danger: true; onClicked: Shell.power("poweroff") }
             SettingRow { label: "About"; value: Theme.brand + " · shell " + Shell.version + " · " + (Shell.lite ? "lite" : "full"); activeFocusOnTab: true }

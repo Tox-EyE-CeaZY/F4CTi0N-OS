@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shutil
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Slot, Property, QProcess, QTimer, QCoreApplication
@@ -895,6 +896,218 @@ class Modes(QObject):
         self.shell.providers.steam_bigpicture(done)
 
 
+POWER_RESTORE_FILE = Path(os.environ.get("FACTION_POWER_RESTORE_FILE", "/etc/faction/power-restore"))
+IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120]        # minutes; 0 = never
+GUARD_S = 0.7                                       # ignore wake/sleep bounce right after a transition
+
+
+class Power(QObject):
+    """Sleep without sleeping: a closed-lid Mac behind the TV stays running, the screen goes black.
+    Power action / Sleep -> black overlay, hidden cursor, content hidden (no rendering), outputs blanked with
+    wlopm when present. Any input wakes it and that first press is swallowed (see InputWatcher in app.py).
+    Auto screen-off after N idle minutes, never while something holds an idle inhibitor (video), a game or
+    Steam is up. Optional real suspend. Settings: power.sleep_mode, power.idle_minutes."""
+    stateChanged = Signal()
+    settingsChanged = Signal()
+    restoreChanged = Signal()
+    toast = Signal(str, str, str)
+
+    def __init__(self, shell, clock=time.monotonic, parent=None):
+        super().__init__(parent)
+        self.shell, self._clock = shell, clock
+        self._off = False
+        self._swallow = False
+        self._last_input = clock()
+        self._entered = -10.0
+        self._busy = False
+        self._restore = POWER_RESTORE_FILE.exists()
+        self._supported = shell._mock or self._is_apple()
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setInterval(15000)
+        self._idle_timer.timeout.connect(self.checkIdle)
+        self._swallow_timer = QTimer(self)
+        self._swallow_timer.setSingleShot(True)
+        self._swallow_timer.setInterval(450)
+        self._swallow_timer.timeout.connect(self._end_swallow)
+        shell.settings.valuesChanged.connect(self.settingsChanged)
+
+    @staticmethod
+    def _is_apple():
+        try:
+            return "apple" in Path("/sys/class/dmi/id/sys_vendor").read_text().lower()
+        except OSError:
+            return False
+
+    screenOff = Property(bool, lambda s: s._off, notify=stateChanged)
+    swallowing = Property(bool, lambda s: s._swallow, notify=stateChanged)
+    restoreSupported = Property(bool, lambda s: s._supported, constant=True)
+    restoreEnabled = Property(bool, lambda s: s._restore, notify=restoreChanged)
+    sleepMode = Property(str, lambda s: "suspend" if s.shell.settings.get("power.sleep_mode") == "suspend" else "screen_off",
+                         notify=settingsChanged)
+
+    @Property(int, notify=settingsChanged)
+    def idleMinutes(self):
+        v = self.shell.settings.get("power.idle_minutes")
+        return int(v) if isinstance(v, (int, float)) and v >= 0 else 30
+
+    def start(self):
+        if not self.shell._greeter:
+            self._idle_timer.start()
+
+    # --- state ---
+    @Slot()
+    def touch(self):
+        self._last_input = self._clock()
+
+    @Slot()
+    def sleep(self):
+        """The Power action / Sleep entry."""
+        if self._clock() - self._entered < GUARD_S:
+            return
+        if self._off:
+            self.wake()
+        elif self.sleepMode == "suspend":
+            self.shell.power("suspend")
+        else:
+            self.enterScreenOff()
+
+    @Slot()
+    def enterScreenOff(self):
+        if self._off:
+            return
+        self._off = True
+        self._entered = self._clock()
+        self.stateChanged.emit()
+        self.shell.providers.focus_shell()      # shell on top of a running game/Steam; they keep running
+        _run(["wlopm", "--off", "*"])           # real output blank where the compositor supports it
+
+    @Slot(result=bool)
+    def wake(self):
+        """True if this input was consumed as the wake press."""
+        if not self._off:
+            return False
+        if self._clock() - self._entered < GUARD_S:
+            return True                         # bounce of the press that put us to sleep
+        self._off = False
+        self._entered = self._clock()
+        self._swallow = True
+        self._swallow_timer.start()
+        self._last_input = self._clock()
+        self.stateChanged.emit()
+        _run(["wlopm", "--on", "*"])
+        self.shell.modes.dismissed()            # give focus back to Steam/game if one was running
+        return True
+
+    def _end_swallow(self):
+        self._swallow = False
+        self.stateChanged.emit()
+
+    # --- idle ---
+    @Slot()
+    def checkIdle(self):
+        mins = self.idleMinutes
+        if self._off or mins <= 0 or self.shell._greeter or self._busy:
+            return
+        if self._clock() - self._last_input < mins * 60:
+            return
+        if self.shell.modes._current != "tv":
+            return
+        self._busy = True
+
+        def done(result, err):
+            self._busy = False
+            if self._off or self._clock() - self._last_input < mins * 60:
+                return
+            if not err and inhibited(result):
+                return
+            self.enterScreenOff()
+        if self.shell._mock and not self.shell.bus.has_system():
+            done(None, "no bus")
+            return
+        self.shell.bus.call_system("org.freedesktop.login1", "/org/freedesktop/login1",
+                                   "org.freedesktop.login1.Manager", "ListInhibitors", "", [], cb=done)
+
+    @Slot(str)
+    def setSleepMode(self, mode):
+        self.shell.settings.set("power.sleep_mode", "suspend" if mode == "suspend" else "screen_off")
+
+    @Slot(int)
+    def setIdleMinutes(self, m):
+        self.shell.settings.set("power.idle_minutes", int(m))
+
+    @Slot()
+    def cycleIdle(self):
+        cur = self.idleMinutes
+        i = IDLE_CHOICES.index(cur) if cur in IDLE_CHOICES else IDLE_CHOICES.index(30)
+        self.setIdleMinutes(IDLE_CHOICES[(i + 1) % len(IDLE_CHOICES)])
+
+    @Slot()
+    def cycleMode(self):
+        self.setSleepMode("suspend" if self.sleepMode == "screen_off" else "screen_off")
+
+    # --- power on after power loss (Macs on smart plugs): /etc/faction/power-restore, applied at boot ---
+    @Slot(bool)
+    def setRestore(self, on):
+        """Root-owned file: ask org.faction.Power.SetPowerRestore (system bus); fall back to pkexec helper."""
+        def check():
+            self._restore = POWER_RESTORE_FILE.exists() if not self.shell._mock else on
+            self.restoreChanged.emit()
+            if self._restore != on:
+                self.toast.emit("Power", "Couldn't change the setting", "warning")
+
+        def done(res, err):
+            if err or res is False:
+                if _run(["pkexec", "faction-power-restore", "on" if on else "off"]):
+                    QTimer.singleShot(2500, check)
+                    return
+            check()
+        self.shell.bus.call("Power", "SetPowerRestore", on, cb=done)
+
+
+class InputWatcher(QObject):
+    """App-wide filter: keeps the idle clock fresh, turns the power key into Sleep, and while the screen is
+    off wakes on any key/pointer/touch event and swallows that press (and its release)."""
+
+    def __init__(self, power, parent=None):
+        super().__init__(parent)
+        self.power = power
+        from PySide6.QtCore import QEvent, Qt
+        E = QEvent.Type
+        self._press = {E.KeyPress, E.MouseButtonPress, E.MouseMove, E.TouchBegin, E.Wheel}
+        self._release = {E.KeyRelease, E.MouseButtonRelease, E.TouchEnd}
+        self._keyPress = E.KeyPress
+        self._power_keys = {Qt.Key_PowerOff, Qt.Key_Sleep, Qt.Key_Suspend, Qt.Key_Hibernate}
+
+    def eventFilter(self, obj, ev):
+        t, p = ev.type(), self.power
+        if t in self._press:
+            p.touch()
+            if p.screenOff:
+                p.wake()
+                return True
+            if t == self._keyPress and ev.key() in self._power_keys:
+                if not ev.isAutoRepeat():
+                    p.sleep()
+                return True
+            if p.swallowing:
+                return True
+        elif t in self._release and (p.screenOff or p.swallowing):
+            return True
+        return False
+
+
+def inhibited(result):
+    """ListInhibitors -> a(ssssuu) [what, who, why, mode, uid, pid]: any 'idle' blocker means video is playing."""
+    def walk(x):
+        if isinstance(x, (list, tuple)):
+            if len(x) >= 4 and all(isinstance(i, str) for i in x[:4]):
+                yield x
+            else:
+                for i in x:
+                    yield from walk(i)
+    return any("idle" in str(r[0]) and str(r[3]) == "block" for r in walk(result))
+
+
 class Shell(QObject):
     toast = Signal(str, str, str)
     navigate = Signal(str)
@@ -921,9 +1134,10 @@ class Shell(QObject):
         self.updates = Updates(bus, self)
         self.osk = Osk(bus, self)
         self.modes = Modes(self, self)
+        self.power_ = Power(self, parent=self)
         from .network import Network
         self.network = Network(bus, use_mock, self)
-        for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes):
+        for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
@@ -947,6 +1161,14 @@ class Shell(QObject):
     def _on_input(self, comp, member, args):
         if comp != "Input" or len(args) < 2:
             return
+        if member in ("Action", "Button"):
+            self.power_.touch()
+            if self.power_.screenOff:
+                self.power_.wake()              # any button on any device wakes it; the press is swallowed
+                return
+            if member == "Action" and args[0] == "power":
+                self.power_.sleep()
+                return
         if member == "Action" and args[0] == "home" and not self._greeter:
             self.providers.game_overlay(lambda acts: acts and self.gameOverlay.emit(acts))
         if member == "Button":
@@ -975,6 +1197,7 @@ class Shell(QObject):
         """Fill everything; called right after the first frame so boot isn't blocked."""
         self.profiles.refresh()
         self.devices.refresh()
+        self.power_.start()
         if self._greeter:
             return
         self.apps.refresh()

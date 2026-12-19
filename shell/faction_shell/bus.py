@@ -28,7 +28,7 @@ try:
     from faction.common.bus import SYSTEM_COMPONENTS
 except Exception:  # keep the shell importable without src/ (or without dbus-fast)
     SYSTEM_COMPONENTS = {"Input", "Pairing", "Media", "Remote", "Updater", "Accounts", "Packages", "Network"}
-SYSTEM_COMPONENTS = set(SYSTEM_COMPONENTS) | {"Accounts", "Network"}
+SYSTEM_COMPONENTS = set(SYSTEM_COMPONENTS) | {"Accounts", "Network", "Power"}
 
 HAVE_DBUS = True
 try:
@@ -194,6 +194,9 @@ class Bus(QObject):
             except ValueError as e:
                 cb(default, f"bad JSON from {comp}.{member}: {e}")
         return self.call(comp, member, *args, cb=done)
+
+    def has_system(self) -> bool:
+        return "system" in self._buses
 
     def call_system(self, dest, path, iface, member, signature="", body=(), cb=None):
         """Raw call on the system bus (logind etc.)."""

@@ -409,8 +409,25 @@ class Network(MockService):
         self.hotspot = None
 
 
+class Power(MockService):
+    """org.faction.Power (system bus): GetPowerRestore() -> b, SetPowerRestore(b) -> b (root helper writes
+    /etc/faction/power-restore; faction-power-restore.service applies it at boot)."""
+    component = "Power"
+
+    def __init__(self, emit):
+        super().__init__(emit)
+        self.restore = False
+
+    def GetPowerRestore(self):
+        return self.restore
+
+    def SetPowerRestore(self, on):
+        self.restore = bool(on)
+        return True
+
+
 def build_all(emit):
-    return {cls.component: cls(emit) for cls in (Input, Pairing, Media, Packages, Remote, Updater, Accounts, Network)}
+    return {cls.component: cls(emit) for cls in (Input, Pairing, Media, Packages, Remote, Updater, Accounts, Network, Power)}
 
 
 MOCK_PASSKEY = "a b x y up down"  # mock greeter accepts this sequence for p1

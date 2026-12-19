@@ -82,7 +82,7 @@ def main(argv=None) -> int:
         "Shell": shell, "Apps": shell.apps, "Media": shell.media, "Devices": shell.devices,
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
-        "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes,
+        "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
@@ -90,6 +90,9 @@ def main(argv=None) -> int:
         "windowed": args.windowed, "width": w, "height": h, "page": args.page,
         "setup": args.setup, "screenshot": bool(args.screenshot),
         "preselect": os.environ.get("FACTION_GREETER_PRESELECT", "")})
+    from .backend import InputWatcher
+    watcher = InputWatcher(shell.power_, app)
+    app.installEventFilter(watcher)
     engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
     if not engine.rootObjects():
         logging.error("failed to load QML")

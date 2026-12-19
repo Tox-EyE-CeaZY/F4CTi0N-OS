@@ -25,7 +25,7 @@ Overlay {
         case "wifi": Nav.go("settings", "network"); break
         case "mode": Modes.open(); break
         case "desktop": Nav.go("confirmDesktop"); break
-        case "sleep": Shell.power("suspend"); break
+        case "sleep": Power.sleep(); break
         case "restart": Shell.power("reboot"); break
         case "off": Shell.power("poweroff"); break
         }

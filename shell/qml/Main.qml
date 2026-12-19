@@ -19,9 +19,16 @@ Window {
     Binding { target: Theme; property: "accent"; value: Profiles.me.accent || "#7c5cff" }
     Component.onCompleted: Nav.window = win
 
+    // screen-off idle mode: nothing renders behind a black cover, cursor hidden
+    Rectangle {
+        anchors.fill: parent; z: 1000; color: "black"; visible: Power.screenOff
+        MouseArea { anchors.fill: parent; enabled: Power.screenOff; cursorShape: Qt.BlankCursor; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
+    }
+
     // 1080p logical stage, scaled to the output
     Item {
         id: stage
+        visible: !Power.screenOff
         width: 1920; height: 1080
         anchors.centerIn: parent
         scale: Math.min(win.width / 1920, win.height / 1080)
@@ -244,6 +251,7 @@ Window {
             else if (p === "pairing") { Devices.startSeeking("boot") }
             else if (p === "quick") quick.show()
             else if (p === "switcher") Modes.open()
+            else if (p === "screenoff") Power.enterScreenOff()
             else if (p === "remap") remap.start("bt:xbox")
             else if (p === "osk") Osk.request("Search YouTube", "lo-fi", "dev", "search")
             else if (p === "install") Prompts.offerInstall("/run/media/tv/USB/tube-viewer.faction", "usb")
