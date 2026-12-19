@@ -17,6 +17,7 @@ def session_bus(monkeypatch):
                          stdout=subprocess.PIPE, text=True)
     addr = p.stdout.readline().strip()
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", addr)
+    monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", addr)  # device daemons use the system bus
     yield addr
     p.terminate()
     p.wait()
