@@ -1,0 +1,287 @@
+import json
+import sqlite3
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from faction.common import paths  # noqa: E402
+from faction.games import art, desktop, heroic, launcher, library, lutris, steam, vdf
+from faction.games import ingame as running  # noqa: E402
+import faction.games as games  # noqa: E402
+
+LIBFOLDERS = '''"libraryfolders"
+{
+\t"0" { "path" "%s" "apps" { "620" "1" } }
+\t"1" { "path" "%s" }
+}'''
+ACF = '''"AppState"
+{
+\t"appid"\t\t"%s"
+\t"name"\t\t"%s"
+\t"StateFlags"\t\t"%s"
+\t"installdir"\t\t"%s"
+\t"LastPlayed"\t\t"%s"
+}'''
+
+
+def bvdf_shortcuts(entries):
+    def s(k, v): return b"\x01" + k.encode() + b"\x00" + v.encode() + b"\x00"
+    def i(k, v): return b"\x02" + k.encode() + b"\x00" + struct.pack("<i", v)
+    out = b"\x00shortcuts\x00"
+    for n, (appid, name, exe) in enumerate(entries):
+        out += b"\x00" + str(n).encode() + b"\x00" + i("appid", appid) + s("AppName", name) + s("Exe", exe) \
+            + i("IsHidden", 0) + b"\x00tags\x00\x08" + b"\x08"
+    return out + b"\x08\x08"
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    root = h / ".local/share/Steam"
+    lib2 = tmp_path / "games2"
+    (root / "steamapps").mkdir(parents=True)
+    (lib2 / "steamapps").mkdir(parents=True)
+    (root / "steamapps/libraryfolders.vdf").write_text(LIBFOLDERS % (root, lib2))
+    (root / "steamapps/appmanifest_620.acf").write_text(ACF % (620, "Portal 2", 4, "Portal 2", 1700000000))
+    (root / "steamapps/appmanifest_1493710.acf").write_text(ACF % (1493710, "Proton Experimental", 4, "Proton", 0))
+    (lib2 / "steamapps/appmanifest_570.acf").write_text(ACF % (570, "Dota 2", 4, "dota", 0))
+    (lib2 / "steamapps/appmanifest_999.acf").write_text(ACF % (999, "Half Downloaded", 1026 & ~4, "x", 0))
+    cache = root / "appcache/librarycache"
+    (cache / "620").mkdir(parents=True)
+    (cache / "620/library_600x900.jpg").write_bytes(b"x")
+    (cache / "570_library_hero.jpg").write_bytes(b"x")
+    cfg = root / "userdata/123/config"
+    cfg.mkdir(parents=True)
+    (cfg / "shortcuts.vdf").write_bytes(bvdf_shortcuts([(-1234567, "Emu Station", '"/usr/bin/es"')]))
+    # desktop entries
+    xdg = tmp_path / "xdg"
+    apps = xdg / "applications"
+    apps.mkdir(parents=True)
+    (apps / "supertux.desktop").write_text("[Desktop Entry]\nType=Application\nName=SuperTux\nExec=supertux2 %U\nCategories=Game;ArcadeGame;\nIcon=supertux\n")
+    (apps / "kodi.desktop").write_text("[Desktop Entry]\nType=Application\nName=Kodi\nExec=kodi\nCategories=AudioVideo;\n")
+    (apps / "hidden.desktop").write_text("[Desktop Entry]\nType=Application\nName=Hidden\nExec=x\nNoDisplay=true\n")
+    (apps / "Portal 2.desktop").write_text("[Desktop Entry]\nType=Application\nName=Portal 2\nExec=steam steam://rungameid/620\nCategories=Game;\n")
+    icons = xdg / "icons/hicolor/256x256/apps"
+    icons.mkdir(parents=True)
+    (icons / "supertux.png").write_bytes(b"x")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "datahome"))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(xdg))
+    monkeypatch.setattr(paths, "DATA", tmp_path / "factiondata")
+    monkeypatch.setattr(paths, "RUNTIME", tmp_path / "run")
+    monkeypatch.setattr(paths, "SYSTEM_CONFIG", tmp_path / "etc")
+    monkeypatch.delenv("FACTION_TIER", raising=False)
+    monkeypatch.setattr(paths, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(running, "_session", None)
+    # library uses default HOME in scanners → point modules at fake home
+    for m in (steam, heroic, lutris):
+        monkeypatch.setattr(m, "HOME", h)
+    monkeypatch.setattr(library, "SCANNERS", {
+        "steam": lambda: steam.scan(h), "heroic": lambda: heroic.scan(h), "lutris": lambda: lutris.scan(h),
+        "desktop": lambda: desktop.scan(h, include_apps=False)})
+    monkeypatch.setattr(library.desktop, "scan", lambda home=None, include_apps=True, _f=desktop.scan: _f(h, include_apps))
+    return h
+
+
+def test_text_vdf_parses_nested_and_escapes():
+    d = vdf.loads('"A" { "b" "x\\"y" // c\n "C" { "d" "1" } }')
+    assert d == {"a": {"b": 'x"y', "c": {"d": "1"}}}
+
+
+def test_steam_scan(home):
+    g = {x["id"]: x for x in steam.scan(home)}
+    assert set(g) == {"steam:620", "steam:570", "steam-shortcut:" + str(-1234567 & 0xFFFFFFFF)}
+    assert g["steam:620"]["image"].endswith("620/library_600x900.jpg")
+    assert g["steam:570"]["banner"].endswith("570_library_hero.jpg")
+    sc = g["steam-shortcut:" + str(-1234567 & 0xFFFFFFFF)]
+    assert sc["title"] == "Emu Station" and sc["exe"] == "/usr/bin/es"
+    assert int(sc["steam_gameid"]) == ((-1234567 & 0xFFFFFFFF) << 32) | 0x02000000
+
+
+def test_desktop_scan(home):
+    items = {x["title"]: x for x in desktop.scan(home)}
+    assert set(items) == {"SuperTux", "Kodi"}  # hidden + steam duplicate skipped
+    assert items["SuperTux"]["kind"] == "game" and items["Kodi"]["kind"] == "app"
+    assert items["SuperTux"]["exec"] == ["supertux2"]
+    assert items["SuperTux"]["image"].endswith("supertux.png")
+
+
+def test_heroic_and_lutris(home):
+    cfg = home / ".config/heroic"
+    (cfg / "legendaryConfig/legendary").mkdir(parents=True)
+    (cfg / "legendaryConfig/legendary/installed.json").write_text(json.dumps({"Fortnite": {"title": "Fortnite", "install_path": "/g/f"}}))
+    (cfg / "gog_store").mkdir()
+    (cfg / "gog_store/installed.json").write_text(json.dumps({"installed": [{"appName": "123", "install_path": "/g/Witcher"}]}))
+    (cfg / "store_cache").mkdir()
+    (cfg / "store_cache/gog_library.json").write_text(json.dumps({"games": [{"app_name": "123", "title": "The Witcher", "art_square": "https://x/a.jpg"}]}))
+    h = {g["id"]: g for g in heroic.scan(home)}
+    assert h["heroic:gog:123"]["title"] == "The Witcher" and h["heroic:gog:123"]["image"] == "https://x/a.jpg"
+    assert heroic.launch_argv(h["heroic:legendary:Fortnite"]) == ["heroic", "--no-gui", "heroic://launch?appName=Fortnite&runner=legendary"]
+    ld = home / ".local/share/lutris"
+    ld.mkdir(parents=True)
+    con = sqlite3.connect(ld / "pga.db")
+    con.execute("CREATE TABLE games (id INTEGER, slug TEXT, name TEXT, runner TEXT, installed INTEGER)")
+    con.executemany("INSERT INTO games VALUES (?,?,?,?,?)", [(1, "celeste", "Celeste", "linux", 1),
+                    (2, "dota", "Dota", "steam", 1), (3, "gone", "Gone", "wine", 0)])
+    con.commit(); con.close()
+    lg = lutris.scan(home)
+    assert [g["title"] for g in lg] == ["Celeste"]
+    assert lutris.launch_argv(lg[0]) == ["lutris", "lutris:rungameid/1"]
+
+
+def test_library_custom_hide_and_order(home):
+    ids = [g["id"] for g in games.scan()]
+    assert ids[0] == "steam:620"  # most recently played first
+    assert "desktop:supertux" in ids and "desktop:kodi" not in ids
+    cands = games.candidates()
+    kodi = next(c for c in cands if c["id"] == "desktop:kodi")
+    games.add_custom(entry=kodi, kind="app")
+    e = games.add_custom("RetroArch", ["retroarch", "-f"])
+    assert e["id"] == "custom:retroarch" and e["action"] == {"type": "game", "id": "custom:retroarch"}
+    ids = [g["id"] for g in games.scan()]
+    assert "desktop:kodi" in ids and "custom:retroarch" in ids
+    assert "desktop:kodi" not in [c["id"] for c in games.candidates()]
+    games.hide("steam:570")
+    assert "steam:570" not in [g["id"] for g in games.scan()]
+    assert next(g for g in games.scan(include_hidden=True) if g["id"] == "steam:570")["hidden"]
+    games.hide("steam:570", False)
+    games.remove_custom("custom:retroarch")
+    assert "custom:retroarch" not in [g["id"] for g in games.scan()]
+
+
+def test_launcher_tiers_and_wrapping(home, monkeypatch):
+    g = {x["id"]: x for x in games.scan()}
+    monkeypatch.setenv("FACTION_TIER", "lite")
+    assert not games.available()
+    with pytest.raises(launcher.LaunchError):
+        launcher.build(g["steam:620"])
+    kodi = desktop.scan(home)
+    assert launcher.build(next(k for k in kodi if k["title"] == "Kodi")) == ["kodi"]  # apps OK on lite
+    monkeypatch.setenv("FACTION_TIER", "full")
+    assert launcher.build(g["steam:620"]) == ["steam", "-silent", "steam://rungameid/620"]
+    monkeypatch.setattr(launcher.shutil, "which", lambda n: "/usr/bin/gamescope")
+    assert launcher.build(g["desktop:supertux"], env={})[:2] == ["gamescope", "-f"]
+    assert launcher.build(g["desktop:supertux"], env={"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}) == ["supertux2"]
+
+
+def test_tier_from_runtime_file(home, monkeypatch):
+    (paths.RUNTIME).mkdir(parents=True)
+    (paths.RUNTIME / "tier").write_text("lite\n")
+    assert launcher.tier() == "lite"
+
+
+def test_launch_records_play(home, monkeypatch):
+    monkeypatch.setenv("FACTION_TIER", "full")
+    started = []
+
+    class P:
+        pid = 999999
+        def __init__(self, argv, **kw): started.append(argv)
+        def poll(self): return None
+    monkeypatch.setattr(launcher.subprocess, "Popen", P)
+    games.launch("desktop:supertux")
+    assert started == [["supertux2"]] or started[0][-1] == "supertux2"
+    assert games.scan()[0]["id"] == "desktop:supertux"
+
+
+def test_shared_library_registration(home, tmp_path):
+    shared = tmp_path / "shared-lib"
+    shared.mkdir()
+    root = home / ".local/share/Steam"
+    assert steam.ensure_shared_library(root, shared) is True
+    assert steam.ensure_shared_library(root, shared) is False  # idempotent
+    data = vdf.loads((root / "steamapps/libraryfolders.vdf").read_text())
+    entry = data["libraryfolders"]["2"]
+    assert entry["path"] == str(shared) and "apps" in entry
+    assert data["libraryfolders"]["0"]["apps"] == {"620": "1"}  # existing content preserved
+    (shared / "steamapps/appmanifest_400.acf").write_text(ACF % (400, "Portal", 4, "Portal", 0))
+    assert "steam:400" in {g["id"] for g in steam.scan(home, shared)}
+
+
+def test_shared_library_skipped_while_steam_runs(home, tmp_path):
+    import os
+    shared = tmp_path / "shared-lib"
+    shared.mkdir()
+    root = home / ".local/share/Steam"
+    (home / ".local/share/steam.pid").write_text(str(os.getpid()))
+    assert steam.ensure_shared_library(root, shared) is False
+
+
+def test_every_entry_gets_art(home):
+    for g in games.scan():
+        assert g["image"] and g["banner"] and g["icon"], g["id"]
+    tux = next(g for g in games.scan() if g["id"] == "desktop:supertux")
+    assert tux["icon"].endswith("supertux.png")          # .desktop icon became the icon
+    assert tux["image"].endswith(".gen.svg")              # cover generated
+    svg = Path(tux["image"]).read_text()
+    assert "data:image/png;base64," in svg and "SuperTux" in svg
+    p2 = next(g for g in games.scan() if g["id"] == "steam:620")
+    assert p2["image"].endswith("library_600x900.jpg")    # local Steam art wins
+
+
+def test_fetch_art_steam_cdn_then_sgdb(home):
+    calls = []
+
+    def fetcher(url, headers):
+        calls.append((url, headers.get("Authorization")))
+        if "steamstatic" in url:
+            return b"\x89PNG...." if url.endswith("logo.png") else (b"JPEG" if "hero" in url else None)
+        if url.endswith("/games/steam/570"):
+            return json.dumps({"success": True, "data": {"id": 42}}).encode()
+        if "/grids/game/42" in url:
+            return json.dumps({"success": True, "data": [{"url": "https://cdn2.steamgriddb.com/g.png"}]}).encode()
+        if "/icons/game/42" in url:
+            return json.dumps({"success": True, "data": []}).encode()
+        if url.startswith("https://cdn2"):
+            return b"\x89PNGgrid"
+        return None
+    dota = next(g for g in games.scan() if g["id"] == "steam:570")
+    got = art.fetch(dota, fetcher, sgdb_key="k")
+    assert set(got) == {"logo", "image"}  # banner already local
+    assert ("https://www.steamgriddb.com/api/v2/games/steam/570", "Bearer k") in calls
+    d2 = next(g for g in games.scan() if g["id"] == "steam:570")
+    assert d2["image"].endswith("-image.png") and d2["logo"].endswith("-logo.png")
+    assert d2["icon"].endswith(".gen.svg")
+
+
+def test_fetch_art_respects_offline_setting(home):
+    paths.SETTINGS.write_text(json.dumps({"art.online": False}))
+    assert art.fetch({"id": "x", "title": "X", "steam_appid": "1"}, lambda u, h: b"x") == []
+
+
+def test_back_to_faction_flow(home):
+    cmds = []
+
+    class R:
+        def __init__(self, argv): cmds.append(argv); self.stdout = ""
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env)
+
+    class P:
+        pid = 999999
+        rc = None
+        def poll(self): return self.rc
+    p = P()
+    entry = {"id": "desktop:supertux", "title": "SuperTux", "source": "desktop"}
+    s.started(entry, p)
+    aid = running.appid_for(entry)
+    assert cmds[-1][-3:] == [f"{aid},{running.SHELL_APPID}", "-display", ":1"]
+    assert [a["label"] for a in s.overlay_actions()] == ["Back to Faction", "Quit SuperTux"]
+    s.back_to_home()
+    assert not s.in_game and f"{running.SHELL_APPID},{aid}" in cmds[-1]
+    s.resume()
+    assert s.in_game
+    p.rc = 0
+    assert s.running() is None and s.overlay_actions() == []
+    assert str(running.SHELL_APPID) == cmds[-1][-3]
+    assert running.appid_for({"id": "steam:620", "steam_appid": "620"}) == 620
+
+
+def test_focus_noop_outside_gamescope():
+    cmds = []
+    s = running.Session(runner=lambda a: cmds.append(a), env={})
+    s.set_focus([1])
+    assert cmds == []
