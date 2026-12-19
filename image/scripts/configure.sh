@@ -4,9 +4,9 @@ set -euxo pipefail
 
 chmod +x /usr/bin/faction-* /usr/libexec/faction/* 2>/dev/null || true
 
-# TV user is created on first boot (sysusers), autologin through greetd.
+# Profiles are created by first-time setup; greetd runs the greeter/auto sign-in.
 systemctl disable sddm.service gdm.service 2>/dev/null || true
-systemctl enable greetd.service
+systemctl enable -f greetd.service
 systemctl set-default graphical.target
 
 # Boot speed: drop things a TV does not need on the critical path.
@@ -19,7 +19,7 @@ done
 
 systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service \
   faction-system.service faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service
-systemctl --global enable faction-tv.target
+systemctl --global enable faction-downloads.service faction-update-apps.timer
 
 # Silent boot
 mkdir -p /usr/lib/bootc/kargs.d
