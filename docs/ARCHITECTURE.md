@@ -1,6 +1,6 @@
 # F4CTi0N OS — Architecture
 
-Working name: **F4CTi0N**. Installable, immutable, Linux-based TV/media OS for PCs and old Macs.
+**F4CTi0N OS** (identifiers: `faction`). Installable, immutable, Linux-based TV/media OS for PCs and old Macs.
 Everything here is the contract that parallel workstreams build against. Change it by PR, not silently.
 
 ## 1. Goals (from the spec)
