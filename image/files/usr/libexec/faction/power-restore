@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# Intel PCH/ICH "After G3" bit: 0 = power on after power loss, 1 = stay off (Apple default).
+# Register 0xA4 bit 0 on the LPC bridge (00:1f.0). Only touches Apple hardware.
+set -eu
+grep -qi "apple" /sys/class/dmi/id/sys_vendor 2>/dev/null || { echo "not an Apple machine; skipping"; exit 0; }
+dev=00:1f.0
+cur=$(setpci -s "$dev" 0xa4.b)
+case "${1:-apply}" in
+  apply)  setpci -s "$dev" 0xa4.b=$(printf '%02x' $(( 0x$cur & ~1 ))) ;;
+  revert) setpci -s "$dev" 0xa4.b=$(printf '%02x' $(( 0x$cur | 1 ))) ;;
+esac

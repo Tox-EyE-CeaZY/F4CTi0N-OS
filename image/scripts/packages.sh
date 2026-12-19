@@ -11,6 +11,6 @@ dnf5 -y install --setopt=install_weak_deps=False --skip-unavailable \
   v4l-utils ir-keytable \
   udisks2 udisks2-btrfs ntfs-3g ntfsprogs exfatprogs dosfstools \
   plymouth-plugin-script \
-  vulkan-tools
+  vulkan-tools pciutils mbpfan
 
 dnf5 clean all

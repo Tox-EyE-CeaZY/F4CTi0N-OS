@@ -1,0 +1,13 @@
+[Unit]
+Description=Mac: power on automatically after power loss (for smart-plug power-on)
+ConditionPathExists=/etc/faction/power-restore
+ConditionPathExists=/sys/class/dmi/id/product_name
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/faction/power-restore apply
+ExecStop=/usr/libexec/faction/power-restore revert
+
+[Install]
+WantedBy=multi-user.target

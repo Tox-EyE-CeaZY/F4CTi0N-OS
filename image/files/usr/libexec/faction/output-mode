@@ -1,11 +1,24 @@
 #!/usr/bin/bash
-# Print "W H REFRESH" of the preferred mode of the first connected output (fallback 1920x1080@60).
+# Print "W H REFRESH OUTPUT" for the output the TV session should use.
+# Prefers an external connector (HDMI/DP) over the built-in panel (eDP/LVDS/DSI), so a laptop
+# with its lid closed shows only on the TV. Falls back to 1920x1080@60 on the first output.
+best=""; builtin=""
 for c in /sys/class/drm/card*-*; do
   [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
-  m=$(head -n1 "$c/modes" 2>/dev/null) || continue
-  [ -n "$m" ] || continue
-  w=${m%x*}; h=${m#*x}; h=${h%%[^0-9]*}
-  # Cap at 4K60; TVs often advertise 4K30 first, prefer 1080p60 then.
-  echo "$w $h 60"; exit 0
+  name=${c##*/card?-}
+  case "$name" in
+    eDP*|LVDS*|DSI*) builtin=${builtin:-$c}; continue ;;
+  esac
+  best=${best:-$c}
 done
+c=${best:-$builtin}
+if [ -n "$c" ]; then
+  name=${c##*/card?-}
+  m=$(head -n1 "$c/modes" 2>/dev/null)
+  if [ -n "$m" ]; then
+    w=${m%x*}; h=${m#*x}; h=${h%%[^0-9]*}
+    echo "$w $h 60 $name"; exit 0
+  fi
+  echo "1920 1080 60 $name"; exit 0
+fi
 echo "1920 1080 60"

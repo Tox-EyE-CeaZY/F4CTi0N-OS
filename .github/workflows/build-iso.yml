@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: { contents: write, packages: read }
     strategy:
+      fail-fast: false
       matrix:
         variant: [interactive, auto]
     steps:
@@ -33,6 +34,14 @@ jobs:
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           sudo podman pull "$REF"
+      - name: Installer base (os-release shim)
+        run: |
+          # bootc-image-builder picks the installer's package set from os-release and only knows
+          # Fedora/CentOS/RHEL, not Bazzite. The shim only affects the ISO's embedded copy; the
+          # kickstart switches to the real image right after install.
+          printf 'FROM %s\nRUN sed -i -e "s/^ID=.*/ID=fedora/" -e "/^ID_LIKE=/d" -e "/^VARIANT_ID=/d" /usr/lib/os-release && rm -f /etc/os-release && ln -s ../usr/lib/os-release /etc/os-release\n' "$REF" > Containerfile.iso
+          sudo podman build -t localhost/iso-base:latest -f Containerfile.iso .
+          grep -E '^(ID|VERSION_ID)=' <(sudo podman run --rm localhost/iso-base:latest cat /usr/lib/os-release)
       - name: Build ISO
         run: |
           mkdir -p output
@@ -41,7 +50,7 @@ jobs:
             -v ./config.toml:/config.toml:ro -v ./output:/output \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
             quay.io/centos-bootc/bootc-image-builder:latest \
-            --type anaconda-iso --rootfs btrfs --use-librepo=True "$REF"
+            --type anaconda-iso --rootfs btrfs --use-librepo=True localhost/iso-base:latest
           name="${IMAGE}-${{ matrix.variant }}"
           [ "${{ matrix.variant }}" = auto ] && name="${IMAGE}-autoinstall-ERASES-DISK"
           sudo mv output/bootiso/install.iso "$name.iso"

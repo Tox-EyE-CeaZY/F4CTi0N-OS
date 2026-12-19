@@ -22,10 +22,13 @@ if [ "$tier" = full ]; then
   # scaling and FSR. -e enables Steam integration (overlay, mode switching).
   res=$(/usr/libexec/faction/output-mode)   # e.g. "1920 1080 60"
   set -- $res
-  gamescope -e -W "${1:-1920}" -H "${2:-1080}" -r "${3:-60}" --xwayland-count 2 \
+  out=()
+  [ -n "${4:-}" ] && out=(--prefer-output "$4")     # external HDMI/DP before the built-in panel
+  gamescope -e -W "${1:-1920}" -H "${2:-1080}" -r "${3:-60}" "${out[@]}" --xwayland-count 2 \
     -- /usr/bin/faction-shell "${SHELL_ARGS[@]}"
 else
   # Lite tier: tiny wlroots kiosk compositor, no Vulkan needed.
   export FACTION_NO_BLUR=1 QSG_RENDER_LOOP=basic
+  # lite tier (cage): uses the first output; lid-closed laptops are lite-tier only on very old GPUs.
   cage -d -s -- /usr/bin/faction-shell "${SHELL_ARGS[@]}"
 fi
