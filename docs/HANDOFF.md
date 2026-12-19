@@ -83,6 +83,7 @@ CI (`.github/workflows/`): `build-image.yml` (push to main + daily: tests, then 
 - Extension ID: mokjfccjecogefgboilnhdkgbcpimamh
 
 ## Later to-dos
+- TV power control on sleep/wake: either a USB CEC adapter (Pulse-Eight, libcec) or a USB IR transmitter + LIRC (old LG plasma ignores CEC but takes its IR codes; need discrete on/off codes). The 2015 MacBook HDMI has no CEC. The onn/Siri remotes' built-in IR can't be driven from the host (private BLE protocol).
 - A UI SDK so apps match the F4CTi0N look and feel (glass components, themes, remote helpers).
 - An ATV voice/Assistant BLE listener, HDMI-CEC remotes, and Siri Remote gen 2/3.
 - Better DRM paths for streaming services.
