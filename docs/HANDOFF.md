@@ -7,7 +7,7 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 - **Repo:** https://github.com/Tox-EyE-CeaZY/F4CTi0N-OS (public)
 - **Images:** ghcr.io/tox-eye-ceazy/f4cti0n-os:stable and ghcr.io/tox-eye-ceazy/f4cti0n-os-gnome:stable
 - **Naming:** the display name is "F4CTi0N OS". Code identifiers use `faction` (Python package `faction`, D-Bus `org.faction.*`, `faction-*` binaries and units, `.faction` packages, QML module `Faction`).
-- **Source of truth:** the GitHub repo, `main` branch. Everything that exists is in it. The project-files folders (`/mnt/project-files/faction/` etc.) were only a scratch area for the parallel threads, which used the old codename `faction`; ignore them from here on and edit the repo directly with `faction` names. (If you ever need to re-import code written under `faction` names, `tools/rebrand.py`-style sed `faction→faction`, `F4CTi0N→F4CTi0N`, QML module `F4CTi0N→Faction` is all it takes.)
+- **Source of truth:** the GitHub repo, `main` branch. Everything that exists is in it. The project-files folders (`/mnt/project-files/lumen/` etc.) were only a scratch area for the parallel threads, which used the old codename `lumen`; ignore them from here on and edit the repo directly with `faction` names. (If you ever need to re-import code written under `lumen` names, `tools/rebrand.py`-style sed `lumen→faction`, `Lumen→F4CTi0N`, QML module `Lumen→Faction` is all it takes.)
 
 ## Hardware tiers
 - **Full tier:** Vulkan GPU, roughly 2013 and newer. Includes gamescope, Steam and Waydroid. The target device is a 2015 MacBook Pro i5, which has a broken keyboard and trackpad (both ignored for input detection) and no IR receiver.
@@ -15,7 +15,7 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 - The tier is detected at every boot.
 
 ## Status
-**Done and integrated (281+ tests pass; none run on real hardware yet):**
+**Done and integrated (~308 tests pass; none run on real hardware yet):**
 - **Core:** the image, session and tiers, the desktop switch, and the DE picker.
 - **Updater:** OS, Flatpak and add-ons update from GitHub releases on a schedule. A "What's new" changelog shows after updates and can be turned off.
 - **CI:** builds the KDE and GNOME images, ISOs and releases, runs tests, and produces a signed Chrome extension.
@@ -32,11 +32,19 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 - **Jellyfin:** server discovery, Quick Connect sign-in, home rows, and mpv playback with resume and progress reporting.
 - **Games:** detects Steam, Flatpak, Heroic and Lutris games. Any app can be added. Covers and icons come from Steam, then SteamGridDB, with a generated fallback. In gamescope, Guide shows only "Back to Faction" or "Quit".
 
-**In progress / next steps:**
-1. **First green OS image build in CI.** It has failed three times on image-build issues (each fixed: package conflict, exec bits, dracut). Check the latest "Build OS image" run on `main` and fix whatever fails next; the logs are in the Actions tab.
-2. When both images are green: run **Actions → Release** with version `0.1.0` to get the ISOs.
-3. Boot it (a VM first, then the 2015 MacBook Pro) and work through the "Known gaps" below.
-4. A "mode switcher" UI request was just integrated; untested.
+**In progress / next steps (as of 4:20 PM CT):**
+1. Both OS images (KDE and GNOME) build green in CI and the GHCR packages are public.
+2. Release `v0.1.0` exists. The first ISO build failed because the ISO tool (bootc-image-builder) doesn't recognise Bazzite's os-release. Fixed with an os-release shim in `build-iso.yml`; the ISO jobs were re-run onto the release (Actions → "Build installer ISOs"). If they fail again, read the log; likely next suspects are runner disk space or `anaconda-iso` flags. To re-run: Actions → "Build installer ISOs" → Run workflow with tag `v0.1.0`.
+3. Already in `main` and shipping with the next image build: lid switch ignored, session prefers HDMI over the built-in panel, `mbpfan` fan control, screen-off "sleep" (default) where any button wakes it, "power on after power loss" toggle for smart plugs (`org.lumen.Power`/`lumen-power-restore`, untested), and a TV notice for dirty/read-only NTFS drives.
+4. The ISO is installer-only (interactive + no-input autoinstall). The user declined a live ISO.
+5. Boot it (a VM first, then the 2015 MacBook Pro) and work through the "Known gaps" below.
+
+**Deferred on purpose:** Bluetooth wake from real suspend (Steam Deck-style). Default stays screen-off idle because Linux suspend on a 2015 MacBook is flaky; try it later on the real machine. HDMI-CEC to switch the TV on/off with sleep/wake (the MacBook's HDMI has no CEC; needs a USB CEC adapter such as Pulse-Eight, or a TV that wakes on signal). Ask which TV brand.
+
+**Recent additions:**
+- onn remote: real BT codes were captured. Input (0x1BB) opens the mode switcher, Settings (0x9F) opens the quick menu, YouTube/Netflix are 0x77/0x78, and 0x79/0x7A are unbound with a "program this button?" prompt. These are bound by raw usage.
+- Mode switcher overlay (F4CTi0N/Steam/Desktop) and the "Customize buttons" screen.
+- Settings → Power: sleep mode, a screen-off timer that skips video and games, and the smart-plug toggle.
 
 ## Known gaps / to verify on hardware
 - Apple TV (Siri) Remote gen 1: the BLE touch bridge is untested. Gen 2/3 is planned.
@@ -78,8 +86,8 @@ CI (`.github/workflows/`): `build-image.yml` (push to main + daily: tests, then 
 - A UI SDK so apps match the F4CTi0N look and feel (glass components, themes, remote helpers).
 - An ATV voice/Assistant BLE listener, HDMI-CEC remotes, and Siri Remote gen 2/3.
 - Better DRM paths for streaming services.
-- Real suspend with Bluetooth wake (Steam Deck-style); default stays screen-off idle until it is proven on the 2015 MacBook. Test and tune on hardware, per-device wake toggles.
-- Mac "power on after power loss" (smart plug) is built (`faction-power-restore`), untested; shell needs `org.faction.Power` (SetPowerRestore) or the pkexec helper `faction-power-restore on|off`.
+- Real suspend with wake-from-Bluetooth on the MacBook (deferred).
+- AirPlay audio out to an AirPort Express: PipeWire RAOP sink, with video delayed by the reported sink latency for lip sync. Games will lag, so warn there.
 
 ## Decisions log
 Fedora Atomic base · Qt Quick UI · Waydroid optional · Chromium + TV overlay · two hardware tiers · public GitHub repo with CI-built updates · Apps vs Customizations add-ons · Xbox-style profiles · KDE default desktop · tvOS + Google TV look with a touch of PlayStation.
