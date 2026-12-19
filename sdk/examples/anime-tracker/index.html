@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Anime Tracker</title>
+<style>
+ body{margin:0;height:100vh;background:radial-gradient(circle at 20% 10%,#5a1f45,#12080f);color:#fff;
+      font:30px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px}
+ input,button{font:inherit;padding:18px 28px;border-radius:22px;border:1px solid rgba(255,255,255,.3);
+      background:rgba(255,255,255,.1);color:#fff;width:900px}
+ button{width:auto} .faction-focus{outline:4px solid #fff;transform:scale(1.04)}
+ p{max-width:1100px;text-align:center;opacity:.8}
+</style></head>
+<body>
+ <h1>Anime Tracker</h1>
+ <p>Paste a MyAnimeList access token (use your phone remote to type it). Finished episodes sync to your list,
+    and a "Continue your anime" row appears on Home.</p>
+ <input id="token" data-focusable placeholder="MyAnimeList access token">
+ <button id="save" data-focusable>Save</button>
+ <p id="status"></p>
+ <script src="faction-remote.js"></script>
+ <script>
+  LumenRemote.spatialNav();
+  // Web apps can't write $FACTION_APP_DATA directly; the token is handed to the system via the
+  // add-on settings bridge (planned). For now this page shows the file to create.
+  document.getElementById('save').onclick = () => {
+    document.getElementById('status').textContent =
+      'Save this as ~/.local/share/faction/appdata/org.faction.examples.animetracker/mal.json: ' +
+      JSON.stringify({access_token: document.getElementById('token').value});
+  };
+ </script>
+</body></html>

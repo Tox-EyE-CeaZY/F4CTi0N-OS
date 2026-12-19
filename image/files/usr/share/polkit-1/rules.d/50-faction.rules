@@ -23,3 +23,10 @@ polkit.addRule(function(action, subject) {
     return polkit.Result.YES;
   }
 });
+
+// Package service (user "faction") installs system Flatpaks for all profiles.
+polkit.addRule(function(action, subject) {
+  if (subject.user === "faction" && action.id.indexOf("org.freedesktop.Flatpak.") === 0) {
+    return polkit.Result.YES;
+  }
+});

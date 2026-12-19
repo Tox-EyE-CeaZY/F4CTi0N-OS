@@ -1,0 +1,43 @@
+{
+  "id": "org.faction.examples.animetracker",
+  "name": "Anime Tracker",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "banner": "banner.png",
+  "description": "Example bundle: an App (settings page) plus Customizations that sync what you watch to MyAnimeList and add a 'Continue your anime' row on Home.",
+  "category": "video",
+  "input": [
+    "dpad",
+    "keyboard"
+  ],
+  "permissions": [
+    "network",
+    "media"
+  ],
+  "min_faction": "1.0",
+  "customizations": [
+    {
+      "type": "hook",
+      "name": "MyAnimeList sync",
+      "path": "hooks/mal_sync.py",
+      "events": [
+        "media.finished"
+      ]
+    },
+    {
+      "type": "provider",
+      "name": "Continue your anime",
+      "path": "providers/mal_rows.py"
+    },
+    {
+      "type": "theme",
+      "name": "Sakura",
+      "path": "theme"
+    }
+  ],
+  "type": "web",
+  "entry": "index.html",
+  "warnings": [
+    "Sends titles of anime you finish watching to MyAnimeList."
+  ]
+}

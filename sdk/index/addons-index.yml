@@ -1,0 +1,35 @@
+# Copy to .github/workflows/addons-index.yml in the OS repo.
+# PRs touching addons/entries are validated; on main, the index is rebuilt from each
+# add-on's latest release and committed, which updates the software center on every device.
+name: addons-index
+on:
+  pull_request:
+    paths: ["addons/entries/**"]
+  push:
+    branches: [main]
+    paths: ["addons/entries/**"]
+  schedule:
+    - cron: "17 */6 * * *"   # pick up new add-on releases
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate entries
+        run: python3 sdk/index/build_index.py addons --check
+      - name: Build index from releases
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 sdk/index/build_index.py addons --fetch
+      - name: Commit index
+        if: github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add addons/index.json
+          git diff --cached --quiet || git commit -m "addons: rebuild index"
+          git push

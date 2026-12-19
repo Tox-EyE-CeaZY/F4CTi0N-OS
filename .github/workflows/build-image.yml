@@ -27,6 +27,12 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     permissions: { contents: read, packages: write, id-token: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suffix: "", base: "ghcr.io/ublue-os/bazzite" }             # KDE Plasma (default)
+          - { suffix: "-gnome", base: "ghcr.io/ublue-os/bazzite-gnome" } # GNOME desktop variant
     steps:
       - name: Free disk space (base image is large)
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
@@ -34,7 +40,7 @@ jobs:
         with: { fetch-depth: 0 }
       - name: Lowercase names (GHCR requires lowercase)
         run: |
-          echo "IMAGE=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "IMAGE=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')${{ matrix.suffix }}" >> "$GITHUB_ENV"
           echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
           echo "REGISTRY=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
       - name: Version
@@ -52,10 +58,15 @@ jobs:
           mkdir -p image/files/usr/share/faction
           python3 image/scripts/make-changelog.py "${{ steps.v.outputs.version }}" $prev_rev --previous "$prev_json" > image/files/usr/share/faction/changelog.json
           head -40 image/files/usr/share/faction/changelog.json
+      - name: Chrome extension update URL
+        run: |
+          mkdir -p image/files/usr/share/faction/browser
+          echo "https://github.com/${{ github.repository }}/releases/download/browser-extension/update.xml" > image/files/usr/share/faction/browser/chrome-update-url
       - name: Build
         run: |
           sudo podman build --pull=newer -f image/Containerfile \
             --build-arg FACTION_VERSION=${{ steps.v.outputs.version }} \
+            --build-arg BASE_IMAGE=${{ matrix.base }} \
             --label org.opencontainers.image.revision=${{ github.sha }} \
             -t "$REGISTRY/$IMAGE:stable" -t "$REGISTRY/$IMAGE:${{ steps.v.outputs.version }}" .
       - name: Push

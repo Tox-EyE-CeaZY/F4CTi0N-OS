@@ -1,0 +1,51 @@
+name: Browser extension (signed CRX for Chrome)
+# Branded Chrome only force-installs signed CRX files from an update URL. This packs the
+# TV overlay with the repo's signing key (secret BROWSER_EXTENSION_KEY, PEM) and publishes
+# faction-tv.crx + update.xml on the rolling "browser-extension" release.
+on:
+  push:
+    branches: [main]
+    paths: ["browser/extension/**", ".github/workflows/browser-crx.yml"]
+  workflow_dispatch:
+
+jobs:
+  crx:
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    env:
+      EXT_ID: mokjfccjecogefgboilnhdkgbcpimamh
+      TAG: browser-extension
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check key
+        id: key
+        env: { KEY: "${{ secrets.BROWSER_EXTENSION_KEY }}" }
+        run: |
+          if [ -z "$KEY" ]; then echo "::warning::BROWSER_EXTENSION_KEY secret not set; skipping CRX"; echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.pem"; echo "ok=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok == 'true'
+        with: { node-version: 22 }
+      - name: Pack CRX3
+        if: steps.key.outputs.ok == 'true'
+        run: |
+          version=$(jq -r .version browser/extension/manifest.json)
+          npx --yes crx3@1 -p "$RUNNER_TEMP/key.pem" -o faction-tv.crx browser/extension
+          base="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          cat > update.xml <<XML
+          <?xml version='1.0' encoding='UTF-8'?>
+          <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
+            <app appid='$EXT_ID'>
+              <updatecheck codebase='$base/faction-tv.crx' version='$version' />
+            </app>
+          </gupdate>
+          XML
+          sed -i 's/^          //' update.xml
+      - name: Publish
+        if: steps.key.outputs.ok == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "${{ github.repository }}" --title "Browser extension (Chrome)" \
+              --notes "Signed TV overlay for the optional Google Chrome Flatpak. Updated automatically." --prerelease
+          gh release upload "$TAG" faction-tv.crx update.xml --clobber -R "${{ github.repository }}"

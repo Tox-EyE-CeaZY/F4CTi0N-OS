@@ -2,7 +2,7 @@
 
 Phone-assisted setup (no keyboard): if the TV has no network, StartSetupHotspot() scans,
 remembers the list, then opens a hotspot "F4CTi0N-Setup-XXXX". The TV shows a Wi-Fi QR
-(join hotspot) and then a URL QR (http://10.42.0.1:7380/setup). The phone picks the home
+(join hotspot) and then a URL QR (http://10.42.0.1:7379/setup). The phone picks the home
 network and types the password; faction-remote calls Connect(), which stops the hotspot.
 """
 from __future__ import annotations
@@ -146,7 +146,7 @@ class NetworkInterface(ServiceInterface):
         if not await self._io(self.nm.hotspot, ssid, pw):
             return json.dumps({"ok": False})
         self.hotspot = {"ok": True, "ssid": ssid, "password": pw,
-                        "wifi_qr": wifi_qr_payload(ssid, pw), "url": "http://10.42.0.1:7380/setup"}
+                        "wifi_qr": wifi_qr_payload(ssid, pw), "url": "http://10.42.0.1:7379/setup"}
         return json.dumps(self.hotspot)
 
     @method()

@@ -1,0 +1,18 @@
+{
+  "id": "org.faction.examples.hellonative",
+  "name": "Hello Native",
+  "version": "0.1.0",
+  "type": "native",
+  "icon": "icon.png",
+  "banner": "banner.png",
+  "description": "Example native app (PySide6/QML)",
+  "category": "other",
+  "input": [
+    "dpad"
+  ],
+  "permissions": [
+    "network"
+  ],
+  "min_faction": "1.0",
+  "entry": "app.py"
+}

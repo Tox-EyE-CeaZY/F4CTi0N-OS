@@ -5,11 +5,13 @@ import signal
 from faction.common import bus as lbus
 from .accounts import AccountsInterface
 from .network import NetworkInterface
+from .desktop import DesktopInterface
 
 
 async def run() -> None:
     await lbus.serve("Accounts", AccountsInterface())
     await lbus.serve("Network", NetworkInterface())
+    await lbus.serve("Desktop", DesktopInterface())
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for s in (signal.SIGTERM, signal.SIGINT):

@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Hello Web</title>
+<meta name="viewport" content="width=1920">
+<style>
+ body{margin:0;height:100vh;background:radial-gradient(circle at 20% 10%,#2b3a8f,#0b0d1a);
+      color:#fff;font:32px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center}
+ .row{display:flex;gap:40px} .tile{width:320px;height:180px;border-radius:28px;display:flex;align-items:center;justify-content:center;
+      background:rgba(255,255,255,.1);backdrop-filter:blur(30px);border:1px solid rgba(255,255,255,.25);transition:transform .15s}
+ .tile.faction-focus{transform:scale(1.08);box-shadow:0 0 0 4px #fff,0 20px 60px rgba(0,0,0,.5)}
+</style></head>
+<body>
+ <h1>Hello Web</h1>
+ <div class="row">
+  <div class="tile" data-focusable>One</div><div class="tile" data-focusable>Two</div><div class="tile" data-focusable>Three</div>
+ </div>
+ <p id="last">Use your remote</p>
+ <script src="faction-remote.js"></script>
+ <script>
+  const nav = LumenRemote.spatialNav();
+  LumenRemote.onAction(a => {
+    document.getElementById('last').textContent = 'Action: ' + a;
+    if (a === 'select') nav.current()?.click();
+  });
+ </script>
+</body></html>

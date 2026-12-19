@@ -1,0 +1,11 @@
+{
+  "name": "Sakura",
+  "accent": "#ff7eb6",
+  "background": "#1a0d16",
+  "glass": {
+    "tint": 0.12,
+    "blur": 48
+  },
+  "wallpaper": null,
+  "font": null
+}

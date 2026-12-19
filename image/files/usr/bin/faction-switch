@@ -3,7 +3,8 @@
 target=${1:-tv}
 case "$target" in desktop|tv) ;; *) echo "usage: faction-switch desktop|tv" >&2; exit 2;; esac
 echo "$target" > /var/lib/faction/next-session
-if [ "$target" = tv ] && command -v qdbus >/dev/null; then
-  qdbus org.kde.Shutdown /Shutdown logout 2>/dev/null && exit 0
+if [ "$target" = tv ]; then
+  if command -v qdbus >/dev/null && qdbus org.kde.Shutdown /Shutdown logout 2>/dev/null; then exit 0; fi
+  if command -v gnome-session-quit >/dev/null && gnome-session-quit --logout --no-prompt 2>/dev/null; then exit 0; fi
 fi
 loginctl terminate-session "${XDG_SESSION_ID:-self}"

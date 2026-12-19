@@ -52,6 +52,7 @@ firmware → systemd-boot/grub (timeout 0) → kernel (quiet, splash) → plymou
   3. On exit, loop.
 - "Switch to Desktop" in Settings writes `desktop` and quits the TV session → **nothing of TV mode keeps running**. Desktop has a "Return to TV" icon that writes `tv` and logs out.
 - Daemons are bound to `faction-tv.target` (user) and stop with the TV session.
+- **Desktop choice.** The first "Switch to Desktop" asks which desktop to use (Settings can change it later). `org.faction.Desktop` (`session/desktop.py`): **KDE Plasma** (default, recommended: best paired with gamescope/Steam), **GNOME** (full image variant `…-gnome`, switched via `bootc switch` + reboot), or Xfce/Cinnamon/Budgie (layered with rpm-ostree, marked advanced). CI builds both the KDE and GNOME images.
 
 ## 5. Components
 

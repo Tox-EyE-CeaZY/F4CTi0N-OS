@@ -59,10 +59,13 @@ Methods
 - `Inspect(path_or_url: s) -> s` — manifest JSON + `{installable: bool, reason?: s}` (resolves `.zip` bundles, GitHub URLs)
 - `Install(path_or_url: s) -> s` job id; `Remove(app_id: s)`; `List() -> s`
 - `CheckUpdates() -> s`, `UpdateAll() -> s`
-- `Launch(app_id: s) -> b`
+- `Launch(app_id: s) -> b` — on the system service always False; the shell runs `faction-pkg run <id>` in the profile session
+- `Catalog() -> s`, `RefreshCatalog() -> s` job — add-on index (docs/ADDONS.md)
+- `Install` also accepts JSON `{src, choice?, accept_risk?}`. `JobFinished(job, false, msg)` may carry JSON
+  `{needs_choice:[…]}` or `{needs_confirmation:{risk, warnings, official}}`; the shell shows the warning, then retries with `accept_risk: true`.
 Signals
 - `JobProgress(job: s, percent: i, message: s)`, `JobFinished(job: s, ok: b, message: s)`
-- `AppsChanged()`
+- `AppsChanged()`, `AddonsUpdated(json: s)`
 
 ## org.faction.Remote  (faction-remote)
 Methods

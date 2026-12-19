@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faction-tv.github.io/schema/faction.schema.json",
+  "title": "Add-on manifest (faction.json): Apps, Customizations, or both",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "version"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*){1,}$",
+      "description": "Reverse-DNS app id, e.g. io.github.alice.tubeviewer"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^v?\\d+(\\.\\d+)*([-.]?(dev|a|alpha|b|beta|rc|pre)[.-]?\\d*)?(\\+.*)?$"
+    },
+    "type": {
+      "enum": [
+        "web",
+        "native",
+        "flatpak",
+        "android"
+      ],
+      "description": "web: URL or local index.html; native: executable in the package; flatpak: Flatpak ref; android: .apk in the package"
+    },
+    "entry": {
+      "type": "string",
+      "minLength": 1
+    },
+    "icon": {
+      "type": "string",
+      "description": "512x512 PNG inside the package"
+    },
+    "banner": {
+      "type": "string",
+      "description": "16:9 PNG/JPG (1920x1080) for the home hero shelf"
+    },
+    "description": {
+      "type": "string"
+    },
+    "category": {
+      "enum": [
+        "video",
+        "music",
+        "photos",
+        "games",
+        "tools",
+        "news",
+        "kids",
+        "sports",
+        "other"
+      ]
+    },
+    "input": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "enum": [
+          "dpad",
+          "pointer",
+          "gamepad",
+          "keyboard",
+          "passthrough"
+        ]
+      },
+      "description": "First entry is the default input profile while the app is focused"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "network",
+          "media",
+          "usb",
+          "input",
+          "notifications",
+          "filesystem"
+        ]
+      }
+    },
+    "update": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "repo"
+          ],
+          "properties": {
+            "type": {
+              "const": "github"
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+            },
+            "asset": {
+              "type": "string",
+              "default": "*.faction"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "url"
+          ],
+          "properties": {
+            "type": {
+              "const": "url"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "none"
+            }
+          }
+        }
+      ]
+    },
+    "min_faction": {
+      "type": "string",
+      "default": "1.0"
+    },
+    "author": {
+      "type": "string"
+    },
+    "homepage": {
+      "type": "string"
+    },
+    "user_agent": {
+      "type": "string",
+      "description": "web apps: browser User-Agent override (e.g. TV web apps)"
+    },
+    "remote": {
+      "type": "string",
+      "description": "flatpak apps: remote name, default flathub"
+    },
+    "flatpakref": {
+      "type": "string",
+      "description": "flatpak apps: .flatpakref file inside the package"
+    },
+    "customizations": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Customizations change how the OS works or looks. Users see a risk warning before installing.",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "path"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "theme",
+              "provider",
+              "hook",
+              "shell-plugin",
+              "service"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "theme: folder with theme.json; shell-plugin: .qml file; provider/hook/service: executable"
+          },
+          "slot": {
+            "enum": [
+              "home.row",
+              "home.hero",
+              "settings.page",
+              "quickmenu.tile",
+              "overlay",
+              "player.overlay"
+            ],
+            "description": "shell-plugin only"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "boot",
+                "profile.signed_in",
+                "app.launched",
+                "app.exited",
+                "media.started",
+                "media.progress",
+                "media.finished",
+                "usb.added",
+                "download.finished"
+              ]
+            },
+            "description": "hook only"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "shell-plugin"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "slot"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "hook"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "events"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Extra warnings shown before install (cannot lower the computed risk)"
+    }
+  },
+  "additionalProperties": true,
+  "anyOf": [
+    {
+      "required": [
+        "type",
+        "entry"
+      ]
+    },
+    {
+      "required": [
+        "customizations"
+      ]
+    }
+  ]
+}

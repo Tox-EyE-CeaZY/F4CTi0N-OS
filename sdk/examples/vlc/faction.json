@@ -1,0 +1,20 @@
+{
+  "id": "org.faction.examples.vlc",
+  "name": "VLC",
+  "version": "0.1.0",
+  "type": "flatpak",
+  "icon": "icon.png",
+  "banner": "banner.png",
+  "description": "VLC media player from Flathub.",
+  "category": "video",
+  "input": [
+    "pointer",
+    "dpad"
+  ],
+  "permissions": [
+    "network"
+  ],
+  "min_faction": "1.0",
+  "entry": "org.videolan.VLC",
+  "remote": "flathub"
+}

@@ -4,3 +4,4 @@ __pycache__/
 /output/
 .venv/
 secrets/
+.pytest_cache/

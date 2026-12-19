@@ -1,6 +1,6 @@
 # System unit -> /usr/lib/systemd/system/ (image/ is owned by the integration thread).
 # Device-level service (docs/USERS.md §4): one per machine, user `faction`, system bus.
-# Needs: D-Bus policy allowing user faction to own org.faction.Remote; firewall open for 7380/tcp.
+# Needs: D-Bus policy allowing user faction to own org.faction.Remote; firewall open for 7380/tcp (phones) and 7379/tcp (Wi-Fi setup page on the hotspot).
 [Unit]
 Description=F4CTi0N phone remote and local remote API
 After=dbus.service faction-inputd.service

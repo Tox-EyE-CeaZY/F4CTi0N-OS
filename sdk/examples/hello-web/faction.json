@@ -1,0 +1,19 @@
+{
+  "id": "org.faction.examples.helloweb",
+  "name": "Hello Web",
+  "version": "0.1.0",
+  "type": "web",
+  "icon": "icon.png",
+  "banner": "banner.png",
+  "description": "Example web app: spatial navigation with faction-remote.js",
+  "category": "other",
+  "input": [
+    "dpad",
+    "keyboard"
+  ],
+  "permissions": [
+    "network"
+  ],
+  "min_faction": "1.0",
+  "entry": "index.html"
+}

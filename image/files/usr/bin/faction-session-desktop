@@ -1,3 +1,10 @@
 #!/usr/bin/bash
-# Full KDE Plasma desktop. Nothing from TV mode is running here.
-exec /usr/bin/startplasma-wayland
+# Desktop mode: the environment chosen in Settings (KDE Plasma by default).
+# Nothing from TV mode runs here.
+cmd=$(python3 -m faction.session.desktop session-command 2>/dev/null || echo startplasma-wayland)
+command -v "$cmd" >/dev/null || cmd=startplasma-wayland
+case "$cmd" in
+  gnome-session) export XDG_SESSION_TYPE=wayland; exec gnome-session ;;
+  startxfce4|cinnamon-session|budgie-desktop) exec startx /usr/bin/"$cmd" -- vt1 ;;
+  *) exec "/usr/bin/$cmd" ;;
+esac

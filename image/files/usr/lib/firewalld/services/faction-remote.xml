@@ -3,4 +3,5 @@
   <short>F4CTi0N phone remote</short>
   <description>Phone remote web app (HTTPS + WebSocket) for F4CTi0N OS.</description>
   <port protocol="tcp" port="7380"/>
+  <port protocol="tcp" port="7379"/>
 </service>

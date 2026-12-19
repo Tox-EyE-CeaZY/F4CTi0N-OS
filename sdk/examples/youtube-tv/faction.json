@@ -1,0 +1,20 @@
+{
+  "id": "org.faction.examples.youtubetv",
+  "name": "YouTube",
+  "version": "0.1.0",
+  "type": "web",
+  "icon": "icon.png",
+  "banner": "banner.png",
+  "description": "YouTube's TV interface (lean-back, remote friendly).",
+  "category": "video",
+  "input": [
+    "dpad",
+    "keyboard"
+  ],
+  "permissions": [
+    "network"
+  ],
+  "min_faction": "1.0",
+  "entry": "https://www.youtube.com/tv",
+  "user_agent": "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36"
+}

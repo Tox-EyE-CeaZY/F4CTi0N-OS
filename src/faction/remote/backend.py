@@ -80,6 +80,8 @@ class DBusInputBackend(InputBackend):
         await self._call("inject_action", action)
 
     async def text(self, text):
+        # inputd types ASCII only (US layout via uinput). Non-ASCII reaches the field only when a
+        # local OSK owner (browser overlay) takes the text over the socket.
         await self._call("inject_text", text)
 
     async def key(self, key):
@@ -102,7 +104,9 @@ class DBusInputBackend(InputBackend):
     async def scroll(self, dx, dy):
         if await self._call("inject_scroll", dx, dy):
             return
+        # Wheel convention (matches inputd InjectScroll): positive dy = up. The phone sends finger
+        # deltas, so dragging down scrolls up (natural scrolling).
         for _ in range(min(abs(dy), 10)):
-            await self._call("inject_action", "down" if dy > 0 else "up")
+            await self._call("inject_action", "up" if dy > 0 else "down")
         for _ in range(min(abs(dx), 10)):
             await self._call("inject_action", "right" if dx > 0 else "left")

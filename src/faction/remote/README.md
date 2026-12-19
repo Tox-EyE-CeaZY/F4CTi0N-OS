@@ -11,6 +11,9 @@ State: `/var/lib/faction/remote/` (`clients.json`, `cert.pem`, `key.pem`; overri
 - `:7381` loopback HTTP/WS: `/api` (REMOTE-API.md), `/pairing.json[?rotate=1]`, `/qr.png`.
   Browser pages are refused unless their Origin is localhost, a chrome-extension, or an
   installed web app (`/var/lib/faction/apps.json`).
+- `:7379` plain HTTP first-time Wi-Fi setup: `http://10.42.0.1:7379/setup`. No token. Served only
+  while `Network.State().hotspot` is set and only to 10.42.0.0/24. Lists `Network.Scan()`, posts
+  `Network.Connect(ssid, password, hidden)`; the page shows "Connecting… check the TV" first.
 - D-Bus `org.faction.Remote` (system bus): `PairingInfo() s`, `Clients() s`, `ForgetClient(s) b`,
   `SetOSK(b open, s value, s hint, s mode)` where mode = text|search|url|email|number|password|pin;
   signals `ClientConnected(s)`, `ClientDisconnected(s)`, `InstallRequested(s url, s client)`.
@@ -28,4 +31,5 @@ State: `/var/lib/faction/remote/` (`clients.json`, `cert.pem`, `key.pem`; overri
   app QR (BarcodeDetector, Android Chrome) and `https://<tv>:7380/install?url=owner/repo` links work.
 - Optional inputd methods used when present: `InjectKey(s)`, `InjectButton(s)`, `InjectScroll(ii)`.
   Fallbacks: keys → control chars via InjectText / arrow actions, click → select/menu,
-  scroll → repeated up/down actions.
+  scroll → repeated up/down actions. Scroll dy uses wheel sign (positive = up). InjectText is ASCII-only;
+  non-ASCII typing needs the browser overlay to own the OSK.

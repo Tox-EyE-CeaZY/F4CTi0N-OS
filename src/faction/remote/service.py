@@ -21,7 +21,8 @@ from .accounts import DBusAccounts
 from .backend import DBusInputBackend, InputBackend
 from .hub import Hub
 from .qr import qr_png_base64
-from .server import default_origin_check, installed_web_origins, make_local_app, make_phone_app
+from .setup import SETUP_PORT, DBusNetwork, Network, make_setup_app
+from .server import STATIC, default_origin_check, installed_web_origins, make_local_app, make_phone_app
 from .tls import ensure_cert, local_ip, server_context
 from .tokens import PairingStore
 
@@ -128,6 +129,7 @@ async def run(phone_port: int, local_port: int, use_dbus: bool = True) -> None:
     store = PairingStore(REMOTE_DIR / "clients.json")
 
     bus = iface = None
+    network = Network()
     hub = Hub(InputBackend(), device_name=conf.get("device_name", "F4CTi0N OS"))
     if use_dbus:
         try:
@@ -135,6 +137,7 @@ async def run(phone_port: int, local_port: int, use_dbus: bool = True) -> None:
             hub.backend = DBusInputBackend(
                 bus, on_action=lambda a, dev: _spawn(hub.publish_action(a, dev)))
             hub.accounts = DBusAccounts(bus)
+            network = DBusNetwork(bus)
             await hub.backend.connect()
         except Exception as e:
             log.warning("no session bus (%s); input will only be logged", e)
@@ -166,6 +169,11 @@ async def run(phone_port: int, local_port: int, use_dbus: bool = True) -> None:
     await local.setup()
     await web.TCPSite(local, "127.0.0.1", local_port).start()
     runners.append(local)
+    # First-time Wi-Fi setup: plain HTTP, self-gated on Network.State().hotspot + 10.42.0.0/24.
+    setup = web.AppRunner(make_setup_app(network, STATIC), access_log=None)
+    await setup.setup()
+    await web.TCPSite(setup, None, SETUP_PORT).start()
+    runners.append(setup)
     if conf.get("remote.phone_enabled", True):
         cert, key = ensure_cert(REMOTE_DIR)
         phone = web.AppRunner(make_phone_app(hub, store))

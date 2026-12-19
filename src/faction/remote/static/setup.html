@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d14">
+<title>TV Wi-Fi setup</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="setup">
+<header class="glass top"><div class="tv"><span class="dot on"></span><span>Connect the TV to Wi-Fi</span></div></header>
+<main>
+  <section id="pick" class="glass card">
+    <h2>Choose a network</h2>
+    <div id="nets" class="nets"><p>Looking for networks…</p></div>
+    <div class="row"><button id="refresh" class="chip">Refresh</button><button id="hiddenBtn" class="chip">Hidden network</button></div>
+  </section>
+  <section id="form" class="glass card" hidden>
+    <h2 id="formTitle"></h2>
+    <input id="ssid" type="text" placeholder="Network name" autocomplete="off" autocapitalize="off" hidden>
+    <input id="pw" type="password" placeholder="Password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+    <label class="show"><input id="showPw" type="checkbox"> Show password</label>
+    <div class="row"><button id="back" class="chip">Back</button><button id="go" class="chip accent">Connect</button></div>
+    <p id="msg" class="status"></p>
+  </section>
+  <section id="done" class="glass card" hidden>
+    <h2>Connecting… check the TV</h2>
+    <p>This phone will drop off the setup Wi-Fi once the TV is online. Then scan the remote QR on the TV.</p>
+  </section>
+</main>
+<script src="/static/setup.js"></script>
+</body>
+</html>
