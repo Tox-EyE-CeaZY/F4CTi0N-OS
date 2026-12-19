@@ -59,22 +59,24 @@ jobs:
           sha256sum "$name.iso" > "$name.iso.sha256"
           ls -lh "$name.iso"
           echo "ISO=$name.iso" >> "$GITHUB_ENV"
+      - name: Upload full ISO as an artifact (needs a GitHub login to download)
+        uses: actions/upload-artifact@v4
+        with:
+          name: "${{ matrix.variant }}-iso"
+          path: |
+            ${{ env.ISO }}
+            ${{ env.ISO }}.sha256
+          retention-days: 30
+          compression-level: 0
       - name: Split for release (GitHub assets are limited to 2 GiB)
         run: |
           split -b 1900M -d -a 2 "$ISO" "$ISO.part"
-          ls -lh "$ISO".part*
-          (cd . && sha256sum "$ISO".part* > "$ISO.parts.sha256")
+          sha256sum "$ISO".part[0-9][0-9] > "$ISO.parts.sha256"
+          ls -lh "$ISO".part[0-9][0-9]
       - name: Attach to release
         if: github.event_name == 'release' || inputs.tag != ''
         env:
           GH_TOKEN: "${{ github.token }}"
           TAG: "${{ inputs.tag || github.event.release.tag_name }}"
         run: |
-          gh release upload "$TAG" "$ISO".part* "$ISO.sha256" "$ISO.parts.sha256" --clobber -R "${{ github.repository }}"
-      - name: Upload full ISO as an artifact (needs a GitHub login to download)
-        uses: actions/upload-artifact@v4
-        with:
-          name: "${{ matrix.variant }}-iso"
-          path: "${{ env.ISO }}*"
-          retention-days: 30
-          compression-level: 0
+          gh release upload "$TAG" "$ISO".part[0-9][0-9] "$ISO.sha256" "$ISO.parts.sha256" --clobber -R "${{ github.repository }}"
