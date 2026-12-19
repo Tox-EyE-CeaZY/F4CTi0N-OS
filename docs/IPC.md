@@ -68,6 +68,8 @@ Signals
 Methods
 - `PairingInfo() -> s` JSON `{url, token, qr_png_base64}` (token rotates when the QR is reopened)
 - `Clients() -> s`
+- `ForgetClient(client_id: s) -> b` — revoke a paired phone
+- `SetOSK(open: b, value: s, hint: s, mode: s) -> ` — shell/browser report OSK state; phones mirror it (mode: text|number|password|url|email)
 Signals
 - `ClientConnected(name: s)`, `ClientDisconnected(name: s)`
 - `InstallRequested(url: s, client: s)` — phone asked to install a GitHub app; shell confirms on TV.

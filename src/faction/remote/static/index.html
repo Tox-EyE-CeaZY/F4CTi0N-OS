@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>F4CTi0N Remote</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="glass top">
+  <div class="tv"><span id="dot" class="dot"></span><span id="tvname">Connecting…</span></div>
+  <div class="row tight">
+    <button id="profBtn" class="avatar" aria-label="Switch profile" hidden></button>
+    <button id="kbBtn" class="chip" aria-label="Keyboard">⌨︎</button>
+  </div>
+</header>
+
+<div id="oskBanner" class="glass banner" hidden>
+  <span id="oskHint">The TV wants text</span><button id="oskTap" class="chip accent">Type</button>
+</div>
+
+<section id="kbPanel" class="glass kb" hidden>
+  <input id="kbInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off"
+         spellcheck="false" enterkeyhint="go" placeholder="Type here, it appears on the TV">
+  <div class="row">
+    <button data-key="Left" class="chip">◀</button><button data-key="Right" class="chip">▶</button>
+    <button data-key="BackSpace" class="chip">⌫</button><button data-key="Tab" class="chip">Tab</button>
+    <button data-key="Enter" class="chip accent">Enter</button>
+  </div>
+</section>
+
+<main>
+  <section id="tab-remote" class="tab active">
+    <div class="dpad glass" id="dpad">
+      <button data-a="up" class="d up" aria-label="Up">▲</button>
+      <button data-a="left" class="d left" aria-label="Left">◀</button>
+      <button data-a="select" class="d ok" aria-label="Select">OK</button>
+      <button data-a="right" class="d right" aria-label="Right">▶</button>
+      <button data-a="down" class="d down" aria-label="Down">▼</button>
+    </div>
+    <div class="grid3">
+      <button data-a="back" class="key glass">Back</button>
+      <button data-a="home" class="key glass">Home</button>
+      <button data-a="menu" class="key glass">Menu</button>
+      <button data-a="prev" class="key glass">⏮</button>
+      <button data-a="play_pause" class="key glass">⏯</button>
+      <button data-a="next" class="key glass">⏭</button>
+      <button data-a="vol_down" class="key glass">🔉</button>
+      <button data-a="mute" class="key glass">🔇</button>
+      <button data-a="vol_up" class="key glass">🔊</button>
+    </div>
+  </section>
+
+  <section id="tab-pad" class="tab">
+    <div id="pad" class="pad glass"><span>Drag to move · Tap to click<br>Two fingers to scroll · Hold for right click</span></div>
+    <div class="grid3">
+      <button data-a="back" class="key glass">Back</button>
+      <button data-a="home" class="key glass">Home</button>
+      <button data-a="play_pause" class="key glass">⏯</button>
+    </div>
+  </section>
+
+  <section id="tab-install" class="tab">
+    <div class="glass card">
+      <h2>Install an app</h2>
+      <p>Paste a GitHub repo (owner/repo or link) or scan an app's QR code. You confirm on the TV.</p>
+      <input id="instUrl" type="url" placeholder="github.com/owner/app" autocomplete="off" autocapitalize="off">
+      <div class="row">
+        <button id="scanBtn" class="chip" hidden>Scan QR</button>
+        <button id="instBtn" class="chip accent">Install</button>
+      </div>
+      <video id="scanVideo" playsinline muted hidden></video>
+      <p id="instStatus" class="status"></p>
+    </div>
+  </section>
+</main>
+
+<nav class="glass tabs">
+  <button data-tab="remote" class="active">Remote</button>
+  <button data-tab="pad">Touchpad</button>
+  <button data-tab="install">Install</button>
+</nav>
+
+<div id="profSheet" class="overlay" hidden><div class="glass card">
+  <h2>Who's watching?</h2><div id="profList" class="profiles"></div>
+  <p class="status" id="profStatus"></p>
+  <button id="profClose" class="chip">Close</button>
+</div></div>
+<div id="overlay" class="overlay" hidden><div class="glass card"><h2 id="ovTitle"></h2><p id="ovText"></p></div></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

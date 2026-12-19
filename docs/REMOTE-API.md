@@ -30,11 +30,14 @@ Client → TV (JSON per message):
 {"t":"scroll","dx":0,"dy":-2}
 {"t":"install","url":"https://github.com/alice/tubeviewer"}
 {"t":"subscribe"}            // receive actions (local only)
+{"t":"profiles"}             // list profiles (phones)
+{"t":"switch_profile","user":"p2","pin":"..."}
 ```
 TV → client:
 ```json
 {"t":"hello","tv":"Living Room","osk":false}
-{"t":"osk","open":true,"value":"","hint":"Search"}   // phone shows keyboard automatically
+{"t":"osk","open":true,"value":"","hint":"Search","mode":"text"}   // phone shows keyboard automatically
+{"t":"profiles","active":"p1","profiles":[{"user":"p1","name":"Maven","avatar":"…","has_pin":true}]}
 {"t":"action","a":"up","src":"remote:aa:bb"}         // after subscribe
 ```
 Whenever the TV's on-screen keyboard opens (shell or browser), connected phones get `osk.open=true` and pop their native keyboard; typed text goes straight into the focused field.

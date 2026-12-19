@@ -1,0 +1,26 @@
+# System unit -> /usr/lib/systemd/system/ (image/ is owned by the integration thread).
+# Device-level service (docs/USERS.md §4): one per machine, user `faction`, system bus.
+# Needs: D-Bus policy allowing user faction to own org.faction.Remote; firewall open for 7380/tcp.
+[Unit]
+Description=F4CTi0N phone remote and local remote API
+After=dbus.service faction-inputd.service
+
+[Service]
+Type=dbus
+BusName=org.faction.Remote
+User=faction
+Group=faction
+ExecStart=/usr/bin/python3 -m faction.remote
+StateDirectory=faction/remote
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=2
+Nice=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Not bound to network-online: listens on all addresses, so it is off the boot critical path.
+
+[Install]
+WantedBy=multi-user.target

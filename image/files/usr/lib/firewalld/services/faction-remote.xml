@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>Lumen phone remote</short>
+  <description>Phone remote web app (HTTPS + WebSocket) for Lumen TV.</description>
+  <port protocol="tcp" port="7380"/>
+</service>

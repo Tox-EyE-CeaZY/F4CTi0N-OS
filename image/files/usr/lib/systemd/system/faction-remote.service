@@ -1,21 +1,22 @@
 [Unit]
-Description=F4CTi0N phone remote
-After=dbus.service network.target
-Wants=network.target
+Description=F4CTi0N phone remote and local remote API
+After=dbus.service faction-inputd.service
 
 [Service]
 Type=dbus
 BusName=org.faction.Remote
 User=faction
 Group=faction
-SupplementaryGroups=
 ExecStart=/usr/bin/faction-remote
+StateDirectory=faction/remote
+StateDirectoryMode=0750
 Restart=on-failure
 RestartSec=2
+Nice=5
 NoNewPrivileges=yes
-ProtectHome=read-only
-StateDirectory=faction
-StateDirectoryMode=2775
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

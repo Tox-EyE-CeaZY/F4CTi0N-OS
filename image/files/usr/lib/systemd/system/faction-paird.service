@@ -1,21 +1,19 @@
 [Unit]
 Description=F4CTi0N Bluetooth auto-pairing
-After=dbus.service bluetooth.service
 Wants=bluetooth.service
+After=bluetooth.service dbus.service
 
 [Service]
 Type=dbus
 BusName=org.faction.Pairing
 User=faction
 Group=faction
-SupplementaryGroups=
 ExecStart=/usr/bin/faction-paird
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes
-ProtectHome=read-only
-StateDirectory=faction
-StateDirectoryMode=2775
+ProtectSystem=strict
+ProtectHome=yes
 
 [Install]
 WantedBy=multi-user.target

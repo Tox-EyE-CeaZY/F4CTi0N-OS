@@ -32,3 +32,6 @@ plymouth-set-default-theme faction 2>/dev/null || plymouth-set-default-theme spi
 site=$(python3 -c 'import sysconfig;print(sysconfig.get_paths()["purelib"])')
 echo /usr/lib/faction/python > "$site/faction.pth"
 python3 -m compileall -q /usr/lib/faction/python /usr/share/faction/shell || true
+
+# Phone remote on the LAN
+firewall-offline-cmd --add-service=faction-remote || true
