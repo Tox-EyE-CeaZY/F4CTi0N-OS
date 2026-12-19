@@ -2,7 +2,7 @@ from faction.input.classify import classify
 from faction.input.events import Button, Click, Ev, Key, Pointer, Scroll, Swipe
 from faction.input.mapper import Mapper
 from faction.input import siri
-import fakes
+import input_fakes as fakes
 
 
 def mk(store, info):

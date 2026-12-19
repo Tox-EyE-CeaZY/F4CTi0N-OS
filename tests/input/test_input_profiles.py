@@ -5,12 +5,12 @@ import input_fakes as fakes
 def test_builtin_profiles_valid(store):
     for pid in store.raw:
         p = store.flatten(pid)
-        from faction.common.actions import ACTIONS
+        from faction.input.core import valid_action
         for sec in ("keys", "scancodes"):
             for code, a in (p.get(sec) or {}).items():
-                assert a in ACTIONS or a.startswith("launch:"), (pid, code, a)
+                assert valid_action(a), (pid, code, a)
         for a, rule in (p.get("hold") or {}).items():
-            assert a in ACTIONS and rule["action"] in ACTIONS
+            assert valid_action(a) and valid_action(rule["action"])
 
 
 def test_matching(store):

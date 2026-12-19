@@ -12,5 +12,5 @@ def test_interface_introspects_with_ipc_members(store):
     members = {m.name for m in iface.introspect().methods} | {s.name for s in iface.introspect().signals}
     for name in ("ListDevices", "StartLearn", "CancelLearn", "ResetDevice", "SetProfile", "InjectAction",
                  "InjectText", "InjectPointer", "InjectKey", "InjectButton", "InjectScroll", "Action", "DevicesChanged", "Learned", "NoInputDevices",
-                 "InputDeviceAvailable", "Button"):
+                 "InputDeviceAvailable", "Button", "ListActions", "Bindings", "Unbound"):
         assert name in members

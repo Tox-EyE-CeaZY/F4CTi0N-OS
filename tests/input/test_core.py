@@ -3,7 +3,7 @@ import json
 from faction.input.core import InputCore
 from faction.input.emitter import RecordingEmitter, char_to_key
 from faction.input.events import Ev
-import fakes
+import input_fakes as fakes
 
 
 class FakeHandle:
