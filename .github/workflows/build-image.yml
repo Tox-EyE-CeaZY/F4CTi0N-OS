@@ -70,6 +70,7 @@ jobs:
             --build-arg FACTION_VERSION=${{ steps.v.outputs.version }} \
             --build-arg BASE_IMAGE=${{ matrix.base }} \
             --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
             -t "$REGISTRY/$IMAGE:stable" -t "$REGISTRY/$IMAGE:${{ steps.v.outputs.version }}" .
       - name: Push
         if: github.event_name != 'pull_request'

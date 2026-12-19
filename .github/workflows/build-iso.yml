@@ -30,7 +30,9 @@ jobs:
           sed -e "s#@OWNER@#$owner#g" -e "s#@IMAGE@#$IMAGE#g" image/iso/${{ matrix.variant }}.toml > config.toml
           echo "REF=ghcr.io/$owner/$IMAGE:stable" >> "$GITHUB_ENV"
       - name: Pull image
-        run: sudo podman pull "$REF"
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman pull "$REF"
       - name: Build ISO
         run: |
           mkdir -p output
