@@ -33,13 +33,19 @@ rm -f /usr/share/plymouth/themes/faction/preview-final.png
 systemctl mask plymouth-quit.service plymouth-quit-wait.service
 systemctl enable faction-plymouth-failsafe.timer
 
-# Rebuild the initramfs so the boot animation starts as early as possible.
+# Rebuild the initramfs so the boot animation starts as early as possible (same recipe
+# as Universal Blue). If dracut fails the image still boots, just with the stock splash.
 KVER=$(ls /usr/lib/modules | sort -V | tail -n1)
-dracut --no-hostonly --kver "$KVER" --reproducible --zstd --add "ostree plymouth" \
-  -f "/usr/lib/modules/$KVER/initramfs.img"
+export DRACUT_NO_XATTR=1
+if ! (cd / && dracut --no-hostonly --kver "$KVER" --reproducible --zstd --add ostree \
+      -f "/tmp/initramfs.img" && install -m 0600 /tmp/initramfs.img "/usr/lib/modules/$KVER/initramfs.img"); then
+  echo "WARNING: dracut failed; keeping the stock initramfs (no boot animation)" >&2
+fi
+rm -f /tmp/initramfs.img
 
 # Make the faction package importable system-wide.
-site=$(python3 -c 'import sysconfig;print(sysconfig.get_paths()["purelib"])')
+site=$(python3 -c 'import sysconfig;print(sysconfig.get_path("purelib", vars={"base": "/usr", "platbase": "/usr"}))')
+mkdir -p "$site"
 echo /usr/lib/faction/python > "$site/faction.pth"
 python3 -m compileall -q /usr/lib/faction/python /usr/share/faction/shell || true
 
