@@ -11,7 +11,11 @@
 The GHCR package must be **public** (repo Settings → Packages → visibility) so installed machines can pull updates without credentials.
 
 ## Installing
-1. Download an ISO from Releases, write it to a USB stick (Fedora Media Writer, balenaEtcher or `dd`).
+1. Download the ISO from Releases. GitHub limits release files to 2 GiB and the ISO is ~6 GB, so it is published in parts (`…iso.part00`, `.part01`, …). Put all parts in one folder and join them:
+   - Windows (cmd): `copy /b f4cti0n-os-interactive.iso.part00+f4cti0n-os-interactive.iso.part01+f4cti0n-os-interactive.iso.part02+f4cti0n-os-interactive.iso.part03 f4cti0n-os-interactive.iso`
+   - Linux/macOS: `cat f4cti0n-os-interactive.iso.part* > f4cti0n-os-interactive.iso`
+   - Verify with `sha256sum -c f4cti0n-os-interactive.iso.sha256`. (Signed-in GitHub users can also download the whole ISO as a workflow artifact from the Actions run.)
+   Then write it to a USB stick (balenaEtcher, Rufus (DD mode) or `dd`).
 2. Boot it. On a Mac: hold **Option (⌥)** at the chime and pick "EFI Boot". With a broken built-in keyboard, a USB keyboard works for this one step.
    - **interactive**: normal installer; needs a mouse or keyboard once.
    - **autoinstall**: no input at all. Erases the largest internal disk after a 30 s on-screen countdown (pull the stick to cancel), installs, reboots into F4CTi0N.

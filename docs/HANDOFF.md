@@ -7,7 +7,7 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 - **Repo:** https://github.com/Tox-EyE-CeaZY/F4CTi0N-OS (public)
 - **Images:** ghcr.io/tox-eye-ceazy/f4cti0n-os:stable and ghcr.io/tox-eye-ceazy/f4cti0n-os-gnome:stable
 - **Naming:** the display name is "F4CTi0N OS". Code identifiers use `faction` (Python package `faction`, D-Bus `org.faction.*`, `faction-*` binaries and units, `.faction` packages, QML module `Faction`).
-- **Source of truth:** the GitHub repo, `main` branch. Everything that exists is in it. The project-files folders (`/mnt/project-files/lumen/` etc.) were only a scratch area for the parallel threads, which used the old codename `lumen`; ignore them from here on and edit the repo directly with `faction` names. (If you ever need to re-import code written under `lumen` names, `tools/rebrand.py`-style sed `lumen→faction`, `Lumen→F4CTi0N`, QML module `Lumen→Faction` is all it takes.)
+- **Source of truth:** the GitHub repo, `main` branch. Everything that exists is in it. The project-files folders (`/mnt/project-files/faction/` etc.) were only a scratch area for the parallel threads, which used the old codename `faction`; ignore them from here on and edit the repo directly with `faction` names. (If you ever need to re-import code written under `faction` names, `tools/rebrand.py`-style sed `faction→faction`, `F4CTi0N→F4CTi0N`, QML module `F4CTi0N→Faction` is all it takes.)
 
 ## Hardware tiers
 - **Full tier:** Vulkan GPU, roughly 2013 and newer. Includes gamescope, Steam and Waydroid. The target device is a 2015 MacBook Pro i5, which has a broken keyboard and trackpad (both ignored for input detection) and no IR receiver.
@@ -35,7 +35,7 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 **In progress / next steps (as of 4:20 PM CT):**
 1. Both OS images (KDE and GNOME) build green in CI and the GHCR packages are public.
 2. Release `v0.1.0` exists. The first ISO build failed because the ISO tool (bootc-image-builder) doesn't recognise Bazzite's os-release. Fixed with an os-release shim in `build-iso.yml`; the ISO jobs were re-run onto the release (Actions → "Build installer ISOs"). If they fail again, read the log; likely next suspects are runner disk space or `anaconda-iso` flags. To re-run: Actions → "Build installer ISOs" → Run workflow with tag `v0.1.0`.
-3. Already in `main` and shipping with the next image build: lid switch ignored, session prefers HDMI over the built-in panel, `mbpfan` fan control, screen-off "sleep" (default) where any button wakes it, "power on after power loss" toggle for smart plugs (`org.lumen.Power`/`lumen-power-restore`, untested), and a TV notice for dirty/read-only NTFS drives.
+3. Already in `main` and shipping with the next image build: lid switch ignored, session prefers HDMI over the built-in panel, `mbpfan` fan control, screen-off "sleep" (default) where any button wakes it, "power on after power loss" toggle for smart plugs (`org.faction.Power`/`faction-power-restore`, untested), and a TV notice for dirty/read-only NTFS drives.
 4. The ISO is installer-only (interactive + no-input autoinstall). The user declined a live ISO.
 5. Boot it (a VM first, then the 2015 MacBook Pro) and work through the "Known gaps" below.
 
