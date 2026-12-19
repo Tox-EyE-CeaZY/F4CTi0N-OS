@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for add-on and Flatpak updates
+PartOf=faction-tv.target
+
+[Timer]
+OnActiveSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=faction-tv.target

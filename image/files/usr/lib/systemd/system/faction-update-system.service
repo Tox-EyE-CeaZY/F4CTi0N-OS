@@ -1,0 +1,11 @@
+[Unit]
+Description=F4CTi0N OS update (download and stage; applies on next boot)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/run/ostree-live
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/bin/faction-updater os

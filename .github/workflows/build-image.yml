@@ -40,7 +40,7 @@ jobs:
       - name: Build
         run: |
           sudo podman build --pull=newer -f image/Containerfile \
-            --build-arg LUMEN_VERSION=${{ steps.v.outputs.version }} \
+            --build-arg FACTION_VERSION=${{ steps.v.outputs.version }} \
             -t "$REGISTRY/$IMAGE:stable" -t "$REGISTRY/$IMAGE:${{ steps.v.outputs.version }}" .
       - name: Push
         if: github.event_name != 'pull_request'

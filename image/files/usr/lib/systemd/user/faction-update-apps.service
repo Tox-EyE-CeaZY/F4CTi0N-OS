@@ -1,0 +1,8 @@
+[Unit]
+Description=F4CTi0N add-on and Flatpak updates
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/bin/faction-updater apps

@@ -1,9 +1,0 @@
-#!/usr/bin/bash
-# lumen-switch desktop|tv  — choose the next session and end the current one.
-target=${1:-tv}
-case "$target" in desktop|tv) ;; *) echo "usage: lumen-switch desktop|tv" >&2; exit 2;; esac
-echo "$target" > /var/lib/lumen/next-session
-if [ "$target" = tv ] && command -v qdbus >/dev/null; then
-  qdbus org.kde.Shutdown /Shutdown logout 2>/dev/null && exit 0
-fi
-loginctl terminate-session "${XDG_SESSION_ID:-self}"

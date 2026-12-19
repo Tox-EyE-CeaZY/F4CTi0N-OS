@@ -1,27 +1,27 @@
-# Lumen TV OS image. Built by .github/workflows/build-image.yml, consumed by bootc.
+# F4CTi0N OS image. Built by .github/workflows/build-image.yml, consumed by bootc.
 ARG BASE_IMAGE=ghcr.io/ublue-os/bazzite
 ARG BASE_TAG=stable
 FROM ${BASE_IMAGE}:${BASE_TAG}
 
-ARG LUMEN_VERSION=dev
-LABEL org.opencontainers.image.title="Lumen TV OS" \
+ARG FACTION_VERSION=dev
+LABEL org.opencontainers.image.title="F4CTi0N OS" \
       org.opencontainers.image.description="Remote-first TV/media OS on Fedora Atomic" \
-      org.opencontainers.image.version="${LUMEN_VERSION}" \
+      org.opencontainers.image.version="${FACTION_VERSION}" \
       containers.bootc="1" ostree.bootable="1"
 
-COPY image/scripts/ /tmp/lumen-scripts/
-RUN /tmp/lumen-scripts/packages.sh
+COPY image/scripts/ /tmp/faction-scripts/
+RUN /tmp/faction-scripts/packages.sh
 
 # Rootfs overlay (systemd units, udev rules, greetd, remote profiles, wrappers)
 COPY image/files/ /
 
-# Lumen code
-COPY src/lumen/ /usr/lib/lumen/python/lumen/
-COPY shell/ /usr/share/lumen/shell/
-COPY browser/ /usr/share/lumen/browser/
-COPY sdk/ /usr/share/lumen/sdk/
+# F4CTi0N code
+COPY src/faction/ /usr/lib/faction/python/faction/
+COPY shell/ /usr/share/faction/shell/
+COPY browser/ /usr/share/faction/browser/
+COPY sdk/ /usr/share/faction/sdk/
 
-RUN echo "${LUMEN_VERSION}" > /usr/share/lumen/version && \
-    /tmp/lumen-scripts/configure.sh && \
-    rm -rf /tmp/lumen-scripts /var/cache/* /var/log/* && \
+RUN echo "${FACTION_VERSION}" > /usr/share/faction/version && \
+    /tmp/faction-scripts/configure.sh && \
+    rm -rf /tmp/faction-scripts /var/cache/* /var/log/* && \
     bootc container lint

@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+# greetd entry point. SteamOS-style one-shot session switch:
+# /var/lib/faction/next-session = "desktop" boots Plasma once, anything else = TV.
+NEXT=/var/lib/faction/next-session
+choice=tv
+if [ -s "$NEXT" ]; then
+  choice=$(cat "$NEXT")
+  : > "$NEXT"
+fi
+case "$choice" in
+  desktop) exec /usr/bin/faction-session-desktop ;;
+  *)       exec /usr/bin/faction-session-tv ;;
+esac

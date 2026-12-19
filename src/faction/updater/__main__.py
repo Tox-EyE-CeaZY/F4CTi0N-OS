@@ -1,0 +1,116 @@
+"""faction-updater: os | apps | status | check  (docs/ARCHITECTURE.md §10).
+
+os   — root (system timer): `bootc upgrade` downloads + stages; applied on next boot.
+apps — user (session timer): flatpak update + add-on updates via faction.pkg.
+Defers while media is playing (MPRIS PlaybackStatus == Playing).
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import time
+
+from faction.common import paths, settings
+
+MAX_DEFER_S = 3 * 3600
+
+
+def _run(cmd: list[str], timeout: int = 3600) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def media_playing() -> bool:
+    """True if any MPRIS player reports Playing (session bus via busctl, no deps)."""
+    if not shutil.which("busctl"):
+        return False
+    r = _run(["busctl", "--user", "--json=short", "list"], timeout=10)
+    try:
+        names = [n["name"] for n in json.loads(r.stdout or "[]")]
+    except ValueError:
+        return False
+    for n in names:
+        if not n.startswith("org.mpris.MediaPlayer2."):
+            continue
+        s = _run(["busctl", "--user", "get-property", n, "/org/mpris/MediaPlayer2",
+                  "org.mpris.MediaPlayer2.Player", "PlaybackStatus"], timeout=5)
+        if '"Playing"' in s.stdout:
+            return True
+    return False
+
+
+def wait_until_idle() -> None:
+    start = time.monotonic()
+    while media_playing() and time.monotonic() - start < MAX_DEFER_S:
+        time.sleep(300)
+
+
+def bootc_status() -> dict:
+    r = _run(["bootc", "status", "--format=json"], timeout=60)
+    try:
+        st = json.loads(r.stdout)["status"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    def ver(slot):
+        s = st.get(slot) or {}
+        img = (s.get("image") or {})
+        return {"version": img.get("version"), "digest": img.get("imageDigest")} if img else None
+    return {"booted": ver("booted"), "staged": ver("staged"), "rollback": ver("rollback")}
+
+
+def update_os() -> int:
+    if not settings.load().get("updates.auto", True):
+        return 0
+    before = bootc_status().get("staged")
+    r = _run(["bootc", "upgrade", "--quiet"])
+    if r.returncode != 0:
+        print(r.stderr, file=sys.stderr)
+        return r.returncode
+    after = bootc_status().get("staged")
+    if after and after != before:
+        print(f"staged {after}")
+        # Tell the logged-in TV session (best-effort; shell shows "Update ready").
+        _run(["runuser", "-u", "tv", "--", "busctl", "--user", "call", "org.faction.Shell",
+              "/org/faction/Shell", "org.faction.Shell", "Notify", "sss",
+              "Update ready", "Restart to finish installing the update.", "update"], timeout=10)
+    return 0
+
+
+def update_apps() -> int:
+    if not settings.load().get("updates.auto", True):
+        return 0
+    wait_until_idle()
+    rc = 0
+    if shutil.which("flatpak"):
+        rc |= _run(["flatpak", "update", "--user", "-y", "--noninteractive"]).returncode
+    try:
+        from faction.pkg import updates  # provided by the packages workstream
+        updates.update_all()
+    except ImportError:
+        pass
+    except Exception as e:  # never let one bad add-on break the timer
+        print(f"add-on updates failed: {e}", file=sys.stderr)
+        rc |= 1
+    return rc
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "os":
+        return update_os()
+    if cmd == "apps":
+        return update_apps()
+    if cmd == "status":
+        print(json.dumps({"os": bootc_status()}, indent=2))
+        return 0
+    if cmd == "check":
+        return subprocess.call(["systemctl", "start", "--no-block", "faction-update-system.service"])
+    if cmd == "rollback":
+        return subprocess.call(["bootc", "rollback"])
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

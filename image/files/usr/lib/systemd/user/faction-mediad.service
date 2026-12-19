@@ -1,0 +1,15 @@
+[Unit]
+Description=F4CTi0N media discovery
+PartOf=faction-tv.target
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=org.faction.Media
+ExecStart=/usr/bin/faction-mediad
+Restart=on-failure
+RestartSec=2
+Nice=10
+
+[Install]
+WantedBy=faction-tv.target

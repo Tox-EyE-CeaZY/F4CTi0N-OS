@@ -1,4 +1,4 @@
-# Lumen TV OS
+# F4CTi0N OS
 
 Immutable, remote-first TV/media OS built on Fedora Atomic (Bazzite base, bootc).
 Boots straight into a liquid-glass TV interface; Steam/gamescope, Jellyfin, a controller-friendly

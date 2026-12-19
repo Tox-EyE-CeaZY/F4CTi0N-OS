@@ -1,0 +1,7 @@
+# inputd creates the "F4CTi0N Remote" virtual device and reads every input device.
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
+# IR receivers (rc-core) so inputd can switch protocols / learn scancodes.
+SUBSYSTEM=="rc", GROUP="input", MODE="0664"
+KERNEL=="lirc[0-9]*", GROUP="input", MODE="0660"
+# HDMI-CEC adapters
+KERNEL=="cec[0-9]*", GROUP="video", MODE="0660"

@@ -5,7 +5,7 @@
 contents = """
 text --non-interactive
 zerombr
-%include /tmp/lumen-disk.ks
+%include /tmp/faction-disk.ks
 autopart --noswap --type=btrfs
 reboot --eject
 
@@ -13,11 +13,11 @@ reboot --eject
 target=$(lsblk -dbnpo NAME,SIZE,RM,TRAN,TYPE | awk '$3==0 && $4!="usb" && $5=="disk"{print $2, $1}' | sort -nr | head -n1 | cut -d' ' -f2)
 chvt 1
 for i in $(seq 30 -1 1); do
-  printf '\\r  LUMEN AUTO-INSTALL: erasing %s in %2ds. Remove the USB stick to cancel.  ' "$target" "$i" > /dev/tty1
+  printf '\\r  FACTION AUTO-INSTALL: erasing %s in %2ds. Remove the USB stick to cancel.  ' "$target" "$i" > /dev/tty1
   sleep 1
 done
-echo "clearpart --all --initlabel --disklabel=gpt --drives=${target#/dev/}" > /tmp/lumen-disk.ks
-echo "ignoredisk --only-use=${target#/dev/}" >> /tmp/lumen-disk.ks
+echo "clearpart --all --initlabel --disklabel=gpt --drives=${target#/dev/}" > /tmp/faction-disk.ks
+echo "ignoredisk --only-use=${target#/dev/}" >> /tmp/faction-disk.ks
 %end
 
 %post --erroronfail

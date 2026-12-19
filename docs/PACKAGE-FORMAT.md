@@ -1,18 +1,18 @@
-# Lumen app package format
+# F4CTi0N app package format
 
-## Files Lumen recognizes as installable
+## Files F4CTi0N recognizes as installable
 | File | Handling |
 |------|----------|
-| `*.lumen` | Native Lumen package (zip with `lumen.json` at root) |
-| `*.zip` | Bundle: searched (depth ≤ 3) for `lumen.json`, then any `*.lumen`, `*.flatpak`, `*.flatpakref`, `*.apk`. First match wins; several → user picks |
+| `*.faction` | Native F4CTi0N package (zip with `faction.json` at root) |
+| `*.zip` | Bundle: searched (depth ≤ 3) for `faction.json`, then any `*.faction`, `*.flatpak`, `*.flatpakref`, `*.apk`. First match wins; several → user picks |
 | `*.flatpak` / `*.flatpakref` | `flatpak install --user` |
 | `*.apk` | Waydroid (`waydroid app install`) — full tier only |
-| `lumen://install?src=<url>` / GitHub repo URL | Resolve latest GitHub release asset `*.lumen` (else `*.zip`) |
+| `faction://install?src=<url>` / GitHub repo URL | Resolve latest GitHub release asset `*.faction` (else `*.zip`) |
 
 Sources scanned: `~/Downloads` (incl. browser downloads), root of every USB volume, phone/QR install.
-Lumen never installs without an on-screen confirmation.
+F4CTi0N never installs without an on-screen confirmation.
 
-## lumen.json
+## faction.json
 ```json
 {
   "id": "io.github.alice.tubeviewer",
@@ -26,8 +26,8 @@ Lumen never installs without an on-screen confirmation.
   "category": "video",
   "input": ["dpad", "keyboard"],
   "permissions": ["network"],
-  "update": { "type": "github", "repo": "alice/tubeviewer", "asset": "*.lumen" },
-  "min_lumen": "1.0"
+  "update": { "type": "github", "repo": "alice/tubeviewer", "asset": "*.faction" },
+  "min_faction": "1.0"
 }
 ```
 - `id`: reverse-DNS, `[a-z0-9._-]`.
@@ -40,5 +40,5 @@ Lumen never installs without an on-screen confirmation.
 - `update`: `github` (Releases API, newest non-prerelease, first asset matching `asset` glob) or `url` (`latest.json` → `{version, url, sha256}`).
 - `icon` 512×512 PNG, `banner` 1920×1080 or 16:9 PNG/JPG (hero shelf art).
 
-Install location: `~/.local/share/lumen/apps/<id>/` (extracted), metadata in `~/.local/share/lumen/apps.json`.
+Install location: `~/.local/share/faction/apps/<id>/` (extracted), metadata in `~/.local/share/faction/apps.json`.
 Version comparison: PEP 440-ish / semver.

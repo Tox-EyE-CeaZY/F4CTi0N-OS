@@ -1,10 +1,10 @@
 # IPC contract (D-Bus session bus)
 
-All services: bus name `org.lumen.<Name>`, object `/org/lumen/<Name>`, interface `org.lumen.<Name>`.
+All services: bus name `org.faction.<Name>`, object `/org/faction/<Name>`, interface `org.faction.<Name>`.
 Complex values are passed as **JSON strings** (`s`) to keep bindings trivial across Python/QML/JS.
 Implementations use `dbus-next` (asyncio). The shell uses `QtDBus`.
 
-## org.lumen.Input  (lumen-inputd)
+## org.faction.Input  (faction-inputd)
 Methods
 - `ListDevices() -> s` JSON `[{id, name, kind: remote|gamepad|keyboard|mouse|ir|phone, bus: bt|usb|ir|virtual, battery?:int}]`
 - `StartLearn(action: s, device_id: s) -> b` — next key from device (or any if "") is bound to action. Emits `Learned`.
@@ -18,7 +18,7 @@ Signals
 - `Learned(action: s, device_id: s, code: s)`
 - `NoInputDevices()` / `InputDeviceAvailable()`
 
-## org.lumen.Pairing  (lumen-paird)
+## org.faction.Pairing  (faction-paird)
 Methods
 - `StartSeeking(reason: s)` — `boot|user|lost`
 - `StopSeeking()`
@@ -29,7 +29,7 @@ Signals
 - `Paired(address: s, name: s, kind: s)`
 - `PairFailed(address: s, reason: s)`
 
-## org.lumen.Media  (lumen-mediad)
+## org.faction.Media  (faction-mediad)
 Methods
 - `ListVolumes() -> s` JSON `[{id, label, mount, size, removable}]`
 - `Query(kind: s, volume_id: s, offset: i, limit: i) -> s` — kind `video|audio|image|all`; JSON `[{path, title, kind, size, mtime, duration?, thumb?}]`
@@ -41,7 +41,7 @@ Signals
 - `PackageFound(path: s, source: s)` — shell shows install prompt
 - `DownloadSorted(src: s, dest: s, category: s)`
 
-## org.lumen.Packages  (lumen-pkg service)
+## org.faction.Packages  (faction-pkg service)
 Methods
 - `Inspect(path_or_url: s) -> s` — manifest JSON + `{installable: bool, reason?: s}` (resolves `.zip` bundles, GitHub URLs)
 - `Install(path_or_url: s) -> s` job id; `Remove(app_id: s)`; `List() -> s`
@@ -51,7 +51,7 @@ Signals
 - `JobProgress(job: s, percent: i, message: s)`, `JobFinished(job: s, ok: b, message: s)`
 - `AppsChanged()`
 
-## org.lumen.Remote  (lumen-remote)
+## org.faction.Remote  (faction-remote)
 Methods
 - `PairingInfo() -> s` JSON `{url, token, qr_png_base64}` (token rotates when the QR is reopened)
 - `Clients() -> s`
@@ -59,14 +59,14 @@ Signals
 - `ClientConnected(name: s)`, `ClientDisconnected(name: s)`
 - `InstallRequested(url: s, client: s)` — phone asked to install a GitHub app; shell confirms on TV.
 
-## org.lumen.Updater
+## org.faction.Updater
 Methods
 - `Status() -> s` JSON `{os:{current, staged?, checking}, flatpak:{pending}, apps:{pending}}`
 - `CheckNow()`, `RebootToApply()`, `Rollback()`
 Signals
 - `UpdateReady(kind: s, version: s)`
 
-## org.lumen.Shell  (lumen-shell)
+## org.faction.Shell  (faction-shell)
 Methods
 - `Notify(title: s, body: s, icon: s)`
 - `ShowOSK(context: s)` / `HideOSK()`

@@ -1,11 +1,11 @@
 [terminal]
 vt = 1
 
-# Autologin straight into Lumen; no greeter is ever shown.
+# Autologin straight into F4CTi0N; no greeter is ever shown.
 [initial_session]
-command = "/usr/bin/lumen-session"
+command = "/usr/bin/faction-session"
 user = "tv"
 
 [default_session]
-command = "/usr/bin/lumen-session"
+command = "/usr/bin/faction-session"
 user = "tv"

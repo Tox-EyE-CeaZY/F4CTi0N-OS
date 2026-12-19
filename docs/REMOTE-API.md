@@ -1,7 +1,7 @@
 # Remote API for apps and phones
 
 ## 1. Zero-effort: standard keys
-Every remote/controller/phone is re-emitted on the uinput device **"Lumen Remote"**:
+Every remote/controller/phone is re-emitted on the uinput device **"F4CTi0N Remote"**:
 
 | Action | Linux key | Action | Linux key |
 |--------|-----------|--------|-----------|
@@ -15,7 +15,7 @@ Every remote/controller/phone is re-emitted on the uinput device **"Lumen Remote
 Apps that handle arrow keys + Enter + Esc work out of the box.
 
 ## 2. Manifest hint
-`"input": ["pointer"]` in `lumen.json` makes inputd switch the touchpad/stick to pointer mode while the app is focused.
+`"input": ["pointer"]` in `faction.json` makes inputd switch the touchpad/stick to pointer mode while the app is focused.
 
 ## 3. WebSocket (local apps, web apps, phones)
 `ws://127.0.0.1:7381/api` (local, no auth) — phones use `wss://<tv-ip>:7380/ws?token=…` (token from QR).
@@ -40,4 +40,4 @@ TV → client:
 Whenever the TV's on-screen keyboard opens (shell or browser), connected phones get `osk.open=true` and pop their native keyboard; typed text goes straight into the focused field.
 
 ## 4. D-Bus
-See `docs/IPC.md` → `org.lumen.Input`.
+See `docs/IPC.md` → `org.faction.Input`.

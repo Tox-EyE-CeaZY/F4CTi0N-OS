@@ -10,4 +10,4 @@ jobs:
       - run: pip install pytest pytest-asyncio dbus-next evdev pyudev aiohttp qrcode pillow PySide6
       - run: python -m pytest -q
       - name: Shell syntax
-        run: bash -n image/files/usr/bin/* image/files/usr/libexec/lumen/* image/scripts/*.sh
+        run: bash -n image/files/usr/bin/* image/files/usr/libexec/faction/* image/scripts/*.sh

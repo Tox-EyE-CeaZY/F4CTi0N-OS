@@ -1,6 +1,6 @@
-# Lumen TV OS — Architecture
+# F4CTi0N OS — Architecture
 
-Working name: **Lumen**. Installable, immutable, Linux-based TV/media OS for PCs and old Macs.
+Working name: **F4CTi0N**. Installable, immutable, Linux-based TV/media OS for PCs and old Macs.
 Everything here is the contract that parallel workstreams build against. Change it by PR, not silently.
 
 ## 1. Goals (from the spec)
@@ -22,7 +22,7 @@ Everything here is the contract that parallel workstreams build against. Change 
 | **full** | Vulkan device present (`vulkaninfo --summary` succeeds with a non-llvmpipe GPU) | `gamescope` (embedded, `-e`) | Everything: games, Steam, Waydroid, real-time blur glass |
 | **lite** | No usable Vulkan (e.g. 2010 Mac mini, NVIDIA 320M on nouveau) | `cage` (wlroots kiosk) | Media, Jellyfin, browser, apps, IR/BT remotes. No gamescope/Steam/Waydroid. Glass = static tint, no live blur |
 
-Override: kernel arg `lumen.tier=full|lite` or `/etc/lumen/tier`.
+Override: kernel arg `faction.tier=full|lite` or `/etc/faction/tier`.
 
 Reference devices:
 - **Final target:** 2015 MacBook Pro 13" i5 (Iris 6100 → full tier, Broadcom BCM4350 Wi-Fi/BT, no IR, broken keyboard/trackpad → first boot must be 100% controller/remote/phone driven).
@@ -31,65 +31,65 @@ Reference devices:
 ## 3. Base OS
 
 - **Bazzite** (`ghcr.io/ublue-os/bazzite:stable`) as the bootc base. It already ships: gamescope, Steam, Waydroid, KDE Plasma (our desktop mode), xpadneo/xone (Xbox), Broadcom `wl`, Mesa, ostree rollback, Flatpak.
-- Our layer (`image/Containerfile`) adds: Lumen code, PySide6/Qt 6, cage, greetd, mpv, Chromium, ir-keytable/v4l-utils, our systemd units, udev rules, and strips/disables services that slow boot.
-- Image published to `ghcr.io/<owner>/lumen:stable` by CI. Installed machines track that tag.
+- Our layer (`image/Containerfile`) adds: F4CTi0N code, PySide6/Qt 6, cage, greetd, mpv, Chromium, ir-keytable/v4l-utils, our systemd units, udev rules, and strips/disables services that slow boot.
+- Image published to `ghcr.io/<owner>/faction:stable` by CI. Installed machines track that tag.
 - Installer ISO built in CI with `bootc-image-builder` (anaconda-iso). The installer must be completable with a controller (kickstart: auto-partition whole disk after a single confirm). Unattended variant also provided.
 
 ### Boot path (target: power → TV home < 10 s on SSD)
 
 ```
-firmware → systemd-boot/grub (timeout 0) → kernel (quiet, splash) → plymouth (Lumen logo)
-→ greetd (autologin user "tv") → lumen-session → [gamescope|cage] → lumen-shell
+firmware → systemd-boot/grub (timeout 0) → kernel (quiet, splash) → plymouth (F4CTi0N logo)
+→ greetd (autologin user "tv") → faction-session → [gamescope|cage] → faction-shell
 ```
-- `lumen-session` picks tier, starts the compositor + shell. Shell is a single process; daemons are `systemd --user` services started in parallel and are not on the critical path (shell renders home immediately, fills rows as daemons answer).
+- `faction-session` picks tier, starts the compositor + shell. Shell is a single process; daemons are `systemd --user` services started in parallel and are not on the critical path (shell renders home immediately, fills rows as daemons answer).
 - Disabled at boot: anything not needed (e.g. `NetworkManager-wait-online`, `ModemManager`, cups, abrt, KDE services). Measured with `systemd-analyze critical-chain` in CI QEMU smoke test.
 
 ## 4. Sessions & desktop mode
 
-- `/usr/bin/lumen-session` is the greetd command. Loop:
-  1. read `/var/lib/lumen/next-session` (`tv` default, or `desktop`) and clear it (one-shot, like SteamOS).
-  2. `tv` → `lumen-session-tv` (gamescope/cage + shell). `desktop` → `startplasma-wayland`.
+- `/usr/bin/faction-session` is the greetd command. Loop:
+  1. read `/var/lib/faction/next-session` (`tv` default, or `desktop`) and clear it (one-shot, like SteamOS).
+  2. `tv` → `faction-session-tv` (gamescope/cage + shell). `desktop` → `startplasma-wayland`.
   3. On exit, loop.
 - "Switch to Desktop" in Settings writes `desktop` and quits the TV session → **nothing of TV mode keeps running**. Desktop has a "Return to TV" icon that writes `tv` and logs out.
-- Daemons are bound to `lumen-tv.target` (user) and stop with the TV session.
+- Daemons are bound to `faction-tv.target` (user) and stop with the TV session.
 
 ## 5. Components
 
-All Python code lives in one package `src/lumen/` (Python 3, Fedora RPM deps only). Shell is PySide6 + QML.
+All Python code lives in one package `src/faction/` (Python 3, Fedora RPM deps only). Shell is PySide6 + QML.
 
 | Component | Path | Runs as | Purpose |
 |-----------|------|---------|---------|
-| `lumen-shell` | `shell/` | TV session process | The UI. Home, apps, media, games, settings, pairing, notifications, OSK |
-| `lumen-inputd` | `src/lumen/input` | user service | Reads all input devices (evdev), IR (rc-core/`appleir`), maps to Lumen actions, emits a virtual uinput "Lumen Remote", learn mode, remote API for apps |
-| `lumen-paird` | `src/lumen/pairing` | user service | BlueZ auto-pairing: if no usable input device, scan BT (+IR listen), auto-pair nearest gamepad/remote by RSSI |
-| `lumen-mediad` | `src/lumen/media` | user service | USB auto-mount watch, media index (SQLite), package discovery on USB roots, Downloads auto-sort |
-| `lumen-pkg` | `src/lumen/pkg` | CLI + user service | Install/remove/update apps: `.lumen` packages, `.zip` bundles (auto-detect), Flatpak, `.apk` → Waydroid, GitHub install |
-| `lumen-remote` | `src/lumen/remote` | user service | Phone remote web app (QR pairing), keyboard, touchpad, GitHub-install-by-phone; also local WebSocket remote API |
-| `lumen-updater` | `src/lumen/updater` | user timer + root helper | OS (`bootc upgrade`), Flatpak, add-on updates on a schedule |
-| Jellyfin | `src/lumen/jellyfin` | lib used by shell | Server discovery, auth, "Continue watching"/"Next up" rows; playback via Jellyfin Media Player Flatpak or mpv |
-| Games | `src/lumen/games` | lib used by shell | Steam library scan (VDF/ACF), `.desktop` apps scan, launch through gamescope |
-| Browser overlay | `browser/extension` | Chromium extension | Spatial nav, controller cursor, OSK, TV CSS, download → install prompt (native messaging to `lumen-pkg`) |
-| SDK | `sdk/` | dev tool | `lumen-sdk init/build/validate`, manifest schema, example apps |
+| `faction-shell` | `shell/` | TV session process | The UI. Home, apps, media, games, settings, pairing, notifications, OSK |
+| `faction-inputd` | `src/faction/input` | user service | Reads all input devices (evdev), IR (rc-core/`appleir`), maps to F4CTi0N actions, emits a virtual uinput "F4CTi0N Remote", learn mode, remote API for apps |
+| `faction-paird` | `src/faction/pairing` | user service | BlueZ auto-pairing: if no usable input device, scan BT (+IR listen), auto-pair nearest gamepad/remote by RSSI |
+| `faction-mediad` | `src/faction/media` | user service | USB auto-mount watch, media index (SQLite), package discovery on USB roots, Downloads auto-sort |
+| `faction-pkg` | `src/faction/pkg` | CLI + user service | Install/remove/update apps: `.faction` packages, `.zip` bundles (auto-detect), Flatpak, `.apk` → Waydroid, GitHub install |
+| `faction-remote` | `src/faction/remote` | user service | Phone remote web app (QR pairing), keyboard, touchpad, GitHub-install-by-phone; also local WebSocket remote API |
+| `faction-updater` | `src/faction/updater` | user timer + root helper | OS (`bootc upgrade`), Flatpak, add-on updates on a schedule |
+| Jellyfin | `src/faction/jellyfin` | lib used by shell | Server discovery, auth, "Continue watching"/"Next up" rows; playback via Jellyfin Media Player Flatpak or mpv |
+| Games | `src/faction/games` | lib used by shell | Steam library scan (VDF/ACF), `.desktop` apps scan, launch through gamescope |
+| Browser overlay | `browser/extension` | Chromium extension | Spatial nav, controller cursor, OSK, TV CSS, download → install prompt (native messaging to `faction-pkg`) |
+| SDK | `sdk/` | dev tool | `faction-sdk init/build/validate`, manifest schema, example apps |
 
 ## 6. IPC
 
-One rule: **D-Bus session bus**, well-known names `org.lumen.<Component>`, object path `/org/lumen/<Component>`. Full method/signal list in `docs/IPC.md`. Shell talks only D-Bus; daemons never import shell code. Third-party apps use either D-Bus or the WebSocket remote API (`docs/REMOTE-API.md`).
+One rule: **D-Bus session bus**, well-known names `org.faction.<Component>`, object path `/org/faction/<Component>`. Full method/signal list in `docs/IPC.md`. Shell talks only D-Bus; daemons never import shell code. Third-party apps use either D-Bus or the WebSocket remote API (`docs/REMOTE-API.md`).
 
-Shared paths (`src/lumen/common/paths.py` is the single source):
-- Config: `~/.config/lumen/` (`settings.json`, `remotes/*.json`, `jellyfin.json`)
-- State/data: `~/.local/share/lumen/` (`media.db`, `apps/<id>/`, `pins.json`)
-- System config: `/etc/lumen/`, read-only defaults `/usr/share/lumen/`
-- Runtime: `$XDG_RUNTIME_DIR/lumen/`
+Shared paths (`src/faction/common/paths.py` is the single source):
+- Config: `~/.config/faction/` (`settings.json`, `remotes/*.json`, `jellyfin.json`)
+- State/data: `~/.local/share/faction/` (`media.db`, `apps/<id>/`, `pins.json`)
+- System config: `/etc/faction/`, read-only defaults `/usr/share/faction/`
+- Runtime: `$XDG_RUNTIME_DIR/faction/`
 - Downloads: `~/Downloads/{Videos,Music,Images,Files,Apps}`
 
 ## 7. Input model
 
-Every device is normalized to **Lumen actions**: `up down left right select back home menu play_pause next prev vol_up vol_down mute power search keyboard`, plus `pointer(dx,dy)`, `scroll(dx,dy)`, `swipe(dir)`, `text(str)`.
+Every device is normalized to **F4CTi0N actions**: `up down left right select back home menu play_pause next prev vol_up vol_down mute power search keyboard`, plus `pointer(dx,dy)`, `scroll(dx,dy)`, `swipe(dir)`, `text(str)`.
 
-- inputd re-emits actions as standard Linux keys on a uinput device (`KEY_UP… KEY_ENTER, KEY_ESC, KEY_HOMEPAGE, KEY_PLAYPAUSE…`) so **any** app (Chromium, mpv, Kodi, Jellyfin MP) works with any remote without knowing about Lumen. That is the "tell other apps how to use remotes" layer #1.
+- inputd re-emits actions as standard Linux keys on a uinput device (`KEY_UP… KEY_ENTER, KEY_ESC, KEY_HOMEPAGE, KEY_PLAYPAUSE…`) so **any** app (Chromium, mpv, Kodi, Jellyfin MP) works with any remote without knowing about F4CTi0N. That is the "tell other apps how to use remotes" layer #1.
 - Layer #2: apps declare `input` in their manifest (`dpad`, `pointer`, `gamepad`, `keyboard`); inputd switches the active profile when the app is focused (e.g. touchpad → pointer for browser, → d-pad for the shell).
-- Layer #3: rich API (D-Bus `org.lumen.Input` / WebSocket) for apps that want raw actions, touch swipes, or OSK.
-- Learn mode ("program a remote"): shell asks inputd to capture the next keycode/scancode from any device and bind it to an action; stored in `~/.config/lumen/remotes/<device-id>.json`. Built-in profiles ship in `/usr/share/lumen/remotes/` (Apple TV Siri Remote, Apple IR remote, onn remote, Xbox, DualShock/DualSense, generic CEC/IR).
+- Layer #3: rich API (D-Bus `org.faction.Input` / WebSocket) for apps that want raw actions, touch swipes, or OSK.
+- Learn mode ("program a remote"): shell asks inputd to capture the next keycode/scancode from any device and bind it to an action; stored in `~/.config/faction/remotes/<device-id>.json`. Built-in profiles ship in `/usr/share/faction/remotes/` (Apple TV Siri Remote, Apple IR remote, onn remote, Xbox, DualShock/DualSense, generic CEC/IR).
 - Gamepads: A=select, B=back, Guide=home, Start=menu, sticks/dpad=nav, triggers=page.
 - HDMI-CEC (TV remote over HDMI) where hardware supports it (`cec-ctl`) — bonus, not required on Macs.
 
@@ -107,16 +107,16 @@ Also runs on demand from Settings → Remotes & Controllers. Never auto-pairs au
 
 ## 9. Apps & packages (`docs/PACKAGE-FORMAT.md`)
 
-- `.lumen` = zip with `lumen.json` manifest at root. `.zip` = scanned for a `lumen.json` anywhere inside (or a `.lumen`, `.flatpak`, `.flatpakref`, `.apk`). Single-file installers = `.lumen`, `.flatpak`, `.flatpakref`, `.apk`.
+- `.faction` = zip with `faction.json` manifest at root. `.zip` = scanned for a `faction.json` anywhere inside (or a `.faction`, `.flatpak`, `.flatpakref`, `.apk`). Single-file installers = `.faction`, `.flatpak`, `.flatpakref`, `.apk`.
 - Manifest declares id, name, version, type (`web` | `native` | `flatpak` | `android`), entry, icon/banner, input modes, and `update` source (`{"type":"github","repo":"owner/name"}` or `{"type":"url","url":"…/latest.json"}`).
 - Discovery sources: `~/Downloads` (browser downloads), USB drive roots, QR/phone GitHub install. Each → shell shows "Install <App>?" prompt. Never installs silently.
-- Installed into `~/.local/share/lumen/apps/<id>/`, launched via `lumen-pkg run <id>`.
+- Installed into `~/.local/share/faction/apps/<id>/`, launched via `faction-pkg run <id>`.
 
 ## 10. Updates
 
-- **OS:** CI pushes `ghcr.io/<owner>/lumen:stable`. `lumen-update.timer` (every 6 h + 5 min after boot) runs `bootc upgrade` (download + stage only). Applied on next reboot; shell shows "Update ready". Rollback: `bootc rollback` (exposed in Settings and in boot menu).
+- **OS:** CI pushes `ghcr.io/<owner>/faction:stable`. `faction-update.timer` (every 6 h + 5 min after boot) runs `bootc upgrade` (download + stage only). Applied on next reboot; shell shows "Update ready". Rollback: `bootc rollback` (exposed in Settings and in boot menu).
 - **Flatpaks:** `flatpak update -y --noninteractive` on the same timer.
-- **Add-ons:** `lumen-pkg update --all` checks each manifest's `update` source (GitHub Releases API: newest release asset matching `*.lumen`).
+- **Add-ons:** `faction-pkg update --all` checks each manifest's `update` source (GitHub Releases API: newest release asset matching `*.faction`).
 - Metered/active playback: updates defer while media is playing.
 
 ## 11. UI design language
@@ -132,10 +132,10 @@ Also runs on demand from Settings → Remotes & Controllers. Never auto-pairs au
 ```
 docs/                 ARCHITECTURE, IPC, PACKAGE-FORMAT, REMOTE-API, BUILD
 image/                Containerfile, build scripts, rootfs overlay (systemd units, udev, greetd)
-shell/                lumen-shell: main.py + qml/
-src/lumen/            Python package: common, session, input, pairing, media, pkg, remote, updater, jellyfin, games
+shell/                faction-shell: main.py + qml/
+src/faction/            Python package: common, session, input, pairing, media, pkg, remote, updater, jellyfin, games
 browser/extension/    Chromium TV overlay extension + native messaging host manifest
-sdk/                  lumen-sdk CLI, JSON schema, example apps
+sdk/                  faction-sdk CLI, JSON schema, example apps
 tests/                pytest unit tests (no hardware needed: fake evdev/D-Bus)
 .github/workflows/    image build+push, ISO build, release, tests
 ```

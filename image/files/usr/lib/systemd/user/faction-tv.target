@@ -1,0 +1,4 @@
+[Unit]
+Description=F4CTi0N OS session services
+# Started by faction-session-tv, stopped when TV mode exits (zero cost in desktop mode).
+StopWhenUnneeded=no

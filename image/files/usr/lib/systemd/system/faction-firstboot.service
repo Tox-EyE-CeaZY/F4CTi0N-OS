@@ -1,0 +1,13 @@
+[Unit]
+Description=F4CTi0N first-boot setup (TV user, directories)
+ConditionPathExists=!/var/lib/faction/.firstboot-done
+Before=greetd.service
+After=systemd-sysusers.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/faction/firstboot
+
+[Install]
+WantedBy=multi-user.target

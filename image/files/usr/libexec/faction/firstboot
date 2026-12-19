@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# Creates the autologin "tv" user. The installer never asks for a user (no keyboard needed).
+set -eu
+if ! id tv >/dev/null 2>&1; then
+  useradd -m -c "F4CTi0N OS" -G wheel,input,video,audio,render,faction tv
+  passwd -d tv   # no password; desktop mode can set one from Settings
+fi
+for g in input video audio render faction; do usermod -aG "$g" tv 2>/dev/null || true; done
+loginctl enable-linger tv || true
+install -d -m 2775 -g faction /var/lib/faction
+touch /var/lib/faction/.firstboot-done

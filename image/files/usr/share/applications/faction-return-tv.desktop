@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Return to TV
+Comment=Leave the desktop and go back to F4CTi0N OS
+Exec=/usr/bin/faction-switch tv
+Icon=video-display
+Categories=System;

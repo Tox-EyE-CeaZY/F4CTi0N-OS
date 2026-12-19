@@ -1,4 +1,4 @@
-from lumen.session.tier import parse_vulkaninfo
+from faction.session.tier import parse_vulkaninfo
 
 INTEL = """Devices:
 ========
