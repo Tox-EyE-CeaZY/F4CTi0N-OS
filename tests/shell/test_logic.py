@@ -1,0 +1,184 @@
+import json
+
+import pytest
+
+from conftest import spin
+
+
+def test_tier_precedence(tmp_path):
+    from faction_shell import tier
+    cmd = tmp_path / "cmdline"
+    cmd.write_text("quiet faction.tier=lite splash")
+    etc = tmp_path / "etc-tier"
+    rd = tmp_path / "run"
+    rd.mkdir()
+    assert tier.detect(None, env={}, runtime_dir=rd, etc=etc, cmdline=cmd) == "lite"
+    etc.write_text("full\n")
+    assert tier.detect(None, env={}, runtime_dir=rd, etc=etc, cmdline=cmd) == "full"
+    (rd / "tier").write_text("lite")
+    assert tier.detect(None, env={}, runtime_dir=rd, etc=etc, cmdline=cmd) == "lite"
+    assert tier.detect(None, env={"FACTION_TIER": "full"}, runtime_dir=rd, etc=etc, cmdline=cmd) == "full"
+    assert tier.detect("lite", env={"FACTION_TIER": "full"}, runtime_dir=rd, etc=etc, cmdline=cmd) == "lite"
+    assert tier.detect("bogus", env={}, runtime_dir=tmp_path / "x", etc=tmp_path / "y", cmdline=tmp_path / "z") == "full"
+
+
+def test_passkey_normalize():
+    from faction_shell.profiles import normalize_passkey
+    assert normalize_passkey(["A", "b", "x", "Y", "lb", "up"]) == "a b x y lb up"
+    assert normalize_passkey(list("123456")) == "1 2 3 4 5 6"
+    with pytest.raises(ValueError):
+        normalize_passkey(["a", "b"])
+    with pytest.raises(ValueError):
+        normalize_passkey(["a", "b", "x", "y", "lb", "start"])
+
+
+def test_normalize_source(tmp_path):
+    from faction_shell.backend import normalize_source
+    f = tmp_path / "My App.faction"
+    f.write_text("x")
+    assert normalize_source("file://" + str(f).replace(" ", "%20")) == str(f)
+    assert normalize_source(str(f)) == str(f)
+    assert normalize_source("https://github.com/a/b") == "https://github.com/a/b"
+
+
+def test_safe_mode(tmp_path):
+    from faction_shell.profiles import safe_mode_requested
+    cmd = tmp_path / "cmdline"
+    cmd.write_text("quiet")
+    assert not safe_mode_requested(env={}, cmdline=cmd, state_dir=tmp_path)
+    assert safe_mode_requested(env={"FACTION_SAFE_MODE": "1"}, cmdline=cmd, state_dir=tmp_path)
+    cmd.write_text("quiet faction.safe=1")
+    assert safe_mode_requested(env={}, cmdline=cmd, state_dir=tmp_path)
+    cmd.write_text("quiet")
+    (tmp_path / "safe-mode").write_text("1")
+    assert safe_mode_requested(env={}, cmdline=cmd, state_dir=tmp_path)
+
+
+def test_changelog_unseen(qapp, tmp_path):
+    from faction_shell.profiles import Changelog
+
+    class S:
+        def __init__(self, v): self.v = v
+        def get(self, k): return self.v.get(k)
+    share = tmp_path / "share"
+    share.mkdir()
+    entries = [{"version": "1.2", "items": []}, {"version": "1.1", "items": []}, {"version": "1.0", "items": []}]
+    (share / "changelog.json").write_text(json.dumps(entries))
+    state = tmp_path / "state"
+    c = Changelog(S({}), use_mock=False, share=share, var=tmp_path, state_dir=state)
+    assert c.unseen == []                      # first run: nothing to announce
+    state.mkdir()
+    (state / "seen-version").write_text("1.0\n")
+    assert [e["version"] for e in c.unseen] == ["1.2", "1.1"]
+    c.markSeen()
+    assert c.unseen == []
+    (state / "seen-version").write_text("1.0\n")
+    off = Changelog(S({"updates.show_changelog": False}), use_mock=False, share=share, var=tmp_path, state_dir=state)
+    assert off.unseen == []
+
+
+def make_shell(tmp_path, tier="full", greeter=False):
+    from faction_shell.bus import Bus
+    from faction_shell.providers import Providers
+    from faction_shell.backend import Shell
+    bus = Bus(mock=True, connect=False)
+    return Shell(bus, tier, True, Providers(use_mock=True), pins_file=tmp_path / "pins.json", greeter=greeter)
+
+
+def test_home_rows_and_pins(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh.start()
+    assert spin(qapp, until=lambda: any(r["id"] == "games" for r in sh.home))
+    ids = [r["id"] for r in sh.home]
+    assert ids[0] == "jf-continue" and "apps" in ids and "usb" in ids
+    sh.apps.pin("com.netflix.web")
+    spin(qapp)
+    apps_row = next(r for r in sh.home if r["id"] == "apps")
+    assert apps_row["items"][-1]["id"] == "com.netflix.web"
+    sh.apps.movePin("com.netflix.web", -1)
+    assert json.loads((tmp_path / "pins.json").read_text())["pins"][-2] == "com.netflix.web"
+
+
+def test_lite_tier_hides_games(qapp, tmp_path):
+    sh = make_shell(tmp_path, tier="lite")
+    sh.start()
+    spin(qapp, 400)
+    assert not any(r["id"] == "games" for r in sh.home)
+    assert not any(a["id"] in ("faction.steam", "faction.android") for a in sh.apps.apps)
+
+
+def test_install_prompt_dedupe_and_risk(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    p = sh.prompts
+    f = tmp_path / "glass-theme.faction"
+    f.write_text("x")
+    # mediad and the browser report the same file in two forms
+    sh.bus.factionSignal.emit("Media", "PackageFound", [str(f), "usb"])
+    sh.bus.factionSignal.emit("Downloads", "PackageFound", ["file://" + str(f), "downloads"])
+    assert spin(qapp, until=lambda: bool(p.current))
+    assert p.current["kind"] == "install" and p.current["risk"] == "unsafe"
+    assert len(p._queue) == 0
+    p.answer("Install")
+    assert spin(qapp, until=lambda: not p.jobs and any(a["name"] == "Glass Theme" for a in sh.apps.apps), timeout=4000)
+
+
+def test_shell_prompt_browser_shape(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    got = []
+    sh.prompt(json.dumps({"kind": "generic", "title": "Allow?", "accept": "Allow", "cancel": "Deny"}), got.append)
+    assert spin(qapp, until=lambda: bool(sh.prompts.current))
+    assert sh.prompts.current["options"] == ["Allow", "Deny"]
+    sh.prompts.answer("Allow")
+    assert json.loads(got[0]) == {"accepted": True, "choice": "Allow"}
+    f = tmp_path / "x.faction"
+    f.write_text("x")
+    sh.prompt(json.dumps({"kind": "install", "title": "Install?", "path": str(f)}), got.append)
+    assert spin(qapp, until=lambda: sh.prompts.current.get("kind") == "install", timeout=1500)
+    sh.prompts.answer("Not now")
+    assert json.loads(got[1])["accepted"] is False
+    # same file again -> duplicate, answered immediately
+    sh.prompt(json.dumps({"kind": "install", "path": str(f)}), got.append)
+    assert json.loads(got[2]).get("duplicate") is True
+
+
+def test_osk_external_injects_text(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    calls = []
+    sh.bus.call = lambda comp, member, *a, cb=None: calls.append((comp, member, a))
+    sh.osk.show_external(json.dumps({"hint": "Search", "mode": "search"}))
+    assert sh.osk.open and sh.osk.mode == "search"
+    sh.osk.finish("cats", True)
+    assert ("Input", "InjectText", ("cats",)) in calls
+    assert not sh.osk.open
+
+
+def test_pairing_passkey_and_overlay(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    reasons = []
+    sh.devices.overlayRequested.connect(reasons.append)
+    sh.bus.factionSignal.emit("Pairing", "StateChanged", [json.dumps({"state": "seeking", "reason": "boot", "candidates": []})])
+    sh.bus.factionSignal.emit("Pairing", "PasskeyRequested", ["AA", "K380", "123456"])
+    spin(qapp)
+    assert reasons[0] == "boot"
+    assert sh.devices.passkey["code"] == "123456"
+    sh.bus.factionSignal.emit("Pairing", "Paired", ["AA", "K380", "keyboard"])
+    spin(qapp)
+    assert sh.devices.passkey == {}
+
+
+def test_who_is_this_and_guide(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh.profiles.refresh()
+    spin(qapp, until=lambda: len(sh.profiles.profiles) == 2)
+    who, offers = [], []
+    sh.profiles.whoIsThis.connect(lambda d, n: who.append(d))
+    sh.profiles.switchOffer.connect(offers.append)
+    devs = [{"id": "bt:xbox", "kind": "gamepad", "name": "Xbox"}]
+    sh.bus.factionSignal.emit("Input", "DevicesChanged", [json.dumps(devs)])
+    sh.bus.factionSignal.emit("Input", "DevicesChanged", [json.dumps(devs + [{"id": "bt:ds", "kind": "gamepad", "name": "DS"}])])
+    spin(qapp)
+    assert who == ["bt:ds"]
+    sh.profiles._active = "p2"
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "bt:xbox"])   # linked to p1
+    spin(qapp)
+    assert offers == ["p1"]

@@ -1,2 +1,8 @@
 #!/usr/bin/bash
-exec python3 /usr/share/faction/shell/main.py "$@"
+# TV shell. Exit code 75 = restart into Safe Mode (customizations off).
+export PYTHONPATH=/usr/share/faction/shell${PYTHONPATH:+:$PYTHONPATH}
+while :; do
+  python3 -m faction_shell "$@"
+  rc=$?
+  [ "$rc" = 75 ] || exit "$rc"
+done

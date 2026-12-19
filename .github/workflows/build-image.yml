@@ -20,8 +20,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - run: pip install pytest pytest-asyncio pytest-aiohttp cryptography dbus-fast evdev pyudev aiohttp qrcode pillow
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libfontconfig1 dbus nodejs
+      - run: pip install pytest pytest-asyncio pytest-aiohttp cryptography dbus-fast evdev pyudev aiohttp qrcode pillow PySide6
       - run: python -m pytest -q
+        env: { QT_QPA_PLATFORM: offscreen }
 
   build:
     needs: test

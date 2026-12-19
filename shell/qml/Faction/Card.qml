@@ -1,0 +1,150 @@
+import QtQuick
+import QtQuick.Effects
+
+// Focusable content tile. tvOS lift + PlayStation glow ring + Google TV title-on-focus.
+FocusScope {
+    id: c
+    property var item: ({})
+    property string style: "app"            // app | wide | poster | square
+    property bool showTitle: style !== "app"
+    signal activated(var item)
+    signal menuRequested(var item)
+
+    readonly property size dims: style === "poster" ? Qt.size(220, 330)
+                               : style === "wide" ? Qt.size(420, 236)
+                               : style === "square" ? Qt.size(240, 240)
+                               : Qt.size(320, 180)
+    width: dims.width
+    height: dims.height + (showTitle ? 84 : 0)
+    readonly property bool focused: activeFocus
+    z: focused ? 10 : 0
+
+    function isPath(s) { return !!s && (s.indexOf("/") >= 0 || s.indexOf(".") >= 0) }
+    function art() {
+        var it = c.item || {}
+        var icon = isPath(it.icon) ? it.icon : ""
+        if (c.style === "poster") return it.image || it.banner || icon || ""
+        return it.banner || it.image || it.thumb || icon || ""
+    }
+
+    Item {
+        id: tile
+        width: c.dims.width; height: c.dims.height
+        transformOrigin: Item.Center
+        scale: c.focused ? Theme.focusScale : 1.0
+        Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
+
+        // glow (full tier: blurred accent bloom; lite: plain ring)
+        Rectangle {
+            id: glowSrc
+            anchors.fill: parent; anchors.margins: -4
+            radius: Theme.radius + 4
+            color: "transparent"
+            border.width: 4
+            border.color: "white"
+            opacity: c.focused ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+            layer.enabled: !Theme.lite && c.focused
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: Theme.accent
+                shadowBlur: 1.0
+                shadowScale: 1.04
+                shadowOpacity: 0.9
+                blurMax: 40
+            }
+        }
+        // drop shadow
+        Rectangle {
+            anchors.fill: parent
+            anchors.topMargin: 18; anchors.bottomMargin: -18
+            anchors.leftMargin: 14; anchors.rightMargin: 14
+            radius: Theme.radius
+            color: "black"
+            opacity: c.focused ? 0.45 : 0.25
+            visible: !Theme.lite
+            layer.enabled: !Theme.lite
+            layer.effect: MultiEffect { blurEnabled: true; blur: 1; blurMax: 32 }
+        }
+        ArtFrame {
+            id: frame
+            anchors.fill: parent
+            source: c.art()
+            color: (c.item && c.item.color) ? c.item.color : "#3b4570"
+            label: (c.item && (c.item.name || c.item.title)) || ""
+            glyph: (c.item && c.item.icon && !c.isPath(c.item.icon)) ? c.item.icon : ""
+        }
+        // app name under icon-only placeholders
+        Text {
+            visible: frame.glyph !== "" && !frame.hasImage
+            anchors { bottom: parent.bottom; bottomMargin: 16; horizontalCenter: parent.horizontalCenter }
+            text: (c.item && (c.item.name || c.item.title)) || ""
+            color: "white"; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold
+        }
+        // progress (continue watching)
+        Rectangle {
+            visible: c.item && c.item.progress > 0
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+            height: 6; radius: 3
+            color: Qt.rgba(1, 1, 1, 0.3)
+            Rectangle { width: parent.width * Math.min(1, (c.item && c.item.progress) || 0); height: parent.height; radius: 3; color: "white" }
+        }
+        // specular sheen sweeping across on focus (tvOS)
+        Item {
+            anchors.fill: parent
+            clip: true
+            visible: Theme.ambient
+            Rectangle {
+                id: sheen
+                width: parent.width * 0.35; height: parent.height * 2.2
+                y: -parent.height * 0.6
+                x: -width * 2
+                rotation: 22
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0) }
+                    GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.20) }
+                    GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0) }
+                }
+                NumberAnimation on x {
+                    id: sweep; running: false
+                    from: -sheen.width * 2; to: tile.width + sheen.width; duration: 900; easing.type: Easing.OutCubic
+                }
+            }
+        }
+        // source badge (USB / Steam / Jellyfin)
+        Rectangle {
+            visible: badge.text !== ""
+            anchors { top: parent.top; right: parent.right; margins: 12 }
+            width: badge.implicitWidth + 20; height: 34; radius: 17
+            color: Qt.rgba(0, 0, 0, 0.55)
+            Text { id: badge; anchors.centerIn: parent; color: "white"; font.family: Theme.font; font.pixelSize: 20; font.weight: Font.DemiBold
+                   text: c.item && c.item.running ? "RUNNING" : "" }
+        }
+    }
+    onFocusedChanged: if (focused && Theme.ambient) sweep.restart()
+
+    Column {
+        visible: c.showTitle
+        anchors { top: tile.bottom; topMargin: c.focused ? 30 : 16; left: tile.left; right: tile.right }
+        Behavior on anchors.topMargin { NumberAnimation { duration: Theme.normal } }
+        spacing: 2
+        opacity: c.focused ? 1 : 0.0
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        Text { width: parent.width; text: (c.item && (c.item.title || c.item.name)) || ""; elide: Text.ElideRight
+               color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold }
+        Text { width: parent.width; text: (c.item && c.item.subtitle) || ""; elide: Text.ElideRight; visible: text !== ""
+               color: Theme.textDim; font.family: Theme.font; font.pixelSize: 22 }
+    }
+
+    Keys.onPressed: (e) => {
+        if (Theme.isSelect(e.key)) { c.activated(c.item); e.accepted = true }
+        else if (Theme.isMenu(e.key)) { c.menuRequested(c.item); e.accepted = true }
+    }
+    MouseArea {
+        anchors.fill: tile
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: (m) => { c.forceActiveFocus(); if (m.button === Qt.RightButton) c.menuRequested(c.item); else c.activated(c.item) }
+        onPressAndHold: c.menuRequested(c.item)
+    }
+}

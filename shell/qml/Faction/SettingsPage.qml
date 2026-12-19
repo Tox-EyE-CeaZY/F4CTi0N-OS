@@ -1,0 +1,313 @@
+import QtQuick
+
+// tvOS-style settings: categories on the left, details on the right.
+FocusScope {
+    id: page
+    signal upOut()
+    property var cats: [
+        {id: "network", label: "Network", icon: "wifi"},
+        {id: "remotes", label: "Remotes & Controllers", icon: "remote"},
+        {id: "phone", label: "Phone Remote", icon: "phone"},
+        {id: "profile", label: "Profiles", icon: "user"},
+        {id: "display", label: "Display & Sound", icon: "tv"},
+        {id: "updates", label: "Updates", icon: "download"},
+        {id: "system", label: "System", icon: "settings"}
+    ]
+    property string cat: cats[catList.currentIndex].id
+    function openCategory(id) {
+        for (var i = 0; i < cats.length; i++) if (cats[i].id === id) catList.currentIndex = i
+        Qt.callLater(function () { panelLoader.forceActiveFocus() })
+    }
+
+    Text { x: Theme.margin; y: 150; text: "Settings"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h1; font.weight: Font.Bold }
+
+    ListView {
+        id: catList
+        x: Theme.margin; y: 250
+        width: 520; height: parent.height - y - 40
+        spacing: 8; focus: true
+        model: page.cats
+        keyNavigationEnabled: true
+        interactive: false
+        delegate: SettingRow {
+            id: catRow
+            property bool cur: ListView.isCurrentItem
+            width: catList.width
+            label: modelData.label; icon: modelData.icon; chevron: true
+            focus: ListView.isCurrentItem
+            onClicked: panelLoader.forceActiveFocus()
+            Rectangle {   // current marker when focus is in the panel
+                visible: catRow.cur && !catList.activeFocus
+                anchors.fill: parent; radius: 22; color: Qt.rgba(1, 1, 1, 0.10); z: -1
+            }
+        }
+        Keys.onRightPressed: panelLoader.forceActiveFocus()
+        Keys.onUpPressed: (e) => { if (currentIndex === 0) page.upOut(); else decrementCurrentIndex() }
+    }
+
+    Glass {
+        id: panelGlass
+        x: Theme.margin + 560; y: 240
+        width: parent.width - x - Theme.margin; height: parent.height - y - 50
+        Loader {
+            id: panelLoader
+            anchors.fill: parent; anchors.margins: 36
+            focus: true
+            sourceComponent: ({ network: netPanel, remotes: remotesPanel, phone: phonePanel, profile: profilePanel,
+                                display: displayPanel, updates: updatesPanel, system: systemPanel })[page.cat]
+            Keys.onLeftPressed: catList.forceActiveFocus()
+            Keys.onUpPressed: catList.forceActiveFocus()
+            onLoaded: if (activeFocus) item.forceActiveFocus()
+            onActiveFocusChanged: if (activeFocus && item) item.forceActiveFocus()
+        }
+    }
+
+    // ---- scrolling panel with d-pad focus walking ----
+    component Panel: Flickable {
+        id: fl
+        default property alias content: col.data
+        property alias spacing: col.spacing
+        anchors.fill: parent
+        contentHeight: col.height + 40
+        clip: true
+        interactive: false
+        boundsBehavior: Flickable.StopAtBounds
+        Behavior on contentY { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+        Column { id: col; width: fl.width; spacing: 14 }
+        function focusables(item, out) {
+            for (var i = 0; i < item.children.length; i++) {
+                var c = item.children[i]
+                if (!c.visible) continue
+                if (c.activeFocusOnTab) out.push(c)
+                else focusables(c, out)
+            }
+            return out
+        }
+        function move(d) {
+            var list = focusables(col, [])
+            var idx = -1
+            for (var i = 0; i < list.length; i++) if (list[i].activeFocus) idx = i
+            var n = idx + d
+            if (n < 0 || n >= list.length) return false
+            list[n].forceActiveFocus()
+            reveal(list[n])
+            return true
+        }
+        function reveal(it) {
+            var p = it.mapToItem(col, 0, 0)
+            if (p.y < contentY) contentY = Math.max(0, p.y - 20)
+            else if (p.y + it.height > contentY + height) contentY = Math.min(contentHeight - height, p.y + it.height - height + 20)
+        }
+        onActiveFocusChanged: if (activeFocus) { var l = focusables(col, []); if (l.length) { l[0].forceActiveFocus(); contentY = 0 } }
+        Keys.onDownPressed: (e) => { e.accepted = move(1) }
+        Keys.onUpPressed: (e) => { e.accepted = move(-1) }
+    }
+    component Heading: Text {
+        color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.Bold
+        topPadding: 8; bottomPadding: 4
+    }
+    component Note: Text {
+        width: parent ? parent.width : 800
+        color: Theme.textFaint; font.family: Theme.font; font.pixelSize: 24; wrapMode: Text.WordWrap
+    }
+
+    // ---------------- Network ----------------
+    Component {
+        id: netPanel
+        Panel {
+            id: np
+            property string pending: ""
+            Heading { text: "Network" }
+            SettingRow {
+                label: Net.state.connected ? Net.state.connected.ssid : (Net.state.available ? "Not connected" : "Network service unavailable")
+                detail: Net.state.connected ? (Net.state.connected.kind === "ethernet" ? "Wired connection" : "Connected · signal " + Net.state.connected.strength + "%") : ""
+                icon: Net.state.connected && Net.state.connected.kind === "ethernet" ? "globe" : "wifi"
+                activeFocusOnTab: false
+            }
+            TvButton { text: Net.busy ? "Connecting…" : "Scan again"; icon: "refresh"; activeFocusOnTab: true; onClicked: Net.scan() }
+            Heading { text: "Wi-Fi networks"; visible: (Net.state.aps || []).length > 0 }
+            Repeater {
+                model: Net.state.aps || []
+                SettingRow {
+                    label: modelData.ssid
+                    detail: (modelData.active ? "Connected · " : "") + (modelData.secure ? "Secured" : "Open")
+                    value: modelData.strength + "%"
+                    icon: modelData.secure ? "lock" : "wifi"
+                    onClicked: {
+                        if (modelData.active) return
+                        if (modelData.secure) { np.pending = modelData.ssid; pw.text = ""; pw.hint = "Password for " + modelData.ssid; pw.edit() }
+                        else Net.connectTo(modelData.ssid, "")
+                    }
+                }
+            }
+            TvField { id: pw; visible: false; mode: "password"; onAccepted: (t) => Net.connectTo(np.pending, t) }
+            Note { text: "Tip: you can type passwords on your phone. Scan the code in Phone Remote." }
+        }
+    }
+
+    // ---------------- Remotes & controllers ----------------
+    Component {
+        id: remotesPanel
+        Panel {
+            id: rp
+            property var learnDevice: null
+            Heading { text: "Remotes & Controllers" }
+            TvButton { text: "Pair a remote or controller"; icon: "bluetooth"; primary: true; activeFocusOnTab: true
+                       onClicked: { Devices.startSeeking("user"); Nav.go("pairing") } }
+            Repeater {
+                model: Devices.devices
+                SettingRow {
+                    label: modelData.name
+                    detail: ({gamepad: "Controller", remote: "Remote", keyboard: "Keyboard", mouse: "Mouse", ir: "IR remote", phone: "Phone"})[modelData.kind] + " · " + modelData.bus.toUpperCase()
+                    value: modelData.battery !== undefined ? modelData.battery + "%" : ""
+                    icon: modelData.kind === "gamepad" ? "gamepad" : modelData.kind === "phone" ? "phone" : modelData.kind === "keyboard" ? "keyboard" : "remote"
+                    chevron: true
+                    onClicked: Nav.go("deviceMenu", modelData)
+                }
+            }
+            Note { visible: Devices.devices.length === 0; text: "Nothing connected yet." }
+            Heading { text: "Program a remote" }
+            Note { text: "Teach any IR or Bluetooth remote: pick a function, then press the button you want for it." }
+            Repeater {
+                model: ["select", "back", "home", "menu", "up", "down", "left", "right", "play_pause", "vol_up", "vol_down", "mute", "search", "keyboard"]
+                SettingRow {
+                    label: ({select: "Select / OK", back: "Back", home: "Home", menu: "Menu", up: "Up", down: "Down", left: "Left", right: "Right",
+                             play_pause: "Play / Pause", vol_up: "Volume up", vol_down: "Volume down", mute: "Mute", search: "Search", keyboard: "Keyboard"})[modelData]
+                    value: Devices.learn.active && Devices.learn.action === modelData ? "Press a button…"
+                         : (Devices.learn.code && Devices.learn.action === modelData ? "Learned " + Devices.learn.code : "")
+                    onClicked: Devices.startLearn(modelData, "")
+                }
+            }
+            Keys.onPressed: (e) => { if (Theme.isBack(e.key) && Devices.learn.active) { Devices.cancelLearn(); e.accepted = true } }
+        }
+    }
+
+    // ---------------- Phone remote ----------------
+    Component {
+        id: phonePanel
+        Panel {
+            Heading { text: "Use your phone as a remote" }
+            Note { text: "Scan with your phone camera. You get a touchpad, buttons and a full keyboard, and can send apps to install from GitHub." }
+            Row {
+                spacing: 40
+                Rectangle {
+                    width: 340; height: 340; radius: 24; color: "white"
+                    Image { anchors.fill: parent; anchors.margins: 18; source: Remote.info.qr || ""; smooth: false; fillMode: Image.PreserveAspectFit }
+                    Text { anchors.centerIn: parent; visible: !Remote.info.qr; text: Remote.info.error ? "Unavailable" : "Loading…"; color: "#333"; font.pixelSize: 26 }
+                }
+                Column {
+                    spacing: 16; width: 520
+                    Text { text: Remote.info.url || ""; color: Theme.textDim; font.family: Theme.font; font.pixelSize: 24; wrapMode: Text.WrapAnywhere; width: parent.width }
+                    Text { text: Remote.clients.length ? Remote.clients.length + " phone(s) connected" : "No phones connected"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.body }
+                    TvButton { text: "New code"; icon: "refresh"; activeFocusOnTab: true; onClicked: Remote.refresh() }
+                }
+            }
+            SettingRow { label: "Phone remote"; toggle: true; checked: Settings.values["remote.phone_enabled"] !== false
+                         onClicked: Settings.set("remote.phone_enabled", !checked) }
+            Component.onCompleted: Remote.refresh()
+        }
+    }
+
+    // ---------------- Profiles ----------------
+    Component {
+        id: profilePanel
+        Panel {
+            Heading { text: "Profiles" }
+            Row {
+                spacing: 24
+                Avatar { size: 120; avatar: Profiles.me.avatar || "fox"; accent: Profiles.me.accent || Theme.accent; ring: true }
+                Column { anchors.verticalCenter: parent.verticalCenter
+                    Text { text: Profiles.me.name || ""; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h2; font.weight: Font.Bold }
+                    Text { text: Profiles.me.has_pin ? "Passkey on" : "No passkey"; color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.small } }
+            }
+            SettingRow { label: "Edit name, avatar and color"; icon: "palette"; chevron: true; onClicked: Nav.go("editProfile", Profiles.me) }
+            SettingRow { label: Profiles.me.has_pin ? "Change passkey" : "Add a passkey"; icon: "lock"; chevron: true
+                         detail: "6 presses on your controller, remote or phone"; onClicked: Nav.go("setPasskey", Profiles.me) }
+            SettingRow { visible: !!Profiles.me.has_pin; label: "Remove passkey"; icon: "close"; onClicked: Profiles.clearPasskey(Profiles.me.user) }
+            SettingRow { label: "Link a controller to me"; icon: "gamepad"; chevron: true
+                         detail: (Profiles.me.linked_devices || []).length + " linked · press Guide on it at the picker to sign in"
+                         onClicked: Nav.go("linkController", Profiles.me) }
+            SettingRow { label: "Switch profile"; icon: "user"; onClicked: Profiles.switchTo("") }
+            SettingRow { label: "Add a profile"; icon: "plus"; onClicked: Nav.go("addProfile") }
+        }
+    }
+
+    // ---------------- Display & sound ----------------
+    Component {
+        id: displayPanel
+        Panel {
+            Heading { text: "Display & Sound" }
+            SettingRow { label: "Reduce motion"; detail: "Fewer animations, no ambient background"; toggle: true
+                         checked: !!Settings.values["ui.reduce_motion"]; onClicked: Settings.set("ui.reduce_motion", !checked) }
+            SettingRow { label: "Navigation sounds"; toggle: true; checked: Settings.values["ui.sounds"] !== false
+                         onClicked: Settings.set("ui.sounds", !checked) }
+            SettingRow { label: "Graphics mode"; value: Shell.lite ? "Lite (no live blur)" : "Full"; activeFocusOnTab: true
+                         detail: "Chosen automatically at boot from your GPU" }
+        }
+    }
+
+    // ---------------- Updates ----------------
+    Component {
+        id: updatesPanel
+        Panel {
+            Heading { text: "Updates" }
+            SettingRow { label: "System"; value: (Updates.status.os && Updates.status.os.current) || "—"
+                         detail: Updates.status.os && Updates.status.os.checking ? "Checking…" : (Updates.ready ? "Update ready: restart to apply" : "Up to date")
+                         activeFocusOnTab: true }
+            Row {
+                spacing: 16
+                TvButton { text: "Check now"; icon: "refresh"; activeFocusOnTab: true; onClicked: Updates.checkNow() }
+                TvButton { visible: Updates.ready; text: "Restart to update"; icon: "restart"; primary: true; activeFocusOnTab: true; onClicked: Updates.rebootToApply() }
+            }
+            SettingRow { label: "Update apps"; value: Updates.status.apps ? (Updates.status.apps.pending + Updates.status.flatpak.pending) + " pending" : ""
+                         onClicked: Updates.updateApps() }
+            SettingRow { label: "Automatic updates"; toggle: true; checked: Settings.values["updates.auto"] !== false
+                         onClicked: Settings.set("updates.auto", !checked) }
+            SettingRow { label: "Show “What’s new” after updates"; toggle: true; checked: Settings.values["updates.show_changelog"] !== false
+                         onClicked: Settings.set("updates.show_changelog", !checked) }
+            SettingRow { label: "Go back to the previous version"; icon: "restart"; detail: "Rolls back the last system update on next restart"
+                         danger: true; onClicked: Nav.go("confirmRollback") }
+            Heading { text: Changelog.staged.length ? "Coming in the next update" : "" ; visible: Changelog.staged.length > 0 }
+            Repeater { model: Changelog.staged; delegate: ChangeEntry { entry: modelData } }
+            Heading { text: "What’s new" }
+            Repeater { model: Changelog.entries; delegate: ChangeEntry { entry: modelData } }
+        }
+    }
+    component ChangeEntry: FocusScope {
+        property var entry
+        width: parent ? parent.width : 800
+        height: ccol.height + 24
+        activeFocusOnTab: true
+        Rectangle { anchors.fill: parent; radius: 18; color: parent.activeFocus ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.04) }
+        Column {
+            id: ccol; x: 24; y: 12; width: parent.width - 48; spacing: 6
+            Text { text: entry.version + (entry.date ? "  ·  " + entry.date : ""); color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.Bold }
+            Repeater { model: entry.items || []
+                Text { width: ccol.width; wrapMode: Text.WordWrap; color: Theme.textDim; font.family: Theme.font; font.pixelSize: 24
+                       text: ({new: "✦ New  ", improved: "↑ Improved  ", fixed: "✓ Fixed  "})[modelData.type] + modelData.text } }
+        }
+    }
+
+    // ---------------- System ----------------
+    Component {
+        id: systemPanel
+        Panel {
+            Heading { text: "System" }
+            SettingRow { label: "Device name"; value: Settings.values["device_name"] || "F4CTi0N OS"; chevron: true
+                         onClicked: nameField.edit() }
+            TvField { id: nameField; visible: false; hint: "Device name"; text: Settings.values["device_name"] || ""
+                      onAccepted: (t) => Settings.set("device_name", t) }
+            SettingRow { label: "Switch to Desktop"; icon: "desktop"; detail: "Full desktop. TV mode stops completely until you return."
+                         onClicked: Nav.go("confirmDesktop") }
+            SettingRow { label: Shell.safeMode ? "Leave Safe Mode" : "Safe Mode"; icon: "shield"
+                         detail: Shell.safeMode ? "Customizations are off" : "Restart with all customizations off (or hold Back + Home for 10 s)"
+                         onClicked: Shell.safeMode ? Shell.leaveSafeMode() : Shell.enterSafeMode() }
+            SettingRow { label: "Sleep"; icon: "moon"; onClicked: Shell.power("suspend") }
+            SettingRow { label: "Restart"; icon: "restart"; onClicked: Shell.power("reboot") }
+            SettingRow { label: "Turn off"; icon: "power"; danger: true; onClicked: Shell.power("poweroff") }
+            SettingRow { label: "About"; value: Theme.brand + " · shell " + Shell.version + " · " + (Shell.lite ? "lite" : "full"); activeFocusOnTab: true }
+        }
+    }
+
+    function focusContent() { catList.forceActiveFocus() }
+}

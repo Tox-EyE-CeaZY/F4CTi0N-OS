@@ -1,0 +1,31 @@
+import QtQuick
+
+// Base for full-screen overlays. Nav.push(o) / Nav.pop(o) manage focus.
+FocusScope {
+    id: ov
+    property bool open: false
+    property var restoreFocus: null
+    property bool dim: true
+    property bool closeOnBack: true
+    property real dimOpacity: Theme.lite ? 0.78 : 0.55
+    signal closed()
+    anchors.fill: parent
+    visible: opacity > 0.01
+    opacity: open ? 1 : 0
+    enabled: open
+    z: 50
+    Behavior on opacity { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+
+    function show() { if (!open) Nav.push(ov) }
+    function hide() { if (open) { Nav.pop(ov); closed() } }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: ov.dim
+        color: Qt.rgba(0.01, 0.02, 0.05, ov.dimOpacity)
+    }
+    MouseArea { anchors.fill: parent; enabled: ov.open; onClicked: if (ov.closeOnBack) ov.hide() }
+    Keys.onPressed: (e) => {
+        if (Theme.isBack(e.key) && ov.closeOnBack) { ov.hide(); e.accepted = true }
+    }
+}
