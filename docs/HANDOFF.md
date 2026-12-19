@@ -83,6 +83,7 @@ CI (`.github/workflows/`): `build-image.yml` (push to main + daily: tests, then 
 - Extension ID: mokjfccjecogefgboilnhdkgbcpimamh
 
 ## Later to-dos
+- **Research:** how the onn Google TV remote stores and sends its IR codes (TV power/volume). Capture its Bluetooth traffic while an Android TV box programs it (btmon/HCI snoop, Android "Bluetooth HCI snoop log"), look for the vendor GATT service used for IR learning/presets, and check whether the host can set a TV code set and trigger a transmit. Same question for the Siri Remote (gen 2/3 IR). Outcome decides whether the TV can be powered through the remote instead of a USB IR/CEC adapter.
 - TV power control on sleep/wake: either a USB CEC adapter (Pulse-Eight, libcec) or a USB IR transmitter + LIRC (old LG plasma ignores CEC but takes its IR codes; need discrete on/off codes). The 2015 MacBook HDMI has no CEC. The onn/Siri remotes' built-in IR can't be driven from the host (private BLE protocol).
 - A UI SDK so apps match the F4CTi0N look and feel (glass components, themes, remote helpers).
 - An ATV voice/Assistant BLE listener, HDMI-CEC remotes, and Siri Remote gen 2/3.
