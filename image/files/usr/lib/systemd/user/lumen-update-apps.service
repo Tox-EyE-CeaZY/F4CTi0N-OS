@@ -1,0 +1,8 @@
+[Unit]
+Description=Lumen add-on and Flatpak updates
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/bin/lumen-updater apps

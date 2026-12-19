@@ -1,0 +1,26 @@
+# bootc-image-builder config: UNATTENDED installer. Wipes the largest internal disk.
+# For machines with no working keyboard/mouse (e.g. MacBook Pro with broken input).
+# Shows a 30-second warning on screen; pull the USB stick to abort.
+[customizations.installer.kickstart]
+contents = """
+text --non-interactive
+zerombr
+%include /tmp/lumen-disk.ks
+autopart --noswap --type=btrfs
+reboot --eject
+
+%pre --interpreter=/usr/bin/bash
+target=$(lsblk -dbnpo NAME,SIZE,RM,TRAN,TYPE | awk '$3==0 && $4!="usb" && $5=="disk"{print $2, $1}' | sort -nr | head -n1 | cut -d' ' -f2)
+chvt 1
+for i in $(seq 30 -1 1); do
+  printf '\\r  LUMEN AUTO-INSTALL: erasing %s in %2ds. Remove the USB stick to cancel.  ' "$target" "$i" > /dev/tty1
+  sleep 1
+done
+echo "clearpart --all --initlabel --disklabel=gpt --drives=${target#/dev/}" > /tmp/lumen-disk.ks
+echo "ignoredisk --only-use=${target#/dev/}" >> /tmp/lumen-disk.ks
+%end
+
+%post --erroronfail
+bootc switch --mutate-in-place --transport registry ghcr.io/@OWNER@/@IMAGE@:stable
+%end
+"""

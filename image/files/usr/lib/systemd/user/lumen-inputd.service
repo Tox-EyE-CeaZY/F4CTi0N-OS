@@ -1,0 +1,15 @@
+[Unit]
+Description=Lumen input and remote daemon
+PartOf=lumen-tv.target
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=org.lumen.Input
+ExecStart=/usr/bin/lumen-inputd
+Restart=on-failure
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=lumen-tv.target

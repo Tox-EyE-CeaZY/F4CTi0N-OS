@@ -1,0 +1,15 @@
+[Unit]
+Description=Lumen Bluetooth auto-pairing
+PartOf=lumen-tv.target
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=org.lumen.Pairing
+ExecStart=/usr/bin/lumen-paird
+Restart=on-failure
+RestartSec=2
+Nice=0
+
+[Install]
+WantedBy=lumen-tv.target

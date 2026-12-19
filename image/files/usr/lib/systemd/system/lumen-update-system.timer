@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for Lumen OS updates
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

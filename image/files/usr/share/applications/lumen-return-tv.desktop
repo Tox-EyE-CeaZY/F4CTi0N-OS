@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Return to TV
+Comment=Leave the desktop and go back to Lumen TV
+Exec=/usr/bin/lumen-switch tv
+Icon=video-display
+Categories=System;

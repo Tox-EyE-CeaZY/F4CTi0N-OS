@@ -1,0 +1,10 @@
+# bootc-image-builder config: normal Anaconda installer (needs a mouse or keyboard).
+[customizations.installer.modules]
+disable = ["org.fedoraproject.Anaconda.Modules.Users"]
+
+[customizations.installer.kickstart]
+contents = """
+%post --erroronfail
+bootc switch --mutate-in-place --transport registry ghcr.io/@OWNER@/@IMAGE@:stable
+%end
+"""

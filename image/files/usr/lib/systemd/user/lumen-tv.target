@@ -1,0 +1,4 @@
+[Unit]
+Description=Lumen TV session services
+# Started by lumen-session-tv, stopped when TV mode exits (zero cost in desktop mode).
+StopWhenUnneeded=no

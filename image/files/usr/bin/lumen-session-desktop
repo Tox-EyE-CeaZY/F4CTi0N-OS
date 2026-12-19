@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+# Full KDE Plasma desktop. Nothing from TV mode is running here.
+exec /usr/bin/startplasma-wayland

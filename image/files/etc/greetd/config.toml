@@ -1,0 +1,11 @@
+[terminal]
+vt = 1
+
+# Autologin straight into Lumen; no greeter is ever shown.
+[initial_session]
+command = "/usr/bin/lumen-session"
+user = "tv"
+
+[default_session]
+command = "/usr/bin/lumen-session"
+user = "tv"

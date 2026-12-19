@@ -1,0 +1,15 @@
+[Unit]
+Description=Lumen media discovery
+PartOf=lumen-tv.target
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=org.lumen.Media
+ExecStart=/usr/bin/lumen-mediad
+Restart=on-failure
+RestartSec=2
+Nice=10
+
+[Install]
+WantedBy=lumen-tv.target

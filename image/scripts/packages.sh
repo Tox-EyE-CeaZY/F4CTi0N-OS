@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+# Packages layered on top of Bazzite. Fedora-repo only, so the image stays reproducible.
+set -euxo pipefail
+
+dnf5 -y install --setopt=install_weak_deps=False \
+  greetd cage \
+  python3-pyside6 qt6-qtmultimedia qt6-qtwebsockets qt6-qtsvg qt6-qt5compat \
+  python3-dbus-next python3-evdev python3-pyudev python3-aiohttp python3-qrcode python3-pillow \
+  mpv chromium \
+  v4l-utils ir-keytable \
+  udisks2 bluez bluez-tools \
+  plymouth-plugin-script \
+  vulkan-tools
+
+dnf5 clean all

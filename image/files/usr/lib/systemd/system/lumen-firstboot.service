@@ -1,0 +1,13 @@
+[Unit]
+Description=Lumen first-boot setup (TV user, directories)
+ConditionPathExists=!/var/lib/lumen/.firstboot-done
+Before=greetd.service
+After=systemd-sysusers.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/lumen/firstboot
+
+[Install]
+WantedBy=multi-user.target

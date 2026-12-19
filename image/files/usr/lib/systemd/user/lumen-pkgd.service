@@ -1,0 +1,15 @@
+[Unit]
+Description=Lumen package service
+PartOf=lumen-tv.target
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=org.lumen.Packages
+ExecStart=/usr/bin/lumen-pkg serve
+Restart=on-failure
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=lumen-tv.target

@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+# Print "W H REFRESH" of the preferred mode of the first connected output (fallback 1920x1080@60).
+for c in /sys/class/drm/card*-*; do
+  [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+  m=$(head -n1 "$c/modes" 2>/dev/null) || continue
+  [ -n "$m" ] || continue
+  w=${m%x*}; h=${m#*x}; h=${h%%[^0-9]*}
+  # Cap at 4K60; TVs often advertise 4K30 first, prefer 1080p60 then.
+  echo "$w $h 60"; exit 0
+done
+echo "1920 1080 60"

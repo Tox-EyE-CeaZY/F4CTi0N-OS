@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+# Starts the TV session for the detected hardware tier.
+export XDG_CURRENT_DESKTOP=Lumen XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=lumen
+export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export QT_QUICK_CONTROLS_STYLE=Basic
+tier=$(/usr/bin/lumen-tier)
+export LUMEN_TIER="$tier"
+
+systemctl --user import-environment LUMEN_TIER XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+systemctl --user start --no-block lumen-tv.target
+
+cleanup() { systemctl --user stop lumen-tv.target; }
+trap cleanup EXIT
+
+if [ "$tier" = full ]; then
+  # Embedded gamescope: Steam/games launched from the shell inherit its frame pacing,
+  # scaling and FSR. -e enables Steam integration (overlay, mode switching).
+  res=$(/usr/libexec/lumen/output-mode)   # e.g. "1920 1080 60"
+  set -- $res
+  gamescope -e -W "${1:-1920}" -H "${2:-1080}" -r "${3:-60}" --xwayland-count 2 \
+    -- /usr/bin/lumen-shell
+else
+  # Lite tier: tiny wlroots kiosk compositor, no Vulkan needed.
+  export LUMEN_NO_BLUR=1 QSG_RENDER_LOOP=basic
+  cage -d -s -- /usr/bin/lumen-shell
+fi
