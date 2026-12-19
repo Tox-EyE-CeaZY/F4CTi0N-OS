@@ -27,7 +27,11 @@ jobs:
           import base64, os, re, sys, textwrap
           k = os.environ["KEY"].replace("\r", "").strip()
           if "BEGIN" not in k:
-              k = base64.b64decode(re.sub(r"\s", "", k)).decode().strip()
+              raw = base64.b64decode(re.sub(r"\s", "", k))
+              if raw[:1] == b"\x30":        # body only (DER, header lines not pasted)
+                  k = "-----BEGIN PRIVATE KEY-----" + base64.b64encode(raw).decode() + "-----END PRIVATE KEY-----"
+              else:                          # base64 of a whole PEM file
+                  k = raw.decode().strip()
           m = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", k, re.S)
           if not m:
               sys.exit("BROWSER_EXTENSION_KEY is not a PEM private key")
