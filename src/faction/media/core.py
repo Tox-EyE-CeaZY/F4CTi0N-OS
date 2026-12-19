@@ -86,6 +86,7 @@ class MediaCore:
         for b in self.backends:
             b.on_added = self._add_volume
             b.on_removed = self._remove_volume
+            b.on_problem = self._volume_problem
             try:
                 await b.start()
             except Exception as e:  # noqa: BLE001 — no UDisks2 must not kill the daemon
@@ -109,6 +110,11 @@ class MediaCore:
             for pkg in packages.scan_dir(Path(public["mount"]), "usb"):
                 self._offer(pkg)
         self.rescan(vol["id"])
+
+    def _volume_problem(self, vol: dict, problem: dict) -> None:
+        log.warning("volume problem %s: %s", vol.get("label"), problem["kind"])
+        self.emit("VolumeProblem", (json.dumps({**problem, "volume_id": vol.get("id"),
+                                                 "label": vol.get("label"), "fstype": vol.get("fstype")}),))
 
     def _remove_volume(self, volume_id: str) -> None:
         vol = self.volumes.pop(volume_id, None)

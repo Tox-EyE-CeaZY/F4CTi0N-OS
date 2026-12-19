@@ -7,7 +7,7 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 - **Repo:** https://github.com/Tox-EyE-CeaZY/F4CTi0N-OS (public)
 - **Images:** ghcr.io/tox-eye-ceazy/f4cti0n-os:stable and ghcr.io/tox-eye-ceazy/f4cti0n-os-gnome:stable
 - **Naming:** the display name is "F4CTi0N OS". Code identifiers use `faction` (Python package `faction`, D-Bus `org.faction.*`, `faction-*` binaries and units, `.faction` packages, QML module `Faction`).
-- **Source of truth:** the GitHub repo, `main` branch. Everything that exists is in it. The project-files folders (`/mnt/project-files/lumen/` etc.) were only a scratch area for the parallel threads, which used the old codename `lumen`; ignore them from here on and edit the repo directly with `faction` names. (If you ever need to re-import code written under `lumen` names, `tools/rebrand.py`-style sed `lumen→faction`, `Lumen→F4CTi0N`, QML module `Lumen→Faction` is all it takes.)
+- **Source of truth:** the GitHub repo, `main` branch. Everything that exists is in it. The project-files folders (`/mnt/project-files/faction/` etc.) were only a scratch area for the parallel threads, which used the old codename `faction`; ignore them from here on and edit the repo directly with `faction` names. (If you ever need to re-import code written under `faction` names, `tools/rebrand.py`-style sed `faction→faction`, `F4CTi0N→F4CTi0N`, QML module `F4CTi0N→Faction` is all it takes.)
 
 ## Hardware tiers
 - **Full tier:** Vulkan GPU, roughly 2013 and newer. Includes gamescope, Steam and Waydroid. The target device is a 2015 MacBook Pro i5, which has a broken keyboard and trackpad (both ignored for input detection) and no IR receiver.

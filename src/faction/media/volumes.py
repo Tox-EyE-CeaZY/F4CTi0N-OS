@@ -75,6 +75,38 @@ def volume_info(obj_path: str, block: dict, fs: dict, drive: dict | None) -> dic
     }
 
 
+def mounted_read_only(mount: str) -> bool:
+    """True if `mount` is mounted read-only according to /proc/self/mountinfo."""
+    try:
+        for line in open("/proc/self/mountinfo"):
+            f = line.split()
+            if len(f) > 5 and f[4] == mount.replace(" ", "\\040"):
+                return "ro" in f[5].split(",")
+    except OSError:
+        pass
+    return False
+
+
+def classify_problem(fstype: str, error: str = "", read_only: bool = False) -> dict | None:
+    """Turn a failed/read-only mount into a short, fixable TV message (or None if fine)."""
+    err = (error or "").lower()
+    ntfs = fstype in ("ntfs", "ntfs3", "ntfs-3g")
+    if ntfs and (read_only or any(k in err for k in ("dirty", "hibernat", "unclean", "fast start",
+                                                        "unsafe state", "read-only", "wrong fs type"))):
+        return {"kind": "ntfs_dirty",
+                "title": "This Windows drive can't be written to",
+                "body": "Windows left it in a \"fast startup\" or unsafely-removed state. You can still watch "
+                        "from it, if it opened read-only. To use it fully, plug it into a Windows PC, "
+                        "turn off Fast Startup (or choose Shut down, then Eject) and run a disk check."}
+    if read_only:
+        return {"kind": "read_only", "title": "Drive opened read-only",
+                "body": "This drive can be played from but not written to."}
+    if error:
+        return {"kind": "mount_failed", "title": "Can't open this drive",
+                "body": f"The {fstype or 'unknown'} filesystem could not be mounted."}
+    return None
+
+
 class StaticBackend:
     """Fixed directories treated as volumes (dev boxes, tests, FACTION_MEDIA_ROOTS)."""
 
@@ -99,6 +131,7 @@ class UDisks2Backend:
         self.automount = automount
         self.on_added: OnAdded = lambda v: None
         self.on_removed: OnRemoved = lambda i: None
+        self.on_problem = lambda v, p: None      # (volume dict, problem dict)
         self.bus = None
         self.objects: dict[str, dict] = {}      # path -> {iface: props}
         self.reported: dict[str, dict] = {}     # obj path -> volume dict (mounted + announced)
@@ -163,7 +196,11 @@ class UDisks2Backend:
             prev = self.reported.get(path)
             if not prev or prev["mount"] != vol["mount"]:
                 self.reported[path] = vol
+                vol["read_only"] = mounted_read_only(vol["mount"])
                 self.on_added(vol)
+                prob = classify_problem(vol["fstype"], "", vol["read_only"])
+                if prob:
+                    self.on_problem(vol, prob)
             return
         if path in self.reported:            # unmounted (e.g. from desktop mode)
             self.on_removed(self.reported.pop(path)["id"])
@@ -182,6 +219,12 @@ class UDisks2Backend:
             # PropertiesChanged(MountPoints) will follow and announce the volume.
         except Exception as e:  # noqa: BLE001 — dbus errors are many; log and move on
             log.warning("automount of %s failed: %s", path, e)
+            blk = self.objects.get(path, {}).get(IF_BLOCK, {})
+            vol = {"id": _v(blk, "IdUUID", "") or path.rsplit("/", 1)[-1],
+                   "label": _v(blk, "IdLabel", "") or "USB Drive", "fstype": _v(blk, "IdType", "")}
+            prob = classify_problem(vol["fstype"], str(e) or "mount failed")
+            if prob:
+                self.on_problem(vol, prob)
         finally:
             self._mounting.discard(path)
 

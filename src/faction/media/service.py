@@ -55,6 +55,11 @@ class MediaInterface(ServiceInterface):
         return volume_id
 
     @dbus_signal()
+    def VolumeProblem(self, problem_json) -> "s":
+        """A drive could not be mounted or opened read-only: {kind, title, body, volume_id, label, fstype}."""
+        return problem_json
+
+    @dbus_signal()
     def ScanFinished(self, volume_id, counts_json) -> "ss":
         return [volume_id, counts_json]
 

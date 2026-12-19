@@ -45,6 +45,7 @@ Methods
 - `ListPackages() -> s` — installable packages discovered on USB roots + Downloads `[{path, source: usb|downloads, kind}]`
 Signals
 - `VolumeAdded(volume_json: s)`, `VolumeRemoved(volume_id: s)`
+- `VolumeProblem(problem_json: s)` — `{kind: ntfs_dirty|read_only|mount_failed, title, body, volume_id, label, fstype}`; the shell shows `title`/`body` as a TV notice
 - `ScanFinished(volume_id: s, counts_json: s)`
 - `PackageFound(path: s, source: s)` — shell shows install prompt
 - `DownloadSorted(src: s, dest: s, category: s)`
