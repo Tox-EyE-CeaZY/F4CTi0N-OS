@@ -46,3 +46,28 @@ def test_trigger_dir_writable_by_faction_group():
 def test_greeter_home_exists():
     tmpfiles = (FILES / "usr/lib/tmpfiles.d/faction.conf").read_text()
     assert "d /var/lib/faction-greeter 0750 faction-greeter faction-greeter" in tmpfiles
+
+
+def _session_tv():
+    return (FILES / "usr/bin/faction-session-tv").read_text()
+
+
+def test_full_tier_shell_uses_x11_under_gamescope():
+    # gamescope only exposes Xwayland ($DISPLAY) to its clients; a Wayland-only Qt aborts
+    # ("Could not load the Qt platform plugin") and greetd restarts it forever.
+    tv = _session_tv()
+    full = tv[tv.index('if [ "$tier" = full ]'):tv.index("gamescope -e")]
+    assert "QT_QPA_PLATFORM=xcb" in full
+    lite = tv[tv.index("run_lite() {"):tv.index("cage -d")]
+    assert "QT_QPA_PLATFORM=wayland" in lite
+    head = tv[:tv.index("run_lite() {")]
+    assert "QT_QPA_PLATFORM" not in head
+
+
+def test_gamescope_failure_falls_back_to_cage():
+    tv = _session_tv()
+    after = tv[tv.index("gamescope -e"):]
+    assert '[ ! -e "$FACTION_SHELL_UP" ]' in after and "run_lite" in after
+    backend = (ROOT / "shell/faction_shell/backend.py").read_text()
+    handoff = backend[backend.index("def plymouthHandoff"):]
+    assert 'os.environ.get("FACTION_SHELL_UP")' in handoff[:600]

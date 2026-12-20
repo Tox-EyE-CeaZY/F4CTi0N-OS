@@ -1322,6 +1322,12 @@ class Shell(QObject):
     @Slot()
     def plymouthHandoff(self):
         """First frame is up: let plymouth go (keeps its last frame, we crossfade over it)."""
+        up = os.environ.get("FACTION_SHELL_UP")
+        if up:   # tells faction-session-tv the compositor + shell came up (no cage fallback)
+            try:
+                Path(up).touch()
+            except OSError:
+                pass
         for argv in (["faction-plymouth-handoff"], ["faction-plymouth-handoff"]):
             if _run(argv):
                 return
