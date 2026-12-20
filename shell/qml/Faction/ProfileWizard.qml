@@ -31,7 +31,8 @@ FocusScope {
         else finish()
     }
     function back() { if (stepIndex > 0) { stepIndex--; Qt.callLater(focusStep) } else cancelled() }
-    function focusStep() { if (loader.item) loader.item.forceActiveFocus() }
+    // Never pull focus back from the on-screen keyboard (it would stop taking keys).
+    function focusStep() { if (loader.item && !Osk.open) loader.item.forceActiveFocus() }
     function finish() {
         if (mode === "edit") { Profiles.update(user, {name: name, avatar: avatar, accent: accent}); finished(user, null); return }
         if (mode === "passkey") { if (passkey) Profiles.setPasskey(user, passkey, "always"); finished(user, passkey); return }
@@ -99,7 +100,12 @@ FocusScope {
             // Keyboards, mice and the laptop's own touchpad don't count: a TV needs a remote or
             // controller, so look for one unless one is already connected.
             readonly property bool hasRemote: Devices.devices.some(function (d) { return d.usable !== false && ["remote", "gamepad", "ir"].indexOf(d.kind) >= 0 })
+            id: pairPage
             property bool seeking: false
+            // The QR holds this TV's LAN address; before Wi-Fi is up it would point at 127.0.0.1
+            // ("site can't be reached"), so refresh it and hide it until there's a real address.
+            readonly property bool phoneReady: !!Remote.info.qr && !!Remote.info.url && !/\/\/(127\.|\[::1\])/.test(Remote.info.url)
+            Timer { interval: 4000; repeat: true; running: true; onTriggered: Remote.refresh() }
             Component.onCompleted: { if (!hasRemote) { seeking = true; Devices.startSeeking("setup") } Remote.refresh() }
             Component.onDestruction: if (seeking && Devices.pairing.state === "seeking" && Devices.pairing.reason === "setup") Devices.stopSeeking()
             Column {
@@ -125,13 +131,18 @@ FocusScope {
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: (Devices.pairing.ir ? "IR remotes work right away: press any button. " : "") + "No remote? Scan this with your phone:"
+                    text: (Devices.pairing.ir ? "IR remotes work right away: press any button. " : "")
+                          + (pairPage.phoneReady ? "No remote? Scan this with your phone (same Wi-Fi):" : "No remote? The phone remote works once this TV is on Wi-Fi.")
                     color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.body
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter; spacing: 40
-                    Rectangle { width: 220; height: 220; radius: 20; color: "white"
-                        Image { anchors.fill: parent; anchors.margins: 12; source: Remote.info.qr || ""; smooth: false } }
+                    Column { spacing: 8; visible: pairPage.phoneReady
+                        Rectangle { width: 220; height: 220; radius: 20; color: "white"
+                            Image { anchors.fill: parent; anchors.margins: 12; source: Remote.info.qr || ""; smooth: false } }
+                        Text { width: 220; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                               text: (Remote.info.url || "").replace(/^https:\/\//, "").replace(/\/\?.*$/, "")
+                               color: Theme.textFaint; font.family: Theme.font; font.pixelSize: 20 } }
                     Column {
                         anchors.verticalCenter: parent.verticalCenter; spacing: 14
                         Repeater {
@@ -259,7 +270,9 @@ FocusScope {
                 }
                 NavRow { id: nav; canNext: wz.name.length > 0; Keys.onUpPressed: field.forceActiveFocus() }
             }
-            onActiveFocusChanged: if (activeFocus) { field.forceActiveFocus(); if (!wz.name) field.edit() }
+            // Open the keyboard after this focus change finishes; opening it inside the handler let
+            // the outer forceActiveFocus() pull focus back to the field, so no key reached it.
+            onActiveFocusChanged: if (activeFocus) { field.forceActiveFocus(); if (!wz.name) Qt.callLater(field.edit) }
         }
     }
 
