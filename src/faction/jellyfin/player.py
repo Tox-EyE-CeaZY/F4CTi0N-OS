@@ -32,6 +32,8 @@ def mpv_command(c: JellyfinClient, item: dict, ipc_path: str, start_s: float = 0
     cmd = ["mpv", "--fs", "--no-terminal", f"--input-ipc-server={ipc_path}",
            f"--force-media-title={title}", "--keep-open=no",
            "--hwdec=auto-safe", "--input-default-bindings=yes"]
+    if paths.MPV_INPUT_CONF.is_file():
+        cmd.append(f"--input-conf={paths.MPV_INPUT_CONF}")
     if tier == "lite":
         cmd += ["--vo=gpu", "--profile=fast"]
     if is_audio:

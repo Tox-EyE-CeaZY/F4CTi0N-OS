@@ -13,7 +13,7 @@ Every entry always has image (cover 600x900), banner (16:9), icon: real art or a
 In-game (gamescope, full tier): running() -> entry|None ; overlay_actions() -> [{id:"home",
 label:"Back to Faction"}, {id:"quit", ...}] ; back_to_home() ; resume() ; quit_game() ;
 tag_shell(x_window_id) once at shell start. Menus over the app: tag_overlay(x_window_id) once,
-show_overlay(x_window_id, shown), in_front() -> True while an app is showing on top of the shell.
+show_overlay(x_window_id, shown, focus=shown), in_front() -> True while an app is showing on top of the shell.
 """
 from __future__ import annotations
 
@@ -70,8 +70,8 @@ def tag_overlay(window_id: str):
     _running.session().tag_overlay(window_id)
 
 
-def show_overlay(window_id: str, shown: bool):
-    _running.session().show_overlay(window_id, shown)
+def show_overlay(window_id: str, shown: bool, focus: bool | None = None):
+    _running.session().show_overlay(window_id, shown, focus)
 
 
 def in_front() -> bool:
