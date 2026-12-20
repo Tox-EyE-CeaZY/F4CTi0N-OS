@@ -97,6 +97,7 @@ FocusScope {
                     width: 220; height: 220; anchors.horizontalCenter: parent.horizontalCenter
                     scale: tile.cur ? 1.12 : 1
                     Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutBack } }
+                    transform: Press { id: pr; target: face }
                     Rectangle { anchors.centerIn: parent; width: 236; height: 236; radius: 118; color: "transparent"
                                 border.width: 5; border.color: modelData.accent || "white"; opacity: tile.cur ? 1 : 0 }
                     Avatar { visible: !modelData.add; anchors.fill: parent; size: 220; avatar: modelData.avatar; accent: modelData.accent || Theme.accent }
@@ -108,8 +109,8 @@ FocusScope {
                 }
                 Text { anchors { top: face.bottom; topMargin: 34; horizontalCenter: parent.horizontalCenter }
                        text: modelData.name; color: tile.cur ? Theme.text : Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.DemiBold }
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; gv.choose(modelData); e.accepted = true } }
-                MouseArea { anchors.fill: parent; onClicked: gv.choose(modelData) }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; pr.tap(); gv.choose(modelData); e.accepted = true } }
+                MouseArea { anchors.fill: parent; onClicked: { pr.tap(); gv.choose(modelData) } }
             }
         }
         Text { anchors { bottom: parent.bottom; bottomMargin: 80 } width: parent.width; horizontalAlignment: Text.AlignHCenter

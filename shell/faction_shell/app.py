@@ -75,6 +75,9 @@ def main(argv=None) -> int:
     if not args.greeter and not args.no_dbus:
         bus.export_shell(shell)
 
+    from .sfx import Sfx
+    sfx = Sfx(shell.settings, shell.power_, QML_DIR / "Faction" / "sounds", app)
+
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(QML_DIR))
     ctx = engine.rootContext()
@@ -83,6 +86,7 @@ def main(argv=None) -> int:
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
         "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_,
+        "Sfx": sfx,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
@@ -92,12 +96,16 @@ def main(argv=None) -> int:
         "preselect": os.environ.get("FACTION_GREETER_PRESELECT", "")})
     from .backend import InputWatcher
     watcher = InputWatcher(shell.power_, app)
+    app.installEventFilter(sfx)        # installed first = runs after the watcher (it swallows wake presses)
     app.installEventFilter(watcher)
     engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
     if not engine.rootObjects():
         logging.error("failed to load QML")
         return 1
     window = engine.rootObjects()[0]
+    sfx.attach(window)
+    if not args.screenshot:
+        QTimer.singleShot(1500, sfx.preload)
 
     # Fill data after the first frame so the boot handoff frame is never delayed.
     QTimer.singleShot(0, shell.start)

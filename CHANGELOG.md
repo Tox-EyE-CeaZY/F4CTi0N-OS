@@ -4,6 +4,8 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- new: Navigation sounds: a soft tick as you move between buttons, a blip on OK and a lower one on Back. Turn them off in Settings › Display & Sound.
+- improved: Apps, tiles and menu buttons now dip and spring back when you press OK, so every press visibly lands.
 - fixed: A menu opened on top of another one (like the quick menu over button setup) now always shows on top and gets the remote, instead of opening hidden underneath.
 - new: The Input menu has Terminal (a text console) and Claude Code (Remote Control, installed on first use). Press Input on any console to get back to the TV.
 - new: "Set up all buttons" walks through every remote button in one go: press each one when asked, hold it to make it a long press, or tap one you already set to skip.
