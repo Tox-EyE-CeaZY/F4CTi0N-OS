@@ -43,13 +43,21 @@ Item {
                 GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0) }
             }
         }
+        // Icon-only placeholder (built-in apps like YouTube). Sized like a real app icon and
+        // set a little above center so the name the Card draws under it has room.
+        Icon {
+            visible: !f.hasImage && f.glyph !== ""
+            name: f.glyph
+            size: Math.round(Math.min(f.width, f.height) * 0.5)
+            x: (f.width - width) / 2
+            y: Math.round(f.height * 0.42 - height / 2)
+        }
         Column {
             anchors.centerIn: parent
             spacing: 10
-            visible: !f.hasImage
-            Icon { name: f.glyph; size: Math.min(f.width, f.height) * 0.28; anchors.horizontalCenter: parent.horizontalCenter; visible: f.glyph !== "" }
+            visible: !f.hasImage && f.glyph === ""
             Text {
-                visible: f.label !== "" && f.glyph === ""
+                visible: f.label !== ""
                 text: f.label
                 width: f.width - 40
                 horizontalAlignment: Text.AlignHCenter
