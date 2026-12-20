@@ -4,6 +4,8 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- new: Navigation sounds: a soft tick as you move between buttons, a blip on OK and a lower one on Back. Turn them off in Settings › Display & Sound.
+- improved: Apps, tiles and menu buttons now dip and spring back when you press OK, so every press visibly lands.
 - fixed: Phones and SSH no longer hang forever when connecting over Wi-Fi (Wi-Fi power saving is off, so the TV always answers).
 - fixed: The phone remote's certificate now matches the TV's current network address, so phones only see the usual one-time warning.
 - fixed: A menu opened on top of another one (like the quick menu over button setup) now always shows on top and gets the remote, instead of opening hidden underneath.

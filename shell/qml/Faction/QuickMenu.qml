@@ -47,8 +47,10 @@ Overlay {
             orientation: ListView.Horizontal; spacing: 14; interactive: false
             model: qm.actions; keyNavigationEnabled: true; focus: true
             delegate: FocusScope {
+                id: qtile
                 width: 160; height: 140
                 focus: ListView.isCurrentItem
+                transform: Press { id: pr; target: qtile }
                 Rectangle { anchors.fill: parent; radius: 28; color: parent.activeFocus ? "white" : Qt.rgba(1, 1, 1, 0.08)
                     scale: parent.activeFocus ? 1.06 : 1; Behavior on scale { NumberAnimation { duration: Theme.fast } } }
                 Column { anchors.centerIn: parent; spacing: 10
@@ -56,8 +58,8 @@ Overlay {
                            dark: parent.parent.activeFocus }
                     Text { text: modelData.label; anchors.horizontalCenter: parent.horizontalCenter
                            color: parent.parent.activeFocus ? "#0b0f1d" : Theme.text; font.family: Theme.font; font.pixelSize: 22; font.weight: Font.DemiBold } }
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; qm.run(modelData.id); e.accepted = true } }
-                MouseArea { anchors.fill: parent; onClicked: qm.run(modelData.id) }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; pr.tap(); qm.run(modelData.id); e.accepted = true } }
+                MouseArea { anchors.fill: parent; onClicked: { pr.tap(); qm.run(modelData.id) } }
             }
         }
     }

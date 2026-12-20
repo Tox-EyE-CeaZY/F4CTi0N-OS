@@ -19,8 +19,10 @@ FocusScope {
         focus: true
         keyNavigationEnabled: true
         delegate: FocusScope {
+            id: srcRow
             width: sources.width; height: 84
             property bool cur: ListView.isCurrentItem
+            transform: Press { id: srcPress; target: srcRow; depth: 0.95 }
             Rectangle {
                 anchors.fill: parent; radius: 20
                 color: parent.activeFocus ? "white" : (Media.volume === modelData.id ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
@@ -37,10 +39,10 @@ FocusScope {
                            color: parent.parent.parent.activeFocus ? "#3a2a00" : Theme.warn } }
             }
             Keys.onPressed: (e) => {
-                if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }
+                if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; srcPress.tap(); Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }
                 else if (Theme.isMenu(e.key) && modelData.removable) { Media.eject(modelData.id); e.accepted = true }
             }
-            MouseArea { anchors.fill: parent; onClicked: Media.query(Media.kind, modelData.id) }
+            MouseArea { anchors.fill: parent; onClicked: { srcPress.tap(); Media.query(Media.kind, modelData.id) } }
         }
         onCurrentIndexChanged: if (activeFocus && model[currentIndex]) Media.query(Media.kind, model[currentIndex].id)
         Keys.onRightPressed: chips.forceActiveFocus()
