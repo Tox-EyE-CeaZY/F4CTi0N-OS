@@ -940,6 +940,8 @@ class Modes(QObject):
             self._rebuild()
             return
 
+        self.shell.launching.emit("Steam")
+
         def done(err):
             if err:
                 self.toast.emit("Couldn't open Steam", err, "warning")
@@ -1221,6 +1223,7 @@ class Shell(QObject):
         self._failed_at[what] = now
         self.toast.emit("That didn't work", _short(err), "warning")
 
+    launching = Signal(str)                  # app name: show "Opening …" until it appears
     gameOverlay = Signal("QVariantList")     # Guide pressed while a game runs -> [{id,label}]
 
     def _on_input(self, comp, member, args):
@@ -1349,7 +1352,7 @@ class Shell(QObject):
         self._launches.started(key, -1)
         self.providers.game_launch({"id": key, "title": name, "kind": "app", "source": "custom",
                                     "exec": list(argv)})
-        self.toast.emit("Opening…", name, "info")
+        self.launching.emit(name)
         return True
 
     @Slot(str, str)
@@ -1362,6 +1365,7 @@ class Shell(QObject):
         pid = _start(["faction-pkg", "run", app_id])
         if pid:
             self._launches.started(f"app:{app_id}", pid)
+            self.launching.emit(name or app_id)
             return
         self.bus.call("Packages", "Launch", app_id,
                       cb=lambda ok, err: (err or ok is False) and self.toast.emit(
@@ -1384,7 +1388,7 @@ class Shell(QObject):
             pid = _start(argv)
             if pid:
                 self._launches.started(f"builtin:{bid}", pid)
-                self.toast.emit("Opening…", name, "info")
+                self.launching.emit(name)
                 return
         self.toast.emit("Not available", f"{item.get('name', bid)} isn't installed", "warning")
 

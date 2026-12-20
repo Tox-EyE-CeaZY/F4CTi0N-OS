@@ -1,0 +1,61 @@
+import QtQuick
+
+// "Opening Steam…" while an app starts. Old hardware takes 10-30 s, and the app can also
+// come up behind the shell; without this the press looked like it did nothing.
+// Hides when the app takes over (shell loses focus), on any key, on a failure toast, or after 45 s.
+Item {
+    id: lo
+    anchors.fill: parent
+    z: 98
+    property string name: ""
+    property bool open: false
+    visible: opacity > 0.01
+    opacity: open ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+
+    function show(n) { name = n; open = true; timeout.restart() }
+    function hide() { open = false; timeout.stop() }
+
+    Timer { id: timeout; interval: 45000; onTriggered: lo.hide() }
+    Connections {
+        target: Shell
+        function onLaunching(n) { lo.show(n) }
+        function onToast(title, body, icon) { if (icon === "warning") lo.hide() }
+    }
+    Connections {
+        target: Qt.application
+        function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive && lo.open) lo.hide() }
+    }
+
+    Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.55) }
+    Column {
+        anchors.centerIn: parent
+        spacing: 28
+        Item {
+            width: 96; height: 96
+            anchors.horizontalCenter: parent.horizontalCenter
+            Rectangle {   // spinner ring with a gap
+                anchors.fill: parent; radius: width / 2
+                color: "transparent"; border.width: 8; border.color: Qt.rgba(1, 1, 1, 0.15)
+            }
+            Rectangle {
+                width: 22; height: 22; radius: 11; color: Theme.accent
+                x: parent.width / 2 - width / 2; y: -3
+                transformOrigin: Item.Center
+            }
+            RotationAnimation on rotation {
+                from: 0; to: 360; duration: 1100; loops: Animation.Infinite; running: lo.visible
+            }
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Opening " + lo.name + "…"
+            color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.Bold
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "This can take a little while on this device"
+            color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.small
+        }
+    }
+}

@@ -25,6 +25,7 @@ PairingOverlay 1.0 PairingOverlay.qml
 QrScreen 1.0 QrScreen.qml
 QuickMenu 1.0 QuickMenu.qml
 Toasts 1.0 Toasts.qml
+LaunchingOverlay 1.0 LaunchingOverlay.qml
 ImageViewer 1.0 ImageViewer.qml
 WhatsNew 1.0 WhatsNew.qml
 GameOverlay 1.0 GameOverlay.qml
