@@ -86,7 +86,7 @@ def main(argv=None) -> int:
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
         "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_,
-        "Sfx": sfx,
+        "Sfx": sfx, "Player": shell.player,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
@@ -153,4 +153,5 @@ def main(argv=None) -> int:
         QTimer.singleShot(args.screenshot_delay, lambda: window.setProperty("screenshotPath", args.screenshot))
         QTimer.singleShot(args.screenshot_delay + 8000, app.quit)
 
+    app.aboutToQuit.connect(shell.player.shutdown)     # music stops with the shell (profile switch)
     return app.exec()
