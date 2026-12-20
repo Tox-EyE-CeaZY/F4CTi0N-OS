@@ -108,7 +108,7 @@ FocusScope {
                 }
                 Text { anchors { top: face.bottom; topMargin: 34; horizontalCenter: parent.horizontalCenter }
                        text: modelData.name; color: tile.cur ? Theme.text : Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.DemiBold }
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { gv.choose(modelData); e.accepted = true } }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; gv.choose(modelData); e.accepted = true } }
                 MouseArea { anchors.fill: parent; onClicked: gv.choose(modelData) }
             }
         }

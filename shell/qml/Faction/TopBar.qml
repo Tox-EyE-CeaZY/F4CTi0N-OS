@@ -107,7 +107,7 @@ FocusScope {
                 }
                 KeyNavigation.left: qrBtn
                 Keys.onDownPressed: bar.enterPage()
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { bar.openProfile(); e.accepted = true } }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; bar.openProfile(); e.accepted = true } }
                 MouseArea { anchors.fill: parent; onClicked: bar.openProfile() }
             }
         }

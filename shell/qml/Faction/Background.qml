@@ -81,7 +81,7 @@ Item {
                     color: layerRep.layerIndex === 1 ? Qt.lighter(bg.accent, 1.6) : "#cfe3ff"
                     opacity: 0.25 + 0.5 * Math.abs(Math.sin(fx * 9 + wave.phase + layerRep.layerIndex))
                     x: fx * wave.width
-                    y: wave.height / 2 + Math.sin(fx * 7.5 + wave.phase * (1 + layerRep.layerIndex * 0.3) + layerRep.layerIndex) * (40 + layerRep.layerIndex * 22)
+                    y: wave.height / 2 + Math.sin(fx * 7.5 + wave.phase * (1 + layerRep.layerIndex) + layerRep.layerIndex) * (40 + layerRep.layerIndex * 22)
                 }
             }
         }

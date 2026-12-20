@@ -37,7 +37,7 @@ FocusScope {
                            color: parent.parent.parent.activeFocus ? "#3a2a00" : Theme.warn } }
             }
             Keys.onPressed: (e) => {
-                if (Theme.isSelect(e.key)) { Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }
+                if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }
                 else if (Theme.isMenu(e.key) && modelData.removable) { Media.eject(modelData.id); e.accepted = true }
             }
             MouseArea { anchors.fill: parent; onClicked: Media.query(Media.kind, modelData.id) }

@@ -137,9 +137,26 @@ FocusScope {
                color: Theme.textDim; font.family: Theme.font; font.pixelSize: 22 }
     }
 
+    // Select opens on release; holding it opens the menu (pin/move/uninstall). Auto-repeat
+    // while held is swallowed: it used to launch the app over and over and stall the TV.
+    Timer { id: holdTimer; interval: 650; onTriggered: { c._held = true; c.menuRequested(c.item) } }
+    property bool _held: false
+    property bool _down: false
+    onActiveFocusChanged: if (!activeFocus) { holdTimer.stop(); _down = false }
     Keys.onPressed: (e) => {
-        if (Theme.isSelect(e.key)) { c.activated(c.item); e.accepted = true }
-        else if (Theme.isMenu(e.key)) { c.menuRequested(c.item); e.accepted = true }
+        if (Theme.isSelect(e.key)) {
+            e.accepted = true
+            if (e.isAutoRepeat || c._down) return
+            c._down = true; c._held = false; holdTimer.restart()
+        }
+        else if (Theme.isMenu(e.key)) { if (!e.isAutoRepeat) c.menuRequested(c.item); e.accepted = true }
+    }
+    Keys.onReleased: (e) => {
+        if (!Theme.isSelect(e.key) || e.isAutoRepeat) return
+        e.accepted = true
+        if (!c._down) return
+        c._down = false; holdTimer.stop()
+        if (!c._held) c.activated(c.item)
     }
     MouseArea {
         anchors.fill: tile
