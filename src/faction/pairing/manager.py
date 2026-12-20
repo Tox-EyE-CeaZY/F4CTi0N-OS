@@ -111,7 +111,17 @@ class PairingManager:
         self.bt_ok = ok
         if ok and self.state == SEEKING:
             asyncio.ensure_future(self._start_scan())
+        elif ok:
+            # Paired remotes can only reconnect to a powered adapter. Don't rely on BlueZ's
+            # AutoEnable (or the desktop's applet remembering "off"): a TV box keeps BT on.
+            asyncio.ensure_future(self._power_on())
         self._emit()
+
+    async def _power_on(self) -> None:
+        try:
+            await self.bt.power_on(pairable=False)
+        except Exception as e:
+            log.warning("power on failed: %s", e)
 
     def _on_removed(self, path: str) -> None:
         if self.candidates.pop(path, None):
@@ -217,20 +227,16 @@ class PairingManager:
         try:
             await self.bt.pair(path)
         except Exception as e:  # BluezError or transport error
-            reason = getattr(e, "name", "") or str(e)
-            log.warning("pair %s (%s) failed: %s", name, address, e)
-            self.blocked[path] = self.clock() + FAIL_BLOCK_S
-            await self.bt.remove(path)   # clear half-made bonds (DS4 etc. need this)
-            self.candidates.pop(path, None)
-            self.pairing_path = None
-            self.on_failed(address, reason)
-            if prev == SEEKING or self.reason:
-                self.state = SEEKING
-                self._emit()
-                await self._start_scan()
+            if getattr(e, "bonded", False):
+                # The bond and trust are in place; only the first connect failed. Removing the
+                # device here would throw the pairing away and leave the remote blinking for a
+                # host that forgot it. It reconnects by itself on its next key press.
+                log.warning("paired %s (%s) but first connect failed: %s", name, address, e)
             else:
-                self._set_state(IDLE)
-            return False
+                return await self._pair_failed(path, address, name, prev, e)
+        if self.bt.devices.get(path, {}).get("Bonded") is False:
+            log.warning("%s (%s) paired without bonding: it will be forgotten on reboot",
+                        name, address)
         log.info("paired %s %s (%s)", kind, name, address)
         self.pairing_path = None
         self.candidates.pop(path, None)
@@ -242,6 +248,23 @@ class PairingManager:
             await self.stop_seeking(dismissed=False)
         self.on_paired(address, name, kind)
         return True
+
+    async def _pair_failed(self, path: str, address: str, name: str, prev: str,
+                           e: Exception) -> bool:
+        reason = getattr(e, "name", "") or str(e)
+        log.warning("pair %s (%s) failed: %s", name, address, e)
+        self.blocked[path] = self.clock() + FAIL_BLOCK_S
+        await self.bt.remove(path)   # clear half-made bonds (DS4 etc. need this)
+        self.candidates.pop(path, None)
+        self.pairing_path = None
+        self.on_failed(address, reason)
+        if prev == SEEKING or self.reason:
+            self.state = SEEKING
+            self._emit()
+            await self._start_scan()
+        else:
+            self._set_state(IDLE)
+        return False
 
     async def forget(self, address: str) -> None:
         path = self._path_for(address)

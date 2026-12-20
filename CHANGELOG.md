@@ -12,3 +12,4 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 - improved: The automatic installer warns that copying the system from USB can take 20-40+ minutes with no visible progress.
 - fixed: The automatic installer no longer stops at "Root password" and "User creation"; your first profile is still made in first-time setup.
 - new: First F4CTi0N OS preview: TV home, profiles, remotes and controllers, phone remote, Jellyfin, USB media, browser, add-ons.
+- fixed: A remote whose first connection hiccuped after pairing is no longer forgotten, and Bluetooth stays on at boot so paired remotes reconnect.
