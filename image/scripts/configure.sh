@@ -64,5 +64,15 @@ mkdir -p "$site"
 echo /usr/lib/faction/python > "$site/faction.pth"
 python3 -m compileall -q /usr/lib/faction/python /usr/share/faction/shell || true
 
+# The greeter runs confined (xdm_t) and must read/clear /run/faction/switch-to; a plain
+# var_run_t label there is denied. Label the directory as the display manager's runtime dir.
+FC='/run/faction(/.*)?'
+if ! semanage fcontext -a -t xdm_var_run_t "$FC" 2>/dev/null; then
+  echo "$FC    system_u:object_r:xdm_var_run_t:s0" >> /etc/selinux/targeted/contexts/files/file_contexts.local
+fi
+if command -v matchpathcon >/dev/null; then
+  matchpathcon /run/faction/switch-to | grep -q xdm_var_run_t || { echo "ERROR: /run/faction label not applied" >&2; exit 1; }
+fi
+
 # Phone remote on the LAN
 firewall-offline-cmd --add-service=faction-remote || true

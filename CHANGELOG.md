@@ -5,6 +5,9 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 
 ## Unreleased
 - new: The Input menu has Terminal (a text console) and Claude Code (Remote Control, installed on first use). Press Input on any console to get back to the TV.
+- new: "Set up all buttons" walks through every remote button in one go: press each one when asked, hold it to make it a long press, or tap one you already set to skip.
+- new: Hold a button for about a second while programming it to use it only when held; its normal press stays the same.
+- fixed: After programming a button, the button list stays where you were instead of jumping back to the top.
 - improved: The automatic installer warns that copying the system from USB can take 20-40+ minutes with no visible progress.
 - fixed: The automatic installer no longer stops at "Root password" and "User creation"; your first profile is still made in first-time setup.
 - new: First F4CTi0N OS preview: TV home, profiles, remotes and controllers, phone remote, Jellyfin, USB media, browser, add-ons.

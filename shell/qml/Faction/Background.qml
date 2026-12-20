@@ -8,6 +8,14 @@ Item {
     property color accent: Theme.accent
     property color tintArt: "transparent"      // hero art color bleeds in
     property bool animate: Theme.ambient && visible
+    // Ambient motion is stepped at a low rate: it is slow anyway, and running it at vsync kept a
+    // full CPU core busy on old hardware (2015 MacBook: ~1.25 cores with the TV idle).
+    property int fps: 12
+    property real t: 0                         // ms of ambient time
+    Timer {
+        interval: Math.round(1000 / bg.fps); repeat: true; running: bg.animate
+        onTriggered: bg.t += interval
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -37,18 +45,12 @@ Item {
             }
             PathAngleArc { centerX: blob.r; centerY: blob.r; radiusX: blob.r; radiusY: blob.r; startAngle: 0; sweepAngle: 360 }
         }
-        transform: Translate { id: tr }
-        SequentialAnimation {
-            running: bg.animate; loops: Animation.Infinite
-            ParallelAnimation {
-                NumberAnimation { target: tr; property: "x"; to: blob.drift; duration: blob.period; easing.type: Easing.InOutSine }
-                NumberAnimation { target: tr; property: "y"; to: -blob.drift * 0.6; duration: blob.period; easing.type: Easing.InOutSine }
-            }
-            ParallelAnimation {
-                NumberAnimation { target: tr; property: "x"; to: -blob.drift * 0.7; duration: blob.period; easing.type: Easing.InOutSine }
-                NumberAnimation { target: tr; property: "y"; to: blob.drift * 0.5; duration: blob.period; easing.type: Easing.InOutSine }
-            }
+        // Drift follows bg.t (stepped at bg.fps) instead of vsync animations.
+        transform: Translate {
+            x: blob.drift * Math.sin(bg.t * 2 * Math.PI / blob.period)
+            y: blob.drift * 0.6 * Math.cos(bg.t * 2 * Math.PI / blob.period * 0.8)
         }
+        Behavior on opacity { NumberAnimation { duration: Theme.slow } }
     }
 
     Blob { x: -300; y: -420; r: 760; c: bg.accent; period: 31000 }
@@ -65,22 +67,21 @@ Item {
         id: wave
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 140 }
         height: 220
-        property real phase: 0
+        readonly property real phase: (bg.t % 14000) / 14000 * Math.PI * 2
         opacity: 0.55
-        NumberAnimation on phase { from: 0; to: Math.PI * 2; duration: 14000; loops: Animation.Infinite; running: bg.animate }
         Repeater {
-            model: Theme.lite ? 0 : 3
+            model: Theme.lite ? 0 : 2
             delegate: Repeater {
                 id: layerRep
                 property int layerIndex: index
-                model: 54
+                model: 40
                 delegate: Rectangle {
-                    property real fx: index / 53
+                    property real fx: index / 39
                     width: 4 + layerRep.layerIndex; height: width; radius: width / 2
                     color: layerRep.layerIndex === 1 ? Qt.lighter(bg.accent, 1.6) : "#cfe3ff"
                     opacity: 0.25 + 0.5 * Math.abs(Math.sin(fx * 9 + wave.phase + layerRep.layerIndex))
                     x: fx * wave.width
-                    y: wave.height / 2 + Math.sin(fx * 7.5 + wave.phase * (1 + layerRep.layerIndex * 0.3) + layerRep.layerIndex) * (40 + layerRep.layerIndex * 22)
+                    y: wave.height / 2 + Math.sin(fx * 7.5 + wave.phase * (1 + layerRep.layerIndex) + layerRep.layerIndex) * (40 + layerRep.layerIndex * 22)
                 }
             }
         }

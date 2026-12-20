@@ -59,13 +59,32 @@ Item {
                 color: "white"; font.family: Theme.font; font.pixelSize: Math.max(26, Math.min(44, f.height * 0.16)); font.weight: Font.Bold
             }
         }
+        // A square picture (an app icon, e.g. Steam or Lutris) cropped to fill a poster or
+        // banner looks blown up and blocky. Show it as a centered icon on the tile instead.
+        readonly property real imgAspect: img.implicitHeight > 0 ? img.implicitWidth / img.implicitHeight : 0
+        readonly property bool iconLike: img.status === Image.Ready && imgAspect > 0.8 && imgAspect < 1.25
+                                         && Math.abs(f.width / Math.max(1, f.height) - 1) > 0.25
+        Text {
+            visible: content.iconLike && f.label !== ""
+            anchors { horizontalCenter: parent.horizontalCenter; top: img.bottom; topMargin: 18 }
+            width: f.width - 40
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
+            text: f.label
+            color: "white"; font.family: Theme.font; font.pixelSize: Math.max(24, Math.min(36, f.height * 0.09)); font.weight: Font.Bold
+        }
         Image {
             id: img
-            anchors.fill: parent
+            readonly property real iconSize: Math.min(f.width, f.height) * 0.5
+            x: content.iconLike ? (f.width - iconSize) / 2 : 0
+            y: content.iconLike ? f.height * 0.42 - iconSize / 2 : 0
+            width: content.iconLike ? iconSize : f.width
+            height: content.iconLike ? iconSize : f.height
             source: f.url(f.source)
-            fillMode: f.fillMode ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+            fillMode: content.iconLike ? Image.PreserveAspectFit
+                                       : (f.fillMode ? Image.PreserveAspectCrop : Image.PreserveAspectFit)
             asynchronous: true
-            sourceSize.width: Math.max(1, f.width * 1.25)
+            sourceSize.width: Math.max(1, Math.max(f.width, f.height) * 1.25)
             opacity: status === Image.Ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.normal } }
         }

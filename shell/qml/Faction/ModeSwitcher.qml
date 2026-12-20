@@ -54,7 +54,7 @@ Overlay {
                        text: modelData.enabled ? (modelData.current ? "Current · " + modelData.sub : modelData.sub) : modelData.reason
                        color: tile.activeFocus && modelData.enabled ? "#3a4158" : (modelData.enabled ? Theme.textDim : Theme.warn)
                        font.family: Theme.font; font.pixelSize: Theme.small }
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { ms.choose(modelData); e.accepted = true } }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; ms.choose(modelData); e.accepted = true } }
                 MouseArea { anchors.fill: parent; onClicked: { row.currentIndex = index; ms.choose(modelData) } }
             }
         }

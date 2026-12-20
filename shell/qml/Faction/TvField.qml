@@ -29,7 +29,7 @@ FocusScope {
         function onDone(token, text, ok) { if (token === f.token && ok) { f.text = text; f.accepted(text) } }
     }
     Keys.onPressed: (e) => {
-        if (Theme.isSelect(e.key)) { f.edit(); e.accepted = true }
+        if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; f.edit(); e.accepted = true }
         else if (e.text && e.text.length === 1 && e.text.charCodeAt(0) >= 32) { Osk.request(f.hint, f.text + e.text, f.token, f.mode); e.accepted = true }
     }
     MouseArea { anchors.fill: parent; onClicked: { f.forceActiveFocus(); f.edit() } }

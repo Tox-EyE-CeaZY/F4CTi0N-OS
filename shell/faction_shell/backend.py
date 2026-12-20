@@ -25,10 +25,58 @@ def _prop(typ, attr, sig):
 
 
 def _run(argv: list[str]) -> bool:
+    return bool(_start(argv))
+
+
+def _start(argv: list[str]) -> int:
+    """Start detached; returns the pid (0 = not started)."""
     exe = shutil.which(argv[0])
     if not exe:
+        return 0
+    ok, pid = QProcess.startDetached(exe, argv[1:])
+    return (pid or -1) if ok else 0
+
+
+def _short(err: str) -> str:
+    """D-Bus errors read 'org.freedesktop.DBus.Error.X: detail'; people need only the detail."""
+    err = (err or "").strip()
+    if ": " in err and err.split(": ", 1)[0].count(".") >= 2:
+        err = err.split(": ", 1)[1] or err
+    return err[:120]
+
+
+def _alive(pid: int) -> bool:
+    if pid <= 0:
         return False
-    return QProcess.startDetached(exe, argv[1:])[0]
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:   # a detached child that exited can linger as a zombie until reaped
+        return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+class Launches:
+    """Ignore repeat presses while an app is still starting. Old hardware takes 10-20 s to show
+    Chromium; every extra press used to start another copy and slowed the TV to a crawl."""
+    STARTING_S = 25.0
+
+    def __init__(self, clock=time.monotonic, alive=_alive):
+        self._clock, self._alive, self._started = clock, alive, {}
+
+    def busy(self, key: str) -> bool:
+        pid, at = self._started.get(key, (0, -1e9))
+        if self._clock() - at < self.STARTING_S and (pid == -1 or self._alive(pid)):
+            return True
+        self._started.pop(key, None)
+        return False
+
+    def started(self, key: str, pid: int) -> None:
+        self._started[key] = (pid, self._clock())
 
 
 # --------------------------------------------------------------------------- Settings
@@ -60,7 +108,7 @@ class Settings(QObject):
 BUILTINS = [
     {"id": "faction.browser", "name": "Browser", "icon": "browser", "color": "#3d7bff",
      "action": {"type": "builtin", "id": "browser"}},
-    {"id": "faction.youtube", "name": "YouTube", "icon": "play", "color": "#ff3b3b",
+    {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
@@ -308,6 +356,24 @@ _PAD = {"BTN_SOUTH": "A", "BTN_EAST": "B", "BTN_WEST": "X", "BTN_NORTH": "Y", "B
         "BTN_THUMBR": "Right stick click"}
 
 
+def parse_learned_code(code: str) -> tuple[str, bool]:
+    """Learned reports a long-press binding as "hold:<code>"."""
+    code = str(code or "")
+    return (code[5:], True) if code.startswith("hold:") else (code, False)
+
+
+# Setup sweep ("Set up all buttons"): the functions a remote is walked through, in this order.
+SWEEP_ORDER = ("up", "down", "left", "right", "select", "back", "home", "menu", "play_pause",
+               "vol_up", "vol_down", "mute", "next", "prev", "search", "keyboard", "power",
+               "mode_switch", "quick_menu")
+
+
+def sweep_steps(rows) -> list:
+    """Remap rows -> [{action,label}] for the sweep, in SWEEP_ORDER, skipping what isn't offered."""
+    by = {r.get("action"): r for r in rows or []}
+    return [{"action": a, "label": by[a].get("label", a)} for a in SWEEP_ORDER if a in by]
+
+
 def _pretty_code(code: str) -> str:
     if code in _PAD:
         return _PAD[code]
@@ -339,6 +405,8 @@ class Devices(QObject):
     passkeyChanged = Signal()
     remapChanged = Signal()
     unbound = Signal(str, str, str)       # device_id, code, device name
+    learned = Signal(str, str, str, bool)  # action, device_id, code, hold (long press)
+    learnSkipped = Signal(str, str, str)   # action, device_id, code (setup sweep)
     devices = _prop("QVariantList", "_devices", devicesChanged)
     passkey = _prop("QVariantMap", "_passkey", passkeyChanged)
     pairing = _prop("QVariantMap", "_pairing", pairingChanged)
@@ -349,15 +417,19 @@ class Devices(QObject):
     @Slot(str)
     def loadRemap(self, device_id):
         """Build {device, name, rows:[{action,label,buttons}]} for the remap screen."""
-        st = {"device": device_id, "name": self._name_of(device_id), "rows": [], "loading": True}
+        # same device (refresh after a button was learned): keep the rows on screen until the new
+        # ones arrive, so the list doesn't empty out and lose its place
+        rows = self._remap.get("rows", []) if self._remap.get("device") == device_id else []
+        st = {"device": device_id, "name": self._name_of(device_id), "rows": rows, "loading": True}
         self._remap = st
         self.remapChanged.emit()
         box = {}
 
         def have():
             if "cat" in box and "bind" in box:
+                rows = build_remap_rows(box["cat"], box["bind"], self._app_actions())
                 self._remap = {"device": device_id, "name": st["name"], "loading": False,
-                               "rows": build_remap_rows(box["cat"], box["bind"], self._app_actions())}
+                               "rows": rows, "sweep": sweep_steps(rows)}
                 self.remapChanged.emit()
         self.bus.call_json("Input", "ListActions", cb=lambda r, e: (box.update(cat=r or []), have()), default=[])
         self.bus.call_json("Input", "Bindings", device_id, cb=lambda r, e: (box.update(bind=r or {}), have()), default={})
@@ -412,13 +484,22 @@ class Devices(QObject):
 
     @Slot(str, str)
     def startLearn(self, action, device_id):
-        self._learn = {"active": True, "action": action, "device": device_id, "code": ""}
+        self._learn = {"active": True, "action": action, "device": device_id, "code": "", "hold": False}
         self.learnChanged.emit()
         self.bus.call("Input", "StartLearn", action, device_id or "")
 
+    @Slot(str, str, "QVariantList")
+    def startSweepLearn(self, action, device_id, skip_codes):
+        """One step of "Set up all buttons": like startLearn, but a tap on a button set earlier in
+        the sweep skips this function (LearnSkipped) instead of moving that button."""
+        self._learn = {"active": True, "action": action, "device": device_id, "code": "", "hold": False}
+        self.learnChanged.emit()
+        self.bus.call("Input", "StartLearnSkipping", action, device_id or "",
+                      json.dumps([str(c) for c in (skip_codes or [])]))
+
     @Slot()
     def cancelLearn(self):
-        self._learn = {"active": False, "action": "", "device": "", "code": ""}
+        self._learn = {"active": False, "action": "", "device": "", "code": "", "hold": False}
         self.learnChanged.emit()
         self.bus.call("Input", "CancelLearn")
 
@@ -444,10 +525,16 @@ class Devices(QObject):
                 except (ValueError, IndexError):
                     self.refresh()
             elif member == "Learned":
-                self._learn = {"active": False, "action": args[0], "device": args[1], "code": args[2]}
+                code, hold = parse_learned_code(args[2])
+                self._learn = {"active": False, "action": args[0], "device": args[1], "code": code, "hold": hold}
                 self.learnChanged.emit()
+                self.learned.emit(args[0], args[1], code, hold)
                 if self._remap.get("device"):
                     self.loadRemap(self._remap["device"])
+            elif member == "LearnSkipped" and len(args) >= 3:
+                self._learn = {"active": False, "action": args[0], "device": args[1], "code": "", "hold": False}
+                self.learnChanged.emit()
+                self.learnSkipped.emit(args[0], args[1], args[2])
             elif member == "Unbound" and len(args) >= 2:
                 self.unbound.emit(args[0], args[1], self._name_of(args[0]))
             elif member == "NoInputDevices":
@@ -691,7 +778,13 @@ class Updates(QObject):
 
     @Slot()
     def checkNow(self):
-        self.bus.call("Updater", "CheckNow", cb=lambda r, e: self.refresh())
+        self.toast.emit("Checking for updates…", "", "refresh")
+
+        def done(_r, err):
+            if err:
+                self.toast.emit("Couldn't check for updates", _short(err), "warning")
+            self.refresh()
+        self.bus.call("Updater", "CheckNow", cb=done)
 
     @Slot()
     def rebootToApply(self):
@@ -905,6 +998,8 @@ class Modes(QObject):
             self._current = "steam"
             self._rebuild()
             return
+
+        self.shell.launching.emit("Steam")
 
         def done(err):
             if err:
@@ -1145,6 +1240,7 @@ class Shell(QObject):
         self.bus, self._tier, self._mock = bus, tier, use_mock
         self._greeter, self._safe = greeter, safe_mode
         self.providers = providers
+        self._launches = Launches()
         self.settings = Settings(self)
         self.apps = Apps(bus, tier, pins_file if pins_file is not None else (paths.PINS if paths else None), self)
         self.media = Media(bus, self)
@@ -1175,7 +1271,18 @@ class Shell(QObject):
         self.profiles.toast.connect(self.toast)
         self.changelog = Changelog(self.settings, use_mock, parent=self)
         bus.factionSignal.connect(self._on_input)
+        self._failed_at = {}
+        if hasattr(bus, "callFailed"):
+            bus.callFailed.connect(self._call_failed)
 
+    def _call_failed(self, what, err):
+        now = time.monotonic()
+        if now - self._failed_at.get(what, -1e9) < 30:
+            return
+        self._failed_at[what] = now
+        self.toast.emit("That didn't work", _short(err), "warning")
+
+    launching = Signal(str)                  # app name: show "Opening …" until it appears
     gameOverlay = Signal("QVariantList")     # Guide pressed while a game runs -> [{id,label}]
 
     def _on_input(self, comp, member, args):
@@ -1286,10 +1393,38 @@ class Shell(QObject):
         else:
             log.info("no launcher for %s", item)
 
+    def _opening(self, key, name) -> bool:
+        if self._launches.busy(key):
+            self.toast.emit("Opening…", f"{name} is starting, give it a moment", "info")
+            return True
+        return False
+
+    def _via_gamescope(self, key, name, argv) -> bool:
+        """Under gamescope only the focused, tagged app is shown. Launch through faction.games so
+        its windows get tagged and focused (Guide button still brings the shell back)."""
+        env = os.environ
+        if self._mock or not (env.get("GAMESCOPE_WAYLAND_DISPLAY")
+                              or env.get("XDG_CURRENT_DESKTOP", "").lower() == "gamescope"):
+            return False
+        if not shutil.which(argv[0]):
+            return False
+        self._launches.started(key, -1)
+        self.providers.game_launch({"id": key, "title": name, "kind": "app", "source": "custom",
+                                    "exec": list(argv)})
+        self.launching.emit(name)
+        return True
+
     @Slot(str, str)
     def launchApp(self, app_id, name=""):
         """Apps run in this profile's session (docs/USERS.md §4): `faction-pkg run <id>`."""
-        if _run(["faction-pkg", "run", app_id]):
+        if self._opening(f"app:{app_id}", name or app_id):
+            return
+        if self._via_gamescope(f"app:{app_id}", name or app_id, ["faction-pkg", "run", app_id]):
+            return
+        pid = _start(["faction-pkg", "run", app_id])
+        if pid:
+            self._launches.started(f"app:{app_id}", pid)
+            self.launching.emit(name or app_id)
             return
         self.bus.call("Packages", "Launch", app_id,
                       cb=lambda ok, err: (err or ok is False) and self.toast.emit(
@@ -1303,8 +1438,16 @@ class Shell(QObject):
             "steam": [["steam", "-gamepadui"]],
             "waydroid": [["waydroid", "show-full-ui"]],
         }.get(bid, [])
+        name = item.get("name", bid)
+        if cmds and self._opening(f"builtin:{bid}", name):
+            return
         for argv in cmds:
-            if _run(argv):
+            if self._via_gamescope(f"builtin:{bid}", name, argv):
+                return
+            pid = _start(argv)
+            if pid:
+                self._launches.started(f"builtin:{bid}", pid)
+                self.launching.emit(name)
                 return
         self.toast.emit("Not available", f"{item.get('name', bid)} isn't installed", "warning")
 

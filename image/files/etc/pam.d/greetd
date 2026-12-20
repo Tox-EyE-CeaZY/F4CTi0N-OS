@@ -1,10 +1,19 @@
 #%PAM-1.0
 # Profiles have no passwords. A profile with an Xbox-style passkey must answer it.
+# pam_permit gives the stack a success for pam_setcred: pam_exec ignores setcred, and a stack
+# where every module ignores it ends in PERM_DENIED, so no one could sign in.
+auth       required     pam_permit.so
 auth       [success=done default=ignore]  pam_exec.so quiet /usr/libexec/faction/pin-check --required
 auth       required     pam_exec.so quiet expose_authtok /usr/libexec/faction/pin-check
 account    required     pam_nologin.so
 account    include      system-auth
 password   include      system-auth
+# Same as Fedora's greetd: drop the greeter's xdm_t context and start the profile's session
+# in its own SELinux user context. Without these the TV session ran as xdm_t, which blocked
+# Chromium's sandbox (sys_chroot) and Steam.
+session    required     pam_selinux.so close
+session    required     pam_loginuid.so
+session    required     pam_selinux.so open
 session    optional     pam_keyinit.so force revoke
 session    include      system-auth
 session    required     pam_systemd.so

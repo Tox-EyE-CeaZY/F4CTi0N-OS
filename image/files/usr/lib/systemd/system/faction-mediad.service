@@ -10,6 +10,9 @@ Type=dbus
 BusName=org.faction.Media
 User=faction
 Group=faction
+# Device services have no login session, so no /run/user/<uid>: give them their own.
+RuntimeDirectory=faction-mediad
+Environment=XDG_RUNTIME_DIR=/run/faction-mediad
 SupplementaryGroups=disk
 ExecStart=/usr/bin/faction-mediad
 Restart=on-failure

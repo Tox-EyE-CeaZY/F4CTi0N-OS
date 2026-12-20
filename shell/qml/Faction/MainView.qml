@@ -93,6 +93,7 @@ FocusScope {
                     Keys.onPressed: (e) => {
                         if (!Theme.isSelect(e.key)) return
                         e.accepted = true
+                        if (e.isAutoRepeat) return
                         who.hide()
                         if (!modelData.user) return
                         Profiles.link(modelData.user, who.device)

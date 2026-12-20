@@ -17,7 +17,7 @@ FocusScope {
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 30; preferredHighlightEnd: height - 420
-        delegate: Item {
+        delegate: FocusScope {   // FocusScope: the Card inside must get the key focus (Select, highlight)
             width: grid.cellWidth; height: grid.cellHeight
             Card { x: 10; y: 14; item: modelData; style: "poster"; focus: true
                    onActivated: (it) => Shell.launch(it); onMenuRequested: (it) => page.menuFor(it) }

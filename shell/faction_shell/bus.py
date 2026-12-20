@@ -80,6 +80,7 @@ class Bus(QObject):
 
     factionSignal = Signal(str, str, list)          # (component, member, args) real or mocked
     availabilityChanged = Signal(str, bool)       # (component, up)
+    callFailed = Signal(str, str)                 # (comp.member, error) for calls nobody waits on
     systemSignal = Signal(str, str, str, list)    # (path, interface, member, args) non-faction system signals
     _reply = Signal(int, object, str)
     _sig = Signal(str, str, list)
@@ -91,6 +92,7 @@ class Bus(QObject):
         self.mock_enabled = mock
         self.available: set[str] = set()
         self._callbacks: dict[int, Callable] = {}
+        self._unwatched: dict[int, str] = {}
         self._ids = itertools.count(1)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._buses: dict[str, Any] = {}
@@ -202,7 +204,7 @@ class Bus(QObject):
     # ---------- calls ----------
     def call(self, comp: str, member: str, *args, cb: Callable[[Any, str], None] | None = None):
         """Call org.faction.<comp>.<member>(*args) on the right bus. cb(result, error) runs on the Qt thread."""
-        token = self._register(cb)
+        token = self._register(cb, f"{comp}.{member}")
         bus = self._buses.get(bus_kind(comp))
         if comp in self.available and bus is not None:
             name = PREFIX + comp
@@ -263,10 +265,12 @@ class Bus(QObject):
         asyncio.run_coroutine_threadsafe(run(), self._loop)
         return token
 
-    def _register(self, cb):
+    def _register(self, cb, label=""):
         token = next(self._ids)
         if cb:
             self._callbacks[token] = cb
+        elif label:
+            self._unwatched[token] = label
         return token
 
     async def _send(self, token, bus, msg):
@@ -283,6 +287,10 @@ class Bus(QObject):
     @Slot(int, object, str)
     def _on_reply(self, token, res, err):
         cb = self._callbacks.pop(token, None)
+        label = self._unwatched.pop(token, "")
+        if label and err:   # fire-and-forget button actions used to fail with no sign at all
+            log.warning("%s failed: %s", label, err)
+            self.callFailed.emit(label, err)
         if cb:
             try:
                 cb(res, err)

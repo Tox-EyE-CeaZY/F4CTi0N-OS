@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import threading
 import time
 import zlib
 from typing import Callable
@@ -39,8 +40,9 @@ def appid_for(entry: dict) -> int:
 class Session:
     """One per shell process. launch() → back_to_home() ⇄ resume() → quit()."""
 
-    def __init__(self, runner: Runner = _run, env: dict | None = None):
+    def __init__(self, runner: Runner = _run, env: dict | None = None, watch: bool = True):
         self._run = runner
+        self._watch = watch
         self.env = os.environ if env is None else env
         self.entry: dict | None = None
         self.proc: subprocess.Popen | None = None
@@ -110,6 +112,20 @@ class Session:
     def started(self, entry: dict, proc: subprocess.Popen) -> None:
         self.entry, self.proc, self.appid, self.in_game = entry, proc, appid_for(entry), True
         self.set_focus([self.appid, SHELL_APPID])
+        if self._watch and self.available() and entry.get("source") != "steam":
+            threading.Thread(target=self.watch_windows, args=(proc,), daemon=True).start()
+
+    def watch_windows(self, proc, tries: int = 90, sleep: Callable[[float], None] = time.sleep) -> bool:
+        """New windows carry no STEAM_GAME tag, so gamescope keeps showing the shell and the app
+        looks like it never opened. Tag them as they appear (slow apps take 10-30 s), then focus."""
+        for _ in range(tries):
+            if self.proc is not proc or not self.in_game:
+                return False
+            if self.tag_game_windows():
+                self.set_focus([self.appid, SHELL_APPID])
+                return True
+            sleep(1.0)
+        return False
 
     def running(self) -> dict | None:
         if self.proc is None:

@@ -2,7 +2,10 @@
 
 Beyond IPC.md (additive): signal Button(button, device_id) for gamepads (a b x y lb rb up down
 left right guide start select; press only, emitted in every mode). Methods InjectKey(s)->b, InjectClick(s)/InjectButton(s) (left|right|middle), InjectScroll(ii), Mode()->s,
-ReloadProfiles(), ListActions()->s, Bindings(device_id)->s. Action strings may also be "swipe:<dir>" and "launch:<app id>".
+ReloadProfiles(), ListActions()->s, Bindings(device_id)->s,
+StartLearnSkipping(action, device_id, skip_codes_json)->b + signal LearnSkipped(action, device_id, code)
+for the one-sweep button setup. In learn mode a button held >= 0.8 s is bound as a long press
+only; Learned then reports its code as "hold:<code>". Action strings may also be "swipe:<dir>" and "launch:<app id>".
 Every Action carries the stable device_id, so the greeter can sign in the profile linked to the
 controller whose Guide button was pressed (USERS.md §3).
 """
@@ -36,6 +39,16 @@ class InputInterface(ServiceInterface):
     @method()
     def StartLearn(self, action: "s", device_id: "s") -> "b":
         return self.core.start_learn(action, device_id)
+
+    @method()
+    def StartLearnSkipping(self, action: "s", device_id: "s", skip_codes_json: "s") -> "b":
+        """StartLearn for the setup sweep: a tap on a button in skip_codes_json (JSON list of
+        codes as Learned reports them) binds nothing and signals LearnSkipped."""
+        try:
+            codes = [str(c) for c in json.loads(skip_codes_json or "[]")]
+        except (ValueError, TypeError):
+            codes = []
+        return self.core.start_learn(action, device_id, codes)
 
     @method()
     def CancelLearn(self):
@@ -114,6 +127,10 @@ class InputInterface(ServiceInterface):
 
     @signal()
     def Learned(self, action, device_id, code) -> "sss":
+        return [action, device_id, code]
+
+    @signal()
+    def LearnSkipped(self, action, device_id, code) -> "sss":
         return [action, device_id, code]
 
     @signal()
