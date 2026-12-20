@@ -210,6 +210,30 @@ def test_unbound_button_raises_signal_and_catalog(store):
     assert {"mode_switch", "switch:steam", "switch:desktop", "switch:tv", "select", "mute", "none"} <= names
 
 
+def test_input_button_on_text_console_returns_to_tv(store):
+    """On tty2.. the shell isn't visible: Input/quick menu send console_return, not mode_switch."""
+    sigs = []
+    on_tty = [True]
+    core = InputCore(RecordingEmitter(), store, signal=lambda *a: sigs.append(a), clock=lambda: 0.0,
+                     on_text_vt=lambda: on_tty[0])
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_TV", 1) + fakes.key("KEY_TV", 0))
+    acts = [s[1] for s in sigs if s[0] == "Action"]
+    assert acts == ["console_return"]
+    on_tty[0] = False                                   # back on the TV: the switcher again
+    feed(core, onn, fakes.key("KEY_TV", 1) + fakes.key("KEY_TV", 0))
+    assert [s[1] for s in sigs if s[0] == "Action"][-1] == "mode_switch"
+
+
+def test_text_vt_check_failure_keeps_mode_switch(store):
+    sigs = []
+    core = InputCore(RecordingEmitter(), store, signal=lambda *a: sigs.append(a), clock=lambda: 0.0,
+                     on_text_vt=lambda: 1 / 0)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_TV", 1) + fakes.key("KEY_TV", 0))
+    assert ("Action", "mode_switch", onn.id) in sigs
+
+
 def _clocked(store):
     t = [0.0]
     sigs = []

@@ -9,6 +9,7 @@ import time
 from typing import Any, Callable, Protocol
 
 from faction.common.actions import ACTIONS, PROFILES
+from faction.common import vt
 from . import classify as cls
 from .emitter import NAMED_KEYS, Emitter
 from .events import Button, Click, DeviceInfo, Ev, Key, Learnable, Pointer, Scroll, Swipe
@@ -23,6 +24,9 @@ log = logging.getLogger(__name__)
 SYSTEM_ACTIONS = ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu", "none")
 SIGNAL_ONLY_PREFIXES = ("launch:", "switch:")
 SIGNAL_ONLY = {"mode_switch", "quick_menu"}
+# On a text console (tty2.., Claude Remote Control on tty8) the shell isn't on screen, so these
+# buttons send "console_return" instead; faction-system switches back to the TV's VT.
+CONSOLE_RETURN_FROM = {"mode_switch", "quick_menu", "switch:tv"}
 
 
 def valid_action(action: str) -> bool:
@@ -83,8 +87,10 @@ class InputCore:
     def __init__(self, emitter: Emitter, store: ProfileStore,
                  signal: Callable[..., None] = lambda *a: None,
                  settings: dict[str, Any] | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 on_text_vt: Callable[[], bool] = vt.on_text_vt):
         self.emitter, self.store, self.signal, self.clock = emitter, store, signal, clock
+        self.on_text_vt = on_text_vt
         self.settings = settings or {}
         self.devices: dict[str, Dev] = {}
         self.mode = "dpad"
@@ -247,7 +253,10 @@ class InputCore:
         for o in outs:
             if isinstance(o, Key):
                 if o.value == 1:
-                    self.signal("Action", o.action, dev.id)
+                    if o.action in CONSOLE_RETURN_FROM and self._text_vt():
+                        self.signal("Action", "console_return", dev.id)
+                    else:
+                        self.signal("Action", o.action, dev.id)
                 if signal_only(o.action):
                     continue
                 if self._emits(dev, o.action):
@@ -264,6 +273,12 @@ class InputCore:
                 self.emitter.rel(0, 0, wheel=o.dy, hwheel=o.dx)
             elif isinstance(o, Click):
                 self.emitter.key("BTN_LEFT" if o.button == "left" else "BTN_RIGHT", o.value)
+
+    def _text_vt(self) -> bool:
+        try:
+            return bool(self.on_text_vt())
+        except Exception:
+            return False
 
     # ------------------------------------------------------------ learn
     def start_learn(self, action: str, device_id: str = "", skip_codes=()) -> bool:

@@ -27,6 +27,10 @@ scancode so remotes without a kernel keymap work. Saved to `/var/lib/faction/rem
 - `Action("mode_switch", device_id)` = open the F4CTi0N / Steam / Desktop switcher; `switch:tv|steam|desktop` jump directly;
   `quick_menu`, `launch:<app id>`, `none` also exist. These are signal-only (no key reaches the focused app), on the system
   bus, so they work while Steam or the desktop has focus. Whoever owns the session (integration thread) listens and acts.
+- While a text console (tty2.., or Claude Code Remote Control on tty8) is on screen, `mode_switch`, `quick_menu` and
+  `switch:tv` are sent as `Action("console_return", device_id)` instead; faction-system (org.faction.Console) then
+  switches back to the TV's VT (greetd `[terminal] vt`). The switcher's Terminal and Claude Code tiles call
+  `org.faction.Console.ShowTerminal(2)` / `StartClaudeRemote()`.
 - Defaults: onn **Input** button (KEY_TV / SWITCHVIDEOMODE / AUX / VIDEO / SCREEN, name unconfirmed until tested on a real remote),
   hold Guide on a gamepad, hold the TV button on the Siri Remote.
 - Remap UI: `ListActions()` (catalog incl. system actions; UI adds `launch:<id>` per app), `Bindings(device_id)`,
