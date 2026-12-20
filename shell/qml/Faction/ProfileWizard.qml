@@ -293,10 +293,12 @@ FocusScope {
                     keyNavigationEnabled: true
                     currentIndex: Math.max(0, Profiles.avatars.indexOf(wz.avatar))
                     delegate: FocusScope {
+                        id: avCell
                         width: 150; height: 150
+                        transform: Press { id: avPr; target: avCell }
                         Avatar { anchors.centerIn: parent; size: 110; avatar: modelData; accent: wz.accent; ring: parent.activeFocus
                                  scale: parent.activeFocus ? 1.12 : 1; Behavior on scale { NumberAnimation { duration: Theme.fast } } }
-                        Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; wz.avatar = modelData; colors.forceActiveFocus(); e.accepted = true } }
+                        Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; avPr.tap(); wz.avatar = modelData; colors.forceActiveFocus(); e.accepted = true } }
                         MouseArea { anchors.fill: parent; onClicked: wz.avatar = modelData }
                     }
                     onCurrentIndexChanged: if (activeFocus) wz.avatar = Profiles.avatars[currentIndex]

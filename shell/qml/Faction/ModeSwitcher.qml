@@ -39,6 +39,7 @@ Overlay {
                 property bool cur: ListView.isCurrentItem
                 scale: activeFocus ? 1.07 : 1
                 Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+                transform: Press { id: pr; target: tile }
                 opacity: modelData.enabled ? 1 : 0.5
                 Glass { anchors.fill: parent; radius: 44 }
                 Rectangle { anchors.fill: parent; radius: 44; color: "white"; opacity: tile.activeFocus && modelData.enabled ? 0.92 : 0
@@ -54,8 +55,8 @@ Overlay {
                        text: modelData.enabled ? (modelData.current ? "Current · " + modelData.sub : modelData.sub) : modelData.reason
                        color: tile.activeFocus && modelData.enabled ? "#3a4158" : (modelData.enabled ? Theme.textDim : Theme.warn)
                        font.family: Theme.font; font.pixelSize: Theme.small }
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; ms.choose(modelData); e.accepted = true } }
-                MouseArea { anchors.fill: parent; onClicked: { row.currentIndex = index; ms.choose(modelData) } }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; pr.tap(); ms.choose(modelData); e.accepted = true } }
+                MouseArea { anchors.fill: parent; onClicked: { row.currentIndex = index; pr.tap(); ms.choose(modelData) } }
             }
         }
         Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Back to cancel"; color: Theme.textDim

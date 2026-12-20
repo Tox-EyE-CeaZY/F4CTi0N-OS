@@ -49,7 +49,13 @@ Overlay {
         }
     }
     function setValue(v) { value = v; Osk.edit(v) }
+    // the cursor moves without moving focus, so the move tick is played here; tapping = key dip
+    onRChanged: if (open) Sfx.play("move")
+    onCChanged: if (open) Sfx.play("move")
+    property bool tapping: false
+    Timer { id: tapTimer; interval: 90; onTriggered: kb.tapping = false }
     function press(key) {
+        if (!Theme.reduceMotion) { tapping = true; tapTimer.restart() }
         switch (key.act) {
         case "char": setValue(value + (shift ? key.label.toUpperCase() : key.label)); if (shift) shift = false; break
         case "text": setValue(value + key.label); break
@@ -134,7 +140,7 @@ Overlay {
                             radius: 18
                             color: cur ? "white" : (modelData.act === "done" ? Theme.accent
                                    : (modelData.act === "shift" && kb.shift) ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(1, 1, 1, modelData.act === "char" ? 0.12 : 0.07))
-                            scale: cur ? 1.08 : 1
+                            scale: cur ? (kb.tapping ? 0.94 : 1.08) : 1
                             z: cur ? 2 : 0
                             Behavior on scale { NumberAnimation { duration: 90 } }
                             Text {
