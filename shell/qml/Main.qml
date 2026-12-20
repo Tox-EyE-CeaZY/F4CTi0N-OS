@@ -170,10 +170,10 @@ Window {
             }
         }
 
-        // overlays need keys even when focus is inside them; capture Home/Back releases there too
+        // a panel buried under the top overlay must never take the remote
         Connections {
             target: win
-            function onActiveFocusItemChanged() {}
+            function onActiveFocusItemChanged() { Nav.guardFocus() }
         }
 
         BootSplash {
