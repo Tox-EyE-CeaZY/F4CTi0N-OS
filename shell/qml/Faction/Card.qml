@@ -32,6 +32,7 @@ FocusScope {
         width: c.dims.width; height: c.dims.height
         transformOrigin: Item.Center
         scale: c.focused ? Theme.focusScale : 1.0
+        transform: Press { id: pr; target: tile; depth: 0.92 }
         Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
 
         // glow (full tier: blurred accent bloom; lite: plain ring)
@@ -112,6 +113,15 @@ FocusScope {
                 }
             }
         }
+        // brief white flash when the tile is opened, so the press clearly registered
+        Rectangle {
+            id: flash
+            anchors.fill: parent
+            radius: Theme.radius
+            color: "white"
+            opacity: 0
+            NumberAnimation on opacity { id: flashAnim; running: false; from: 0.35; to: 0; duration: 320; easing.type: Easing.OutCubic }
+        }
         // source badge (USB / Steam / Jellyfin)
         Rectangle {
             visible: badge.text !== ""
@@ -139,15 +149,16 @@ FocusScope {
 
     // Select opens on release; holding it opens the menu (pin/move/uninstall). Auto-repeat
     // while held is swallowed: it used to launch the app over and over and stall the TV.
-    Timer { id: holdTimer; interval: 650; onTriggered: { c._held = true; c.menuRequested(c.item) } }
+    Timer { id: holdTimer; interval: 650; onTriggered: { c._held = true; pr.up(); c.menuRequested(c.item) } }
+    function open() { pr.up(); if (!Theme.reduceMotion) flashAnim.restart(); c.activated(c.item) }
     property bool _held: false
     property bool _down: false
-    onActiveFocusChanged: if (!activeFocus) { holdTimer.stop(); _down = false }
+    onActiveFocusChanged: if (!activeFocus) { holdTimer.stop(); if (_down) pr.up(); _down = false }
     Keys.onPressed: (e) => {
         if (Theme.isSelect(e.key)) {
             e.accepted = true
             if (e.isAutoRepeat || c._down) return
-            c._down = true; c._held = false; holdTimer.restart()
+            c._down = true; c._held = false; holdTimer.restart(); pr.down()
         }
         else if (Theme.isMenu(e.key)) { if (!e.isAutoRepeat) c.menuRequested(c.item); e.accepted = true }
     }
@@ -156,12 +167,15 @@ FocusScope {
         e.accepted = true
         if (!c._down) return
         c._down = false; holdTimer.stop()
-        if (!c._held) c.activated(c.item)
+        if (!c._held) c.open()
     }
     MouseArea {
         anchors.fill: tile
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: (m) => { c.forceActiveFocus(); if (m.button === Qt.RightButton) c.menuRequested(c.item); else c.activated(c.item) }
-        onPressAndHold: c.menuRequested(c.item)
+        onPressed: (m) => { if (m.button === Qt.LeftButton) pr.down() }
+        onReleased: pr.up()
+        onCanceled: pr.up()
+        onClicked: (m) => { c.forceActiveFocus(); if (m.button === Qt.RightButton) c.menuRequested(c.item); else c.open() }
+        onPressAndHold: { pr.up(); c.menuRequested(c.item) }
     }
 }

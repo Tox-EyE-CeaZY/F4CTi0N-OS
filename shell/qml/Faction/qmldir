@@ -8,6 +8,7 @@ ArtFrame 1.0 ArtFrame.qml
 Card 1.0 Card.qml
 ShelfRow 1.0 ShelfRow.qml
 TvButton 1.0 TvButton.qml
+Press 1.0 Press.qml
 Avatar 1.0 Avatar.qml
 Overlay 1.0 Overlay.qml
 TopBar 1.0 TopBar.qml

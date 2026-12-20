@@ -75,6 +75,16 @@ def volume_info(obj_path: str, block: dict, fs: dict, drive: dict | None) -> dic
     }
 
 
+# The daemon mounts as user "faction", but profiles (the TV users) play the files. Filesystems
+# without Unix owners would default to owner-only masks, so ask UDisks2 for world-readable ones.
+# All of these options are on UDisks2's default allow lists for these types.
+READABLE_OPTS = {t: "dmask=0022,fmask=0133" for t in ("vfat", "exfat", "ntfs", "ntfs3")}
+
+
+def mount_options(fstype: str) -> str:
+    return READABLE_OPTS.get(fstype or "", "")
+
+
 def mounted_read_only(mount: str) -> bool:
     """True if `mount` is mounted read-only according to /proc/self/mountinfo."""
     try:
@@ -214,7 +224,15 @@ class UDisks2Backend:
         try:
             intro = await self.bus.introspect(UD, path)
             fs = self.bus.get_proxy_object(UD, path, intro).get_interface(IF_FS)
-            mp = await fs.call_mount({"auth.no_user_interaction": Variant("b", True)})
+            opts = {"auth.no_user_interaction": Variant("b", True)}
+            extra = mount_options(_v(self.objects.get(path, {}).get(IF_BLOCK, {}), "IdType", ""))
+            try:
+                mp = await fs.call_mount({**opts, "options": Variant("s", extra)} if extra else opts)
+            except Exception as e:  # noqa: BLE001 — an older UDisks2 may refuse the masks
+                if not extra or "not allowed" not in str(e).lower():
+                    raise
+                log.info("mount options refused for %s (%s); mounting with defaults", path, e)
+                mp = await fs.call_mount(opts)
             log.info("mounted %s at %s", path, mp)
             # PropertiesChanged(MountPoints) will follow and announce the volume.
         except Exception as e:  # noqa: BLE001 — dbus errors are many; log and move on
