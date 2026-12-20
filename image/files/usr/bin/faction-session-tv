@@ -11,6 +11,15 @@ export FACTION_TIER="$tier"
 
 SHELL_ARGS=("$@")          # "--greeter" when started by faction-greeter-launch
 if [ "${1:-}" != --greeter ]; then
+  # Back from Desktop mode in the same user manager: drop what the desktop pushed into it
+  # (its display sockets and desktop name), and anything of it still running, so nothing
+  # started from TV mode talks to a dead Plasma or the wrong portal. faction-session-desktop
+  # normally signs the user out fully; this covers a desktop that crashed instead.
+  systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY KDE_FULL_SESSION \
+    KDE_SESSION_VERSION KDE_SESSION_UID KDE_APPLICATIONS_AS_SCOPE DESKTOP_SESSION \
+    SESSION_MANAGER XDG_MENU_PREFIX GTK_USE_PORTAL FACTION_DESKTOP 2>/dev/null
+  systemctl --user stop --no-block graphical-session.target plasma-workspace.target \
+    'plasma-*.service' 'app-*@autostart.service' 2>/dev/null
   systemctl --user import-environment FACTION_TIER XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
   systemctl --user start --no-block faction-tv.target
   cleanup() { systemctl --user stop faction-tv.target; }

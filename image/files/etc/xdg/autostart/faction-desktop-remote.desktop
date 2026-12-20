@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=F4CTi0N remote menu
+Comment=Keeps the remote's Input button and hold-Home working in Desktop mode
+Exec=/usr/bin/faction-desktop-remote
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-phase=2

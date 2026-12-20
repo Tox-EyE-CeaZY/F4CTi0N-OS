@@ -269,6 +269,7 @@ Window {
             else if (p === "caution") Prompts.offerInstall("/run/media/tv/USB/mal-provider.faction", "usb")
             else if (p === "whatsnew") whatsNew.maybeShow()
             else if (p === "addProfile") wizardOverlay.start("add")
+            else if (p === "profileLook") { wizardOverlay.start("edit"); Qt.callLater(function () { if (wizLoader.item) wizLoader.item.stepIndex = 1 }) }
             else if (p.indexOf("settings:") === 0) Nav.go("settings", p.split(":")[1])
         }
     }

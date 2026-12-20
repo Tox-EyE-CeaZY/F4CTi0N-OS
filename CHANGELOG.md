@@ -4,6 +4,9 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: Coming back from Desktop mode no longer leaves the remote dead, the screen flashing or the controller dropping. Leaving the desktop now closes everything it started (like Steam) before TV mode opens.
+- new: In Desktop mode, the remote's Input button and holding Home open a menu: Back to F4CTi0N, Steam Big Picture, or stay on the desktop.
+- new: Use your own picture as your profile avatar. Pictures in Downloads and Pictures show up after the built-in avatars in Pick your look.
 - fixed: Settings › Updates › Check now works. It used to fail with "Updater unavailable"; it now downloads the newest system update and tells you when it is ready, that you are up to date, or why it could not check.
 - new: Navigation sounds: a soft tick as you move between buttons, a blip on OK and a lower one on Back. Turn them off in Settings › Display & Sound.
 - improved: Apps, tiles and menu buttons now dip and spring back when you press OK, so every press visibly lands.

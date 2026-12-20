@@ -22,6 +22,10 @@ PROFILE_GROUPS = "faction,input,video,audio,render"
 AVATARS = [f"avatar-{i:02d}" for i in range(1, 25)]
 SWITCH_FILE = Path("/run/faction/switch-to")
 SETUP_DONE = paths.STATE / "setup-done"
+AVATAR_DIR_NAME = "avatars"       # <profiles>/avatars/<user>-<hash>.png, readable by the picker
+AVATAR_PX = 512
+# Where a profile may pick a picture from: its own home (Downloads, Pictures) and USB drives.
+AVATAR_SOURCES = (Path("/media"), Path("/run/media"))
 NAME_RE = re.compile(r"^[^\x00-\x1f/\\]{1,32}$")
 ETC_GROUP, ETC_GSHADOW, LIB_GROUP = Path("/etc/group"), Path("/etc/gshadow"), Path("/usr/lib/group")
 
@@ -147,11 +151,53 @@ class Store:
                 card[k] = data[k]
         f.write_text(json.dumps(card, indent=1))
 
+    def avatar_dir(self) -> Path:
+        return self.root / AVATAR_DIR_NAME
+
+    def set_avatar_image(self, user: str, src: str, home: Path | None = None) -> str:
+        """Copy a picture the profile chose into the profile store as its avatar.
+
+        Runs as root, so the source must sit in the profile's own home or on a USB drive, and
+        it is decoded and re-encoded (square crop, 512 px PNG): only a real image comes out.
+        The picker (faction-greeter) can't read homes, which is why it is copied. Returns the
+        new avatar value, a file:// URL.
+        """
+        import hashlib
+        from PIL import Image, ImageOps
+        card_f = self._card(user)
+        card = json.loads(card_f.read_text())
+        if src.startswith("file://"):
+            src = src[len("file://"):]
+        path = Path(src).resolve()
+        if home is None:
+            home = Path(pwd.getpwnam(user).pw_dir)
+        allowed = (home.resolve(), *AVATAR_SOURCES)
+        if not any(path.is_relative_to(r) for r in allowed) or not path.is_file():
+            raise ValueError("pick a picture from your Downloads, Pictures or a USB drive")
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im)
+            im = ImageOps.fit(im.convert("RGBA"), (AVATAR_PX, AVATAR_PX), Image.LANCZOS)
+        out_dir = self.avatar_dir()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(out_dir, 0o755)
+        digest = hashlib.sha256(im.tobytes()).hexdigest()[:10]
+        out = out_dir / f"{user}-{digest}.png"
+        im.save(out, "PNG")
+        os.chmod(out, 0o644)
+        for old in out_dir.glob(f"{user}-*.png"):      # a new name each time refreshes caches
+            if old != out:
+                old.unlink(missing_ok=True)
+        card["avatar"] = out.as_uri()
+        card_f.write_text(json.dumps(card, indent=1))
+        return card["avatar"]
+
     def delete(self, user: str) -> None:
         if not self._card(user).exists():
             raise KeyError(user)
         self._run("userdel", "-r", user)
         self._card(user).unlink(missing_ok=True)
+        for old in self.avatar_dir().glob(f"{user}-*.png"):
+            old.unlink(missing_ok=True)
         pin.clear_pin(user, self.root)
 
     def link(self, user: str, device_id: str, linked: bool) -> None:
@@ -211,6 +257,13 @@ class AccountsInterface(ServiceInterface):
     def UpdateProfile(self, user: "s", data: "s"):
         self.store.update(user, json.loads(data))
         self.ProfilesChanged()
+
+    @method()
+    def SetAvatarImage(self, user: "s", path: "s") -> "s":
+        """Use a picture (path or file:// URL in the profile's home or on USB) as the avatar."""
+        avatar = self.store.set_avatar_image(user, path)
+        self.ProfilesChanged()
+        return avatar
 
     @method()
     def DeleteProfile(self, user: "s"):
