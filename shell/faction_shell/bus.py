@@ -24,6 +24,9 @@ from PySide6.QtCore import QObject, Signal, Slot, QTimer
 log = logging.getLogger("faction.shell.bus")
 
 PREFIX = "org.faction."
+FIRST_TIMEOUT_S = 2.0                       # per bus, before the shell's first frame
+RETRY_TIMEOUT_S = 10.0
+RETRY_MIN_S, RETRY_MAX_S = 1.0, 30.0
 try:
     from faction.common.bus import SYSTEM_COMPONENTS
 except Exception:  # keep the shell importable without src/ (or without dbus-fast)
@@ -109,13 +112,39 @@ class Bus(QObject):
     def _thread(self):
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        for kind, bt in (("session", BusType.SESSION), ("system", BusType.SYSTEM)):
-            try:
-                self._loop.run_until_complete(asyncio.wait_for(self._connect(kind, bt), 2.0))
-            except Exception as e:
-                log.warning("%s bus unavailable: %s", kind, e)
+        kinds = (("session", BusType.SESSION), ("system", BusType.SYSTEM))
+        for kind, bt in kinds:
+            self._loop.run_until_complete(self._try_connect(kind, bt, FIRST_TIMEOUT_S))
         self._ready.set()
+        # A slow first boot can miss the first try; without a bus every device service reads as
+        # "unavailable" for the whole session (e.g. "Couldn't create profile: Accounts unavailable").
+        for kind, bt in kinds:
+            if kind not in self._buses:
+                self._loop.create_task(self._keep_trying(kind, bt))
         self._loop.run_forever()
+
+    async def _try_connect(self, kind, bus_type, timeout) -> bool:
+        try:
+            await asyncio.wait_for(self._connect(kind, bus_type), timeout)
+            return True
+        except Exception as e:
+            bus = self._buses.pop(kind, None)
+            if bus is not None:
+                try:
+                    bus.disconnect()
+                except Exception:
+                    pass
+            log.warning("%s bus unavailable: %s", kind, e or type(e).__name__)
+            return False
+
+    async def _keep_trying(self, kind, bus_type):
+        delay = RETRY_MIN_S
+        while kind not in self._buses:
+            await asyncio.sleep(delay)
+            if await self._try_connect(kind, bus_type, RETRY_TIMEOUT_S):
+                log.info("%s bus connected", kind)
+                return
+            delay = min(delay * 2, RETRY_MAX_S)
 
     async def _connect(self, kind, bus_type):
         bus = await MessageBus(bus_type=bus_type).connect()

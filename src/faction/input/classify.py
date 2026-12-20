@@ -60,11 +60,11 @@ def is_internal(info: DeviceInfo) -> bool:
 
 
 def is_usable(info: DeviceInfo, kind: str) -> bool:
-    if kind in ("gamepad", "remote", "ir"):
+    if kind == "ir":
         return True
-    if kind == "keyboard":
-        return not is_internal(info)
-    return False
+    if is_internal(info):
+        return False      # the laptop's own keyboard/trackpad (any node of it) is not a TV input
+    return kind in ("gamepad", "remote", "keyboard")
 
 
 def kind_for_api(kind: str) -> str:

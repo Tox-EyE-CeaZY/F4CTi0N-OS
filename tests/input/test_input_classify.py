@@ -23,5 +23,15 @@ def test_broken_macbook_keyboard_does_not_count_as_usable():
     assert is_usable(fakes.usb_kbd(), "keyboard")
 
 
+def test_no_node_of_the_macbook_keyboard_counts_as_a_remote():
+    # The internal keyboard/trackpad exposes several nodes; one has arrow/OK keys but no letters.
+    nav = DeviceInfo(path="x", name="Apple Inc. Apple Internal Keyboard / Trackpad", bus="usb",
+                     keys=frozenset({"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_ENTER"}))
+    assert classify(nav) == "remote"
+    assert not is_usable(nav, "remote")
+    assert is_usable(fakes.onn(), "remote") and is_usable(fakes.xbox(), "gamepad")
+    assert is_usable(fakes.apple_ir(), "ir")
+
+
 def test_stable_id():
     assert fakes.xbox().id == fakes.xbox().id == "bt-045e:0b13-aa-bb-cc-dd-ee-ff"
