@@ -1,13 +1,27 @@
 #!/usr/bin/bash
 # greetd entry point. SteamOS-style one-shot session switch:
 # /var/lib/faction/next-session = "desktop" boots Plasma once, anything else = TV.
-NEXT=/var/lib/faction/next-session
+# The flag is wiped at every boot (tmpfiles F), so a power cycle always lands in TV, and
+# Desktop is only honoured if this session could clear it: a flag we can't clear would
+# otherwise send every sign-in back to the desktop.
+NEXT=${FACTION_NEXT_SESSION:-/var/lib/faction/next-session}
+SESSION_DIR=${FACTION_SESSION_DIR:-/usr/bin}
+
+if [ "${1:-}" = --next ]; then        # faction-session --next desktop|tv: just set the flag
+  case "${2:-}" in desktop|tv) echo "$2" > "$NEXT"; exit $? ;; esac
+  echo "usage: faction-session --next desktop|tv" >&2; exit 2
+fi
+
 choice=tv
 if [ -s "$NEXT" ]; then
-  choice=$(cat "$NEXT")
-  : > "$NEXT"
+  want=$(head -c 32 "$NEXT" | tr -d '[:space:]')
+  if : > "$NEXT" 2>/dev/null; then
+    choice=$want
+  else
+    echo "faction-session: can't clear $NEXT; ignoring '$want' and starting TV" >&2
+  fi
 fi
 case "$choice" in
-  desktop) exec /usr/bin/faction-session-desktop ;;
-  *)       exec /usr/bin/faction-session-tv ;;
+  desktop) exec "$SESSION_DIR/faction-session-desktop" ;;
+  *)       exec "$SESSION_DIR/faction-session-tv" ;;
 esac
