@@ -1,6 +1,10 @@
 #!/usr/bin/bash
 # Desktop mode: the environment chosen in Settings (KDE Plasma by default).
 # Nothing from TV mode runs here.
+# A "Return to TV" icon on the desktop itself, so the way back never needs the app menu.
+d=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
+[ -e "$d/faction-return-tv.desktop" ] || \
+  install -Dm755 /usr/share/applications/faction-return-tv.desktop "$d/faction-return-tv.desktop" 2>/dev/null || true
 cmd=$(python3 -m faction.session.desktop session-command 2>/dev/null || echo startplasma-wayland)
 command -v "$cmd" >/dev/null || cmd=startplasma-wayland
 case "$cmd" in

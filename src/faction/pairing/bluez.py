@@ -40,6 +40,7 @@ class BluezError(Exception):
     def __init__(self, name: str, text: str = ""):
         super().__init__(f"{name}: {text}" if text else name)
         self.name = name
+        self.bonded = False   # True: Pair() itself succeeded, a later step (connect) failed
 
 
 # Callbacks the manager supplies to the agent.
@@ -178,10 +179,10 @@ class BlueZ:
         except BluezError as e:
             log.warning("agent registration failed: %s", e)
 
-    async def power_on(self) -> None:
+    async def power_on(self, pairable: bool = True) -> None:
         if not self.adapter:
             return
-        for prop in ("Powered", "Pairable"):
+        for prop in ("Powered", "Pairable") if pairable else ("Powered",):
             try:
                 await self._set(self.adapter, ADAPTER, prop, Variant("b", True))
             except BluezError as e:
@@ -213,7 +214,8 @@ class BlueZ:
             pass
 
     async def pair(self, path: str) -> None:
-        """Pair, trust and connect. Raises BluezError on failure."""
+        """Pair, trust and connect. Raises BluezError on failure; ``bonded`` is set on the error
+        when the bond itself was made, so the caller must not throw it away."""
         try:
             await self._call(path, DEVICE, "Pair", timeout=PAIR_TIMEOUT_S)
         except BluezError as e:
@@ -225,13 +227,18 @@ class BlueZ:
             except BluezError:
                 pass
             raise BluezError("org.faction.Error.Timeout", "device did not respond")
+        # Trusted is what lets the remote reconnect on its own after a reboot (our agent and
+        # BlueZ's input plugin refuse untrusted HID reconnects), so a failure here is a failure.
         await self._set(path, DEVICE, "Trusted", Variant("b", True))
         try:
             await self._call(path, DEVICE, "Connect", timeout=PAIR_TIMEOUT_S)
         except asyncio.TimeoutError:
-            raise BluezError("org.faction.Error.Timeout", "connect timed out")
+            err = BluezError("org.faction.Error.Timeout", "connect timed out")
+            err.bonded = True
+            raise err
         except BluezError as e:
             if e.name != "org.bluez.Error.AlreadyConnected":
+                e.bonded = True
                 raise
 
     async def remove(self, path: str) -> None:

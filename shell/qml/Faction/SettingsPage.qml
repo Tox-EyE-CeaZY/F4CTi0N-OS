@@ -217,6 +217,8 @@ FocusScope {
             Heading { text: "Profiles" }
             Row {
                 spacing: 24
+                // Avatar ring sits 5px outside the image; pad so it clears the panel edge.
+                leftPadding: 24; topPadding: 8; bottomPadding: 8
                 Avatar { size: 120; avatar: Profiles.me.avatar || "fox"; accent: Profiles.me.accent || Theme.accent; ring: true }
                 Column { anchors.verticalCenter: parent.verticalCenter
                     Text { text: Profiles.me.name || ""; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h2; font.weight: Font.Bold }
