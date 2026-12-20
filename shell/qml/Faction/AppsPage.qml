@@ -24,7 +24,7 @@ FocusScope {
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 40; preferredHighlightEnd: height - 260
-        delegate: Item {
+        delegate: FocusScope {   // FocusScope: the Card inside must get the key focus (Select, highlight)
             width: grid.cellWidth; height: grid.cellHeight
             Card {
                 x: 10; y: 14

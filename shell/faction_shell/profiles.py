@@ -160,8 +160,15 @@ class Profiles(QObject):
 
     @Slot(str)
     def switchTo(self, user):
-        """Ask Accounts to switch; the TV session then exits and the greeter takes over."""
-        self.bus.call("Accounts", "RequestSwitch", user)
+        """Ask Accounts to switch; the TV session then exits and the greeter takes over.
+        Exit as soon as Accounts accepts, rather than only on its broadcast signal, so a
+        missed signal can't leave the press doing nothing."""
+        def done(_r, err):
+            if err:
+                self.toast.emit("Couldn't switch profile", err, "warning")
+            else:
+                self.switchRequested.emit(user)
+        self.bus.call("Accounts", "RequestSwitch", user, cb=done)
 
     def _on_signal(self, comp, member, args):
         if comp == "Accounts":
