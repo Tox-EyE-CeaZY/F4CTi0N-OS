@@ -89,3 +89,10 @@ def test_auto_include_written_by_pre():
 def test_auto_pre_is_valid_bash():
     pre = section(kickstart("auto"), "pre")
     subprocess.run(["bash", "-n"], input=pre, text=True, check=True)
+
+
+def test_auto_warns_before_slow_deployment():
+    m = re.search(r"^%pre-install\b[^\n]*\n(.*?)^%end", kickstart("auto"), re.S | re.M)
+    assert m, "missing %pre-install"
+    assert "/dev/tty1" in m.group(1) and "20-40+ minutes" in m.group(1)
+    subprocess.run(["bash", "-n"], input=m.group(1), text=True, check=True)
