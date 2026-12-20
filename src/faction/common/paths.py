@@ -8,6 +8,7 @@ DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "faction"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "faction"
 SYSTEM_CONFIG = Path("/etc/faction")
 SYSTEM_SHARE = Path(os.environ.get("FACTION_SHARE", "/usr/share/faction"))
+MPV_INPUT_CONF = SYSTEM_SHARE / "mpv" / "input.conf"   # volume keys go to the system, not mpv
 STATE = Path("/var/lib/faction")
 
 SETTINGS = CONFIG / "settings.json"

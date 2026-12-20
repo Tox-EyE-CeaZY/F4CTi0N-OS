@@ -276,8 +276,11 @@ class Media(QObject):
     @staticmethod
     def player_argv(path: str) -> list[str]:
         # --force-window: music gets a window too, so gamescope has something to show and focus.
-        return ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes",
-                "--title=F4CTi0N Player", "--", path]
+        argv = ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes", "--title=F4CTi0N Player"]
+        conf = paths.MPV_INPUT_CONF if paths else None
+        if conf is not None and conf.is_file():
+            argv.append(f"--input-conf={conf}")   # volume buttons: system volume only (shell Volume)
+        return argv + ["--", path]
 
     def open(self, item):
         """Play video/audio in mpv. Returns 'image' when QML should show its viewer."""
@@ -1257,6 +1260,112 @@ def inhibited(result):
     return any("idle" in str(r[0]) and str(r[3]) == "block" for r in walk(result))
 
 
+VOLUME_STEP = 5          # percent per press
+_SINK = "@DEFAULT_AUDIO_SINK@"
+
+
+def parse_wpctl_volume(out: str):
+    """'Volume: 0.45 [MUTED]' -> (45, True); None if it can't be read."""
+    parts = (out or "").split()
+    if len(parts) < 2 or parts[0] != "Volume:":
+        return None
+    try:
+        level = round(float(parts[1]) * 100)
+    except ValueError:
+        return None
+    return max(0, min(100, level)), "[MUTED]" in parts
+
+
+class Volume(QObject):
+    """System (PipeWire) output volume, driven by the remote's volume buttons from anywhere.
+
+    Why this exists: inputd turns the remote's volume buttons into KEY_VOLUMEUP/DOWN/MUTE on its
+    virtual keyboard. On the Desktop, Plasma owns those keys and changes the system volume. In the TV
+    session nothing did: gamescope and the shell ignored them, so only an app that handles them itself
+    (mpv, its own player volume) reacted. The shell now listens to inputd's Action signal on the system
+    bus, which arrives whatever app is focused, and sets the default sink with wpctl."""
+    changed = Signal()
+    toast = Signal(str, str, str)
+    _result = Signal(object)
+
+    def __init__(self, mock: bool = False, runner=None, parent=None):
+        super().__init__(parent)
+        from concurrent.futures import ThreadPoolExecutor
+        self._mock = mock
+        self._runner = runner or self._wpctl
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="faction-volume")   # presses stay in order
+        self._level, self._muted = 50, False
+        self._known = mock              # read the real level at least once before showing a number
+        self._ok = True
+        self._result.connect(self._apply)
+
+    level = _prop(int, "_level", changed)
+    muted = _prop(bool, "_muted", changed)
+    known = _prop(bool, "_known", changed)
+
+    @staticmethod
+    def _wpctl(args):
+        import subprocess
+        exe = shutil.which("wpctl")
+        if not exe:
+            raise FileNotFoundError("wpctl")
+        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=3).stdout
+
+    def _submit(self, cmds):
+        if self._mock:
+            return
+        def work():
+            try:
+                for c in cmds:
+                    self._runner(c)
+                return parse_wpctl_volume(self._runner(["get-volume", _SINK]))
+            except Exception as e:      # no wpctl / no PipeWire in this session (greeter user)
+                log.info("volume: %s", e)
+                return None
+        fut = self._pool.submit(work)
+        fut.add_done_callback(lambda f: self._result.emit(f.result()))
+
+    @Slot(object)
+    def _apply(self, res):
+        if res is None:
+            if self._ok:
+                self._ok = False
+                log.warning("volume: couldn't read the system volume (wpctl)")
+            return
+        self._ok, self._known = True, True
+        self._level, self._muted = res
+        self.changed.emit()
+
+    def refresh(self):
+        self._submit([])
+
+    def press(self, action: str) -> bool:
+        """vol_up / vol_down / mute. Updates the level at once (the HUD follows the button without
+        waiting for wpctl), then corrects it from PipeWire. Returns False for other actions."""
+        if action == "vol_up":
+            self._level, self._muted = min(100, self._level + VOLUME_STEP), False
+            cmds = [["set-mute", _SINK, "0"], ["set-volume", "-l", "1.0", _SINK, f"{VOLUME_STEP}%+"]]
+        elif action == "vol_down":
+            self._level = max(0, self._level - VOLUME_STEP)
+            cmds = [["set-volume", _SINK, f"{VOLUME_STEP}%-"]]
+        elif action == "mute":
+            self._muted = not self._muted
+            cmds = [["set-mute", _SINK, "toggle"]]
+        else:
+            return False
+        self.changed.emit()
+        self._submit(cmds)
+        return True
+
+    @Slot(int)
+    def setLevel(self, pct):
+        """Settings slider / phone remote: jump straight to a level."""
+        pct = max(0, min(100, int(pct)))
+        self._level, self._muted = pct, False
+        self.changed.emit()
+        self._submit([["set-mute", _SINK, "0"], ["set-volume", _SINK, f"{pct / 100:.2f}"]])
+
+
 class Shell(QObject):
     toast = Signal(str, str, str)
     navigate = Signal(str)
@@ -1267,6 +1376,7 @@ class Shell(QObject):
     quitRequested = Signal()
     button = Signal(str, str)            # raw gamepad button (passkeys): a b x y lb rb up down left right guide...
     remoteAction = Signal(str, str)      # org.faction.Input.Action passthrough (swipe:*, etc.)
+    volumeHud = Signal(bool)             # show the volume HUD; True = over a running app (overlay window)
 
     def __init__(self, bus, tier: str, use_mock: bool, providers, pins_file=None, greeter=False,
                  safe_mode=False, parent=None):
@@ -1287,6 +1397,9 @@ class Shell(QObject):
         self.osk = Osk(bus, self)
         self.modes = Modes(self, self)
         self.power_ = Power(self, parent=self)
+        self.volume = Volume(mock=use_mock, parent=self)
+        self._volume_pending = False
+        self.volume.changed.connect(self._volume_read)
         from .network import Network
         self.network = Network(bus, use_mock, self)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_):
@@ -1334,6 +1447,10 @@ class Shell(QObject):
             if member == "Action" and args[0] == "power":
                 self.power_.sleep()
                 return
+            if member == "Action" and args[0] in ("vol_up", "vol_down", "mute"):
+                self.volume.press(args[0])
+                self._show_volume()
+                return
         if member == "Action" and args[0] == "home" and not self._greeter:
             if self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
@@ -1366,6 +1483,7 @@ class Shell(QObject):
         self.profiles.refresh()
         self.devices.refresh()
         self.power_.start()
+        self.volume.refresh()
         if self._greeter:
             return
         self.apps.refresh()
@@ -1581,6 +1699,28 @@ class Shell(QObject):
         self._overlay_shown = bool(shown)
         if self._overlay_wid:
             self.providers.show_overlay(self._overlay_wid, bool(shown))
+
+    @Slot(bool, bool)
+    def setAppOverlay(self, shown, focus):
+        """Overlay window on screen (shown) and whether it takes the remote (focus). The volume HUD
+        shows it without focus, so the app under it keeps its keys."""
+        self._overlay_shown = bool(shown and focus)
+        if self._overlay_wid:
+            self.providers.show_overlay(self._overlay_wid, bool(shown), bool(focus))
+
+    def _show_volume(self):
+        if not self.volume._known:
+            self._volume_pending = True   # first read still running: show once PipeWire answers
+            return
+        if not self.appOverlayReady:
+            self.volumeHud.emit(False)
+            return
+        self.providers.app_in_front(lambda front: self.volumeHud.emit(bool(front)))
+
+    def _volume_read(self):
+        if self._volume_pending and self.volume._known:
+            self._volume_pending = False
+            self._show_volume()
 
     @Slot()
     def raiseShell(self):

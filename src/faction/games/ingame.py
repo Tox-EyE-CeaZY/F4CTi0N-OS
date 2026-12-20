@@ -85,12 +85,15 @@ class Session:
         self._x(["xprop", "-id", window_id, "-f", "STEAM_OVERLAY", "32c", "-set", "STEAM_OVERLAY", "1"])
         self.show_overlay(window_id, False)
 
-    def show_overlay(self, window_id: str, shown: bool) -> None:
+    def show_overlay(self, window_id: str, shown: bool, focus: bool | None = None) -> None:
+        """shown = drawn over the app; focus = it also takes the keys (default: same as shown).
+        shown without focus is for the volume HUD: on screen while the app keeps the remote."""
         if not self.available():
             return
-        # input first when hiding, opacity first when showing: never an invisible window holding the keys
-        props = [("_NET_WM_WINDOW_OPACITY", self.OPAQUE if shown else 0), ("STEAM_INPUT_FOCUS", int(shown))]
-        for name, value in (props if shown else props[::-1]):
+        focus = shown if focus is None else (focus and shown)
+        # input first when giving it back, opacity first when showing: never an invisible window holding the keys
+        props = [("_NET_WM_WINDOW_OPACITY", self.OPAQUE if shown else 0), ("STEAM_INPUT_FOCUS", int(focus))]
+        for name, value in (props if focus else props[::-1]):
             self._x(["xprop", "-id", window_id, "-f", name, "32c", "-set", name, str(value)])
 
     def in_front(self) -> bool:

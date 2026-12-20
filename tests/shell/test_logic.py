@@ -561,3 +561,102 @@ def test_home_over_showing_game_draws_sidebar_over_it(qapp, monkeypatch):
     p.game_overlay(lambda acts, over: got.append((acts, over)), over_ok=True)
     assert spin(qapp, until=lambda: got)
     assert got[0][1] is True and calls == []
+
+
+def test_parse_wpctl_volume():
+    from faction_shell.backend import parse_wpctl_volume
+    assert parse_wpctl_volume("Volume: 0.45\n") == (45, False)
+    assert parse_wpctl_volume("Volume: 0.30 [MUTED]\n") == (30, True)
+    assert parse_wpctl_volume("Volume: 1.20") == (100, False)
+    assert parse_wpctl_volume("") is None and parse_wpctl_volume("error") is None
+
+
+def test_volume_buttons_set_system_volume(qapp):
+    """The remote's volume buttons did nothing in the TV session: only Plasma (Desktop) and mpv (its own
+    volume) handled KEY_VOLUMEUP. The shell now drives PipeWire from inputd's Action signal."""
+    from faction_shell.backend import Volume
+    state = {"v": 0.40, "m": False}
+    calls = []
+
+    def wpctl(args):
+        calls.append(args)
+        if args[0] == "set-volume":
+            amt = args[-1]
+            if amt.endswith("%+"):
+                state["v"] = min(1.0, state["v"] + int(amt[:-2]) / 100)
+            elif amt.endswith("%-"):
+                state["v"] = max(0.0, state["v"] - int(amt[:-2]) / 100)
+            else:
+                state["v"] = float(amt)
+        elif args[0] == "set-mute":
+            state["m"] = (not state["m"]) if args[-1] == "toggle" else args[-1] == "1"
+        return f"Volume: {state['v']:.2f}{' [MUTED]' if state['m'] else ''}\n"
+
+    vol = Volume(runner=wpctl)
+    vol.refresh()
+    assert spin(qapp, until=lambda: vol.known)
+    assert (vol.level, vol.muted) == (40, False)
+    assert vol.press("vol_up")
+    assert vol.level == 45                      # the HUD moves at once, before wpctl answers
+    assert spin(qapp, until=lambda: abs(state["v"] - 0.45) < 1e-6 and vol.level == 45)
+    assert ["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"] in calls   # never above 100 %
+    vol.press("mute")
+    assert spin(qapp, until=lambda: vol.muted and state["m"])
+    vol.press("vol_up")                          # turning it up unmutes, like a TV
+    assert spin(qapp, until=lambda: not state["m"] and not vol.muted and vol.level == 50)
+    vol.press("vol_down")
+    assert spin(qapp, until=lambda: abs(state["v"] - 0.45) < 1e-6 and vol.level == 45)
+    assert not vol.press("home")
+
+
+def test_volume_without_pipewire_stays_quiet(qapp):
+    from faction_shell.backend import Volume
+
+    def broken(args):
+        raise FileNotFoundError("wpctl")
+    vol = Volume(runner=broken)
+    vol.press("vol_up")
+    spin(qapp, ms=200)
+    assert not vol.known
+
+
+def test_volume_action_shows_hud_over_app(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    front = [True]
+    sh.providers.app_in_front = lambda cb: cb(front[0])
+    sh.providers.tag_overlay = lambda wid: None
+    shown = []
+    sh.providers.show_overlay = lambda wid, on, focus=None: shown.append((on, focus))
+    hud, remote = [], []
+    sh.volumeHud.connect(hud.append)
+    sh.remoteAction.connect(lambda a, d: remote.append(a))
+    start = sh.volume.level
+
+    sh.bus.factionSignal.emit("Input", "Action", ["vol_up", "r"])
+    assert spin(qapp, until=lambda: hud)
+    assert hud == [False]                 # no overlay window (lite / not under gamescope): shell HUD
+    assert sh.volume.level == start + 5 and remote == []
+    sh.set_app_overlay(0x600001)
+    sh.bus.factionSignal.emit("Input", "Action", ["vol_down", "r"])
+    assert spin(qapp, until=lambda: len(hud) == 2)
+    assert hud[-1] is True                # app in front: drawn over it
+    front[0] = False
+    sh.bus.factionSignal.emit("Input", "Action", ["mute", "r"])
+    assert spin(qapp, until=lambda: len(hud) == 3)
+    assert hud[-1] is False and sh.volume.muted
+    sh.setAppOverlay(True, False)         # HUD over the app: visible, app keeps the remote
+    assert shown[-1] == (True, False) and not sh._overlay_shown
+    sh.setAppOverlay(True, True)
+    assert sh._overlay_shown
+
+
+def test_player_ignores_volume_keys(tmp_path, monkeypatch):
+    """mpv must not change its own volume too, or player and system volume drift apart."""
+    from faction.common import paths
+    from faction_shell.backend import Media
+    conf = tmp_path / "input.conf"
+    monkeypatch.setattr(paths, "MPV_INPUT_CONF", conf)
+    assert not any(a.startswith("--input-conf") for a in Media.player_argv("/x.mp4"))
+    conf.write_text("VOLUME_UP ignore\n")
+    argv = Media.player_argv("/x.mp4")
+    assert f"--input-conf={conf}" in argv and argv[-2:] == ["--", "/x.mp4"]
