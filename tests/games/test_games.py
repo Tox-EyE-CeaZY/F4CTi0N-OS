@@ -258,7 +258,7 @@ def test_back_to_faction_flow(home):
     class R:
         def __init__(self, argv): cmds.append(argv); self.stdout = ""
     env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
-    s = running.Session(runner=lambda a: R(a), env=env)
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
 
     class P:
         pid = 999999
@@ -285,3 +285,33 @@ def test_focus_noop_outside_gamescope():
     s = running.Session(runner=lambda a: cmds.append(a), env={})
     s.set_focus([1])
     assert cmds == []
+
+
+def test_new_app_windows_get_tagged_and_focused(home):
+    """Untagged windows stay hidden behind the shell in gamescope ("browser never opened")."""
+    cmds, polls = [], []
+
+    class R:
+        def __init__(self, argv):
+            cmds.append(argv)
+            self.stdout = ""
+            if argv[0] == "xwininfo":
+                polls.append(1)
+                self.stdout = "  0x400001 \"chromium\": ()" if len(polls) >= 3 else ""
+            elif argv[:3] == ["xprop", "-id", "0x400001"] and "_NET_WM_PID" in argv:
+                self.stdout = "_NET_WM_PID(CARDINAL) = 4242"
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+
+    class P:
+        pid = 4242
+        def poll(self): return None
+    p = P()
+    entry = {"id": "builtin:browser", "title": "Browser", "kind": "app", "source": "custom"}
+    s.started(entry, p)
+    aid = running.appid_for(entry)
+    assert s.watch_windows(p, tries=5, sleep=lambda _s: None)
+    assert len(polls) == 3
+    assert ["xprop", "-id", "0x400001", "-f", "STEAM_GAME", "32c", "-set", "STEAM_GAME", str(aid),
+            "-display", ":1"] in cmds
+    assert f"{aid},{running.SHELL_APPID}" in cmds[-1]
