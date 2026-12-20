@@ -15,9 +15,12 @@ Overlay {
         {id: "restart", label: "Restart", icon: "restart"},
         {id: "off", label: "Turn off", icon: "power"}
     ]
+    // drawn over a running app (AppOverlayWindow): entries that open a Faction page bring Faction forward first
+    property bool overApp: false
     onOpenChanged: if (open) Qt.callLater(function () { lv.currentIndex = 0; lv.forceActiveFocus() })
     function run(id) {
         hide()
+        if (overApp && ["pair", "qr", "wifi", "desktop"].indexOf(id) >= 0) Shell.raiseShell()
         switch (id) {
         case "switch": Profiles.switchTo(""); break
         case "pair": Devices.startSeeking("user"); Nav.go("pairing"); break

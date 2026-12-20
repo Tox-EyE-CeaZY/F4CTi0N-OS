@@ -903,9 +903,9 @@ class Modes(QObject):
     """F4CTi0N / Steam / Desktop switcher. inputd emits signal-only Actions on the system bus:
     mode_switch (open the switcher), switch:tv|steam|desktop (jump), quick_menu."""
     tilesChanged = Signal()
-    openRequested = Signal()
+    openRequested = Signal(bool)          # True: an app is showing, draw the switcher on top of it
     toast = Signal(str, str, str)
-    quickMenuRequested = Signal()
+    quickMenuRequested = Signal(bool)     # same
 
     def __init__(self, shell, parent=None):
         super().__init__(parent)
@@ -913,6 +913,7 @@ class Modes(QObject):
         self._current = "tv"
         self._steam = {"ok": False, "reason": "Checking…"}
         self._game_running = False
+        self._raised = False              # we pulled the shell over a running app to show a menu
         self._tiles = []
         self._rebuild()
 
@@ -959,18 +960,33 @@ class Modes(QObject):
         elif action.startswith("switch:"):
             self.switchTo(action.split(":", 1)[1])
         elif action == "quick_menu":
-            self.shell.providers.focus_shell()
-            self.quickMenuRequested.emit()
+            self._present(self.quickMenuRequested)
 
     @Slot()
     def open(self):
-        """Raise the shell above Steam/a game (they keep running), then show the tiles."""
-        self.refresh(then=lambda: (self.shell.providers.focus_shell(), self.openRequested.emit()))
+        """Show the tiles: on top of Steam/an app when one is showing (it keeps running)."""
+        self.refresh(then=lambda: self._present(self.openRequested))
+
+    def _present(self, sig):
+        """A menu asked for while an app is showing goes in the shell's overlay window, over the app.
+        Without one (lite tier, no gamescope overlay) the shell is raised above the app as before."""
+        sh = self.shell
+        self._raised = False
+
+        def got(front):
+            if front and sh.appOverlayReady:
+                sig.emit(True)
+                return
+            if front:
+                sh.providers.focus_shell(lambda r: setattr(self, "_raised", bool(r)))
+            sig.emit(False)
+        sh.providers.app_in_front(got)
 
     @Slot()
     def dismissed(self):
-        """Closed without choosing: give focus back to whatever was running."""
-        if self._current == "steam" or self._game_running:
+        """Closed without choosing: if we pulled the shell over an app for it, give the app back."""
+        if self._raised:
+            self._raised = False
             self.shell.providers.resume_game()
 
     @Slot(str)
@@ -1049,6 +1065,7 @@ class Power(QObject):
         self._last_input = clock()
         self._entered = -10.0
         self._busy = False
+        self._raised = False                  # screen-off pulled the shell over a running app
         self._restore = POWER_RESTORE_FILE.exists()
         self._supported = shell._mock or self._is_apple()
         self._idle_timer = QTimer(self)
@@ -1107,7 +1124,8 @@ class Power(QObject):
         self._off = True
         self._entered = self._clock()
         self.stateChanged.emit()
-        self.shell.providers.focus_shell()      # shell on top of a running game/Steam; they keep running
+        self._raised = False                    # shell on top of a running game/Steam; they keep running
+        self.shell.providers.focus_shell(lambda r: setattr(self, "_raised", bool(r)))
         _run(["wlopm", "--off", "*"])           # real output blank where the compositor supports it
 
     @Slot(result=bool)
@@ -1124,7 +1142,9 @@ class Power(QObject):
         self._last_input = self._clock()
         self.stateChanged.emit()
         _run(["wlopm", "--on", "*"])
-        self.shell.modes.dismissed()            # give focus back to Steam/game if one was running
+        if self._raised:                        # give focus back to Steam/the app if one was showing
+            self._raised = False
+            self.shell.providers.resume_game()
         return True
 
     def _end_swallow(self):
@@ -1254,6 +1274,8 @@ class Shell(QObject):
         self.bus, self._tier, self._mock = bus, tier, use_mock
         self._greeter, self._safe = greeter, safe_mode
         self.providers = providers
+        self._overlay_wid = 0                    # X id of the window drawn over running apps
+        self._overlay_shown = False
         self._launches = Launches()
         self.settings = Settings(self)
         self.apps = Apps(bus, tier, pins_file if pins_file is not None else (paths.PINS if paths else None), self)
@@ -1297,7 +1319,9 @@ class Shell(QObject):
         self.toast.emit("That didn't work", _short(err), "warning")
 
     launching = Signal(str)                  # app name: show "Opening …" until it appears
-    gameOverlay = Signal("QVariantList")     # Guide pressed while a game runs -> [{id,label}]
+    gameOverlay = Signal("QVariantList", bool)   # Guide while a game runs -> [{id,label}], over the app?
+    appOverlayChanged = Signal()
+    appOverlayClose = Signal()                   # Home while a menu is open over the app
 
     def _on_input(self, comp, member, args):
         if comp != "Input" or len(args) < 2:
@@ -1311,7 +1335,10 @@ class Shell(QObject):
                 self.power_.sleep()
                 return
         if member == "Action" and args[0] == "home" and not self._greeter:
-            self.providers.game_overlay(lambda acts: acts and self.gameOverlay.emit(acts))
+            if self._overlay_shown:
+                self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
+            else:
+                self.providers.game_overlay(self._guide, over_ok=self.appOverlayReady)
         if member == "Button":
             self.button.emit(args[0], args[1])
         elif member == "Action":
@@ -1537,6 +1564,30 @@ class Shell(QObject):
     @Slot(str)
     def gameAction(self, action_id):
         self.providers.game_action(action_id)
+
+    # --- menus over a running app (gamescope overlay window, see AppOverlayWindow.qml) ---
+    def set_app_overlay(self, wid: int):
+        """app.py: the overlay window's X id, once, before it is first shown."""
+        self._overlay_wid = int(wid)
+        self.providers.tag_overlay(self._overlay_wid)
+        self.appOverlayChanged.emit()
+
+    appOverlayReady = Property(bool, lambda s: bool(s._overlay_wid), notify=appOverlayChanged)
+
+    @Slot(bool)
+    def showAppOverlay(self, shown):
+        self._overlay_shown = bool(shown)
+        if self._overlay_wid:
+            self.providers.show_overlay(self._overlay_wid, bool(shown))
+
+    @Slot()
+    def raiseShell(self):
+        """Bring the shell in front of the app (it keeps running), for a menu entry that opens a shell page."""
+        self.providers.focus_shell()
+
+    def _guide(self, acts, over_app):
+        if acts:
+            self.gameOverlay.emit(acts, bool(over_app))
 
     @Slot()
     def enterSafeMode(self):

@@ -109,8 +109,19 @@ def main(argv=None) -> int:
 
     # Fill data after the first frame so the boot handoff frame is never delayed.
     QTimer.singleShot(0, shell.start)
+    from PySide6.QtQuick import QQuickWindow
+    overlay = window.findChild(QQuickWindow, "appOverlay")
+    if overlay is not None:
+        # menus over a running app: per-pixel alpha so the app shows around them (set before it exists)
+        fmt = overlay.format()
+        fmt.setAlphaBufferSize(8)
+        overlay.setFormat(fmt)
+    else:
+        logging.warning("app overlay window missing: menus will raise the shell over apps")
     if app.platformName() == "xcb" and tier == "full":
         providers.tag_shell(int(window.winId()))
+        if overlay is not None and not args.greeter:
+            shell.set_app_overlay(int(overlay.winId()))
 
     if args.keys:
         from PySide6.QtCore import QEvent

@@ -187,8 +187,8 @@ def test_who_is_this_and_guide(qapp, tmp_path):
 def test_mode_switch_actions(qapp, tmp_path):
     sh = make_shell(tmp_path)
     opened, quick, remote = [], [], []
-    sh.modes.openRequested.connect(lambda: opened.append(1))
-    sh.modes.quickMenuRequested.connect(lambda: quick.append(1))
+    sh.modes.openRequested.connect(lambda over: opened.append(over))
+    sh.modes.quickMenuRequested.connect(lambda over: quick.append(over))
     sh.remoteAction.connect(lambda a, d: remote.append(a))
     sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "bt:xbox"])
     assert spin(qapp, until=lambda: opened)
@@ -239,7 +239,7 @@ def test_direct_switch_desktop_and_tv(qapp, tmp_path):
 def test_greeter_ignores_mode_switch(qapp, tmp_path):
     sh = make_shell(tmp_path, greeter=True)
     opened = []
-    sh.modes.openRequested.connect(lambda: opened.append(1))
+    sh.modes.openRequested.connect(lambda over: opened.append(1))
     sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "x"])
     spin(qapp)
     assert not opened
@@ -435,6 +435,66 @@ def test_terminal_and_claude_tiles_call_console(qapp, tmp_path):
     assert toasts == [("Couldn't open Claude Code", "Only a F4CTi0N profile can start Claude Code")]
 
 
+def test_menus_open_over_a_showing_app(qapp, tmp_path):
+    """Input / hold Home / Home while YouTube shows: menus go in the overlay window over the app, and the
+    app is never sent behind Faction for them (it was: 'goes back to faction to show the menu')."""
+    sh = make_shell(tmp_path)
+    front, raised, resumed = [True], [], []
+    sh.providers.app_in_front = lambda cb: cb(front[0])
+    sh.providers.focus_shell = lambda cb=lambda _r: None: (raised.append(1), cb(True))
+    sh.providers.resume_game = lambda: resumed.append(1)
+    sh.providers.game_overlay = lambda cb, over_ok=False: cb([{"id": "home", "label": "Back to Faction"}], front[0] and over_ok)
+    shown = []
+    sh.providers.show_overlay = lambda wid, on: shown.append(on)
+    sh.providers.tag_overlay = lambda wid: None
+    opened, quick, guide = [], [], []
+    sh.modes.openRequested.connect(opened.append)
+    sh.modes.quickMenuRequested.connect(quick.append)
+    sh.gameOverlay.connect(lambda acts, over: guide.append(over))
+
+    sh.set_app_overlay(0x600001)
+    assert sh.appOverlayReady
+    sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "r"])
+    assert spin(qapp, until=lambda: opened)
+    sh.bus.factionSignal.emit("Input", "Action", ["quick_menu", "r"])
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert spin(qapp, until=lambda: quick and guide)
+    assert opened == [True] and quick == [True] and guide == [True] and raised == []
+    sh.modes.dismissed()
+    assert resumed == []                   # the app never left, nothing to resume
+    sh.showAppOverlay(True)
+    assert shown == [True]
+    closed = []
+    sh.appOverlayClose.connect(lambda: closed.append(1))
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])   # Home with a menu up: close it
+    spin(qapp)
+    assert closed == [1] and guide == [True]
+    sh.showAppOverlay(False)
+
+    # Faction already in front (app in the background): menus open in the shell, app stays behind
+    front[0] = False
+    sh.bus.factionSignal.emit("Input", "Action", ["quick_menu", "r"])
+    assert spin(qapp, until=lambda: len(quick) == 2)
+    assert quick[-1] is False and raised == []
+    sh.modes.dismissed()
+    assert resumed == []                   # was: closing the menu pulled the background app forward
+
+
+def test_menus_without_overlay_window_raise_shell(qapp, tmp_path):
+    """Lite tier / no gamescope overlay: old behaviour, shell raised for the menu, app resumed after."""
+    sh = make_shell(tmp_path)
+    raised, resumed, opened = [], [], []
+    sh.providers.app_in_front = lambda cb: cb(True)
+    sh.providers.focus_shell = lambda cb=lambda _r: None: (raised.append(1), cb(True))
+    sh.providers.resume_game = lambda: resumed.append(1)
+    sh.modes.openRequested.connect(opened.append)
+    sh.modes.open()
+    assert spin(qapp, until=lambda: opened)
+    assert opened == [False] and raised == [1]
+    sh.modes.dismissed()
+    assert resumed == [1]
+
+
 def _fake_games(entry, calls):
     import types
     return types.SimpleNamespace(
@@ -449,7 +509,7 @@ def test_home_over_browser_goes_straight_to_faction(qapp, monkeypatch):
     calls, got = [], []
     monkeypatch.setattr(providers, "_module", lambda n: _fake_games({"id": "builtin:browser", "kind": "app"}, calls))
     p = providers.Providers(use_mock=True)
-    p.game_overlay(got.append)
+    p.game_overlay(lambda acts, over: got.append(acts), over_ok=True)
     assert spin(qapp, until=lambda: got)
     assert got == [[]] and calls == ["home"]
 
@@ -460,9 +520,11 @@ def test_home_over_game_shows_shell_then_overlay(qapp, monkeypatch):
     calls, got = [], []
     monkeypatch.setattr(providers, "_module", lambda n: _fake_games({"id": "g", "kind": "game"}, calls))
     p = providers.Providers(use_mock=True)
-    p.game_overlay(got.append)
+    p.game_overlay(lambda acts, over: got.append(acts))     # no overlay window (lite tier)
     assert spin(qapp, until=lambda: got)
     assert [a["id"] for a in got[0]] == ["home", "quit"] and calls == ["home"]
+
+
 def test_media_plays_like_an_app_under_gamescope(qapp, tmp_path, monkeypatch):
     """OK on a song/video did nothing: mpv's window was never tagged, so gamescope kept the shell."""
     sh = make_shell(tmp_path)
@@ -486,3 +548,16 @@ def test_media_unreadable_file_says_why(qapp, tmp_path):
     sh.toast.connect(lambda *a: toasts.append(a))
     sh.launch({"title": "Gone", "kind": "video", "path": str(tmp_path / "nope.mkv"), "action": {"type": "media"}})
     assert toasts and toasts[0][0] == "Can't play"
+
+
+def test_home_over_showing_game_draws_sidebar_over_it(qapp, monkeypatch):
+    # With the overlay window the game stays on screen: no back_to_home, sidebar over the game.
+    from faction_shell import providers
+    calls, got = [], []
+    g = _fake_games({"id": "g", "kind": "game"}, calls)
+    g.in_front = lambda: True
+    monkeypatch.setattr(providers, "_module", lambda n: g)
+    p = providers.Providers(use_mock=True)
+    p.game_overlay(lambda acts, over: got.append((acts, over)), over_ok=True)
+    assert spin(qapp, until=lambda: got)
+    assert got[0][1] is True and calls == []

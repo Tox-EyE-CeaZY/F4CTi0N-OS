@@ -72,6 +72,31 @@ class Session:
         self.tag_window(window_id, SHELL_APPID)
         self.set_focus([SHELL_APPID])
 
+    # ----- menus on top of the running app -----
+    # The shell's second, transparent window is a gamescope overlay (STEAM_OVERLAY, like Steam's own
+    # in-game overlay): gamescope draws it over whatever app is focused, and while STEAM_INPUT_FOCUS
+    # is set it gets the keys. Hidden = opacity 0 and no input focus, so the app keeps its input.
+    OPAQUE = 0xFFFFFFFF
+
+    def tag_overlay(self, window_id: str) -> None:
+        """Shell calls this once, before the overlay window is ever shown."""
+        if not self.available():
+            return
+        self._x(["xprop", "-id", window_id, "-f", "STEAM_OVERLAY", "32c", "-set", "STEAM_OVERLAY", "1"])
+        self.show_overlay(window_id, False)
+
+    def show_overlay(self, window_id: str, shown: bool) -> None:
+        if not self.available():
+            return
+        # input first when hiding, opacity first when showing: never an invisible window holding the keys
+        props = [("_NET_WM_WINDOW_OPACITY", self.OPAQUE if shown else 0), ("STEAM_INPUT_FOCUS", int(shown))]
+        for name, value in (props if shown else props[::-1]):
+            self._x(["xprop", "-id", window_id, "-f", name, "32c", "-set", name, str(value)])
+
+    def in_front(self) -> bool:
+        """An app/game is running and showing (not 'Back to Faction'), and gamescope can overlay it."""
+        return self.available() and self.in_game and self.running() is not None
+
     def _tree_pids(self, root: int) -> set[int]:
         pids, frontier = {root}, [root]
         while frontier:

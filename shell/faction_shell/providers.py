@@ -16,6 +16,7 @@ from . import mock
 
 log = logging.getLogger("faction.shell.providers")
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="faction-prov")
+_overlay_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="faction-overlay")   # show/hide stay in order
 
 
 def _module(name):
@@ -93,24 +94,48 @@ class Providers(QObject):
                 g.tag_shell(hex(wid))
         self.run(work, lambda _r: None)
 
-    def game_overlay(self, cb):
-        """Home while something runs under gamescope. The shell is behind it, so bring the shell
-        to the front first, or the overlay is drawn where nobody can see it. An app (the browser,
-        web apps) just goes back to F4CTi0N and keeps running: [] (its tile resumes it). A game
-        returns overlay_actions() for "Back to Faction" / "Quit"; nothing running: []."""
+    def game_overlay(self, cb, over_ok=False):
+        """Home while something runs under gamescope -> cb(actions, over_app).
+        An app (the browser, web apps) just goes back to F4CTi0N and keeps running: [] (its tile
+        resumes it). A game returns overlay_actions() for "Back to Faction" / "Quit": drawn over the
+        game when it is showing and over_ok (the shell has an overlay window), otherwise the shell is
+        brought to the front first so the sidebar isn't drawn where nobody can see it. Nothing: []."""
         def work():
             g = _module("faction.games")
             if g is None or not hasattr(g, "running"):
-                return []
+                return [], False
             entry = g.running()
             if entry is None:
-                return []
-            if hasattr(g, "back_to_home"):
-                g.back_to_home()
+                return [], False
+            front = bool(hasattr(g, "in_front") and g.in_front())
+            if entry.get("kind") == "app" or not (over_ok and front):
+                if hasattr(g, "back_to_home"):
+                    g.back_to_home()
             if entry.get("kind") == "app":
-                return []
-            return g.overlay_actions()
-        self.run(work, lambda acts: cb(acts or []))
+                return [], False
+            return g.overlay_actions(), bool(over_ok and front)
+        self.run(work, lambda r: cb(*(r or ([], False))))
+
+    def app_in_front(self, cb):
+        """cb(True) while an app/game is showing under gamescope: menus open over it."""
+        def work():
+            g = _module("faction.games")
+            return bool(g is not None and hasattr(g, "in_front") and g.in_front())
+        self.run(work, lambda r: cb(bool(r)))
+
+    def tag_overlay(self, wid: int):
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "tag_overlay"):
+                g.tag_overlay(hex(wid))
+        _overlay_pool.submit(work)
+
+    def show_overlay(self, wid: int, shown: bool):
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "show_overlay"):
+                g.show_overlay(hex(wid), shown)
+        _overlay_pool.submit(work)
 
     def game_action(self, action_id):
         def work():
@@ -176,12 +201,14 @@ class Providers(QObject):
         self.run(work, lambda e: cb(e if isinstance(e, str) else None))
 
     def focus_shell(self, cb=lambda _r: None):
-        """Raise the shell above a running game/Steam (game keeps running)."""
+        """Raise the shell above a running game/Steam (game keeps running). cb(True) if an app was
+        showing and is now behind the shell (so it should be resumed afterwards)."""
         def work():
             g = _module("faction.games")
             if g is not None and hasattr(g, "running") and g.running() is not None:
+                front = g.in_front() if hasattr(g, "in_front") else True
                 g.back_to_home()
-                return True
+                return front
             return False
         self.run(work, cb)
 
