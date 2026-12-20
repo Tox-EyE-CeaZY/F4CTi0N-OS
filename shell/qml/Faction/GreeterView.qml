@@ -41,7 +41,7 @@ FocusScope {
             var p = Profiles.profiles.filter(function (x) { return x.user === user })[0]
             if (p && gv.phase === "pick") gv.choose(p)
         }
-        function onSetupChanged() { if (Profiles.setup.known && Profiles.setup.profiles === 0 && gv.phase === "pick") gv.phase = "setup" }
+        function onSetupChanged() { gv.maybeSetup() }
     }
     Connections {
         target: Greeter
@@ -152,5 +152,7 @@ FocusScope {
         }
         onLoaded: item.forceActiveFocus()
     }
-    Component.onCompleted: { Profiles.refreshSetup() }
+    // No profiles yet: first-time setup (its first step pairs a remote), not the empty picker.
+    function maybeSetup() { if (Profiles.setup.known && Profiles.setup.profiles === 0 && gv.phase === "pick") gv.phase = "setup" }
+    Component.onCompleted: { maybeSetup(); Profiles.refreshSetup() }
 }

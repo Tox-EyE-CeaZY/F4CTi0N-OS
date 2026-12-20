@@ -1,0 +1,14 @@
+#!/usr/bin/bash
+# Runs inside cage (lite tier) before the shell. cage -m last already shows only the newest
+# output, but at boot the connector order decides which one that is. If an external display
+# (HDMI/DP) is on, switch the built-in panel off so the shell fills the TV alone.
+# Best-effort: needs wlr-randr and a cage with wlr-output-management.
+if command -v wlr-randr >/dev/null; then
+  outs=$(wlr-randr 2>/dev/null | awk '/^[^ ]/ {print $1}')
+  if grep -qvE '^(eDP|LVDS|DSI)' <<<"$outs"; then
+    for o in $(grep -E '^(eDP|LVDS|DSI)' <<<"$outs"); do
+      wlr-randr --output "$o" --off 2>/dev/null || true
+    done
+  fi
+fi
+exec "$@"
