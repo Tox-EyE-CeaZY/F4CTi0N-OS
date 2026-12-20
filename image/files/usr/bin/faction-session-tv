@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # Starts the TV session for the detected hardware tier.
 export XDG_CURRENT_DESKTOP=F4CTi0N XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=faction
-export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 export QT_QUICK_CONTROLS_STYLE=Basic
 tier=$(/usr/bin/faction-tier)
 # The boot splash already released the display (greetd ExecStartPre, as root: plymouthd
@@ -17,18 +17,37 @@ if [ "${1:-}" != --greeter ]; then
   trap cleanup EXIT
 fi
 
+# The shell writes this once its first frame is up (Shell.plymouthHandoff). If gamescope
+# exits without it, the full-tier session never came up: fall back to cage so the TV still
+# reaches the picker / first-time setup instead of looping.
+export FACTION_SHELL_UP="${XDG_RUNTIME_DIR:-/tmp}/faction-shell-up"
+rm -f "$FACTION_SHELL_UP"
+
+run_lite() {
+  # Tiny wlroots kiosk compositor, no Vulkan needed; uses the first output.
+  export QT_QPA_PLATFORM=wayland FACTION_NO_BLUR=1 QSG_RENDER_LOOP=basic
+  cage -d -s -- /usr/bin/faction-shell "${SHELL_ARGS[@]}"
+}
+
 if [ "$tier" = full ]; then
   # Embedded gamescope: Steam/games launched from the shell inherit its frame pacing,
   # scaling and FSR. -e enables Steam integration (overlay, mode switching).
+  # gamescope gives its clients X11 (Xwayland, $DISPLAY) only, so the shell runs on xcb;
+  # the shell tags its X window for gamescope focus (app.py tag_shell).
+  export QT_QPA_PLATFORM=xcb
   res=$(/usr/libexec/faction/output-mode)   # e.g. "1920 1080 60"
   set -- $res
   out=()
   [ -n "${4:-}" ] && out=(--prefer-output "$4")     # external HDMI/DP before the built-in panel
   gamescope -e -W "${1:-1920}" -H "${2:-1080}" -r "${3:-60}" "${out[@]}" --xwayland-count 2 \
     -- /usr/bin/faction-shell "${SHELL_ARGS[@]}"
+  rc=$?
+  if [ ! -e "$FACTION_SHELL_UP" ]; then
+    echo "faction-session-tv: shell never came up under gamescope (rc=$rc); falling back to cage" >&2
+    run_lite
+    exit $?
+  fi
+  exit "$rc"
 else
-  # Lite tier: tiny wlroots kiosk compositor, no Vulkan needed.
-  export FACTION_NO_BLUR=1 QSG_RENDER_LOOP=basic
-  # lite tier (cage): uses the first output; lid-closed laptops are lite-tier only on very old GPUs.
-  cage -d -s -- /usr/bin/faction-shell "${SHELL_ARGS[@]}"
+  run_lite
 fi
