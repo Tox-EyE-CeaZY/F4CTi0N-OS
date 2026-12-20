@@ -1387,6 +1387,8 @@ class Shell(QObject):
         self._overlay_wid = 0                    # X id of the window drawn over running apps
         self._overlay_shown = False
         self._launches = Launches()
+        self._pads = None
+        self._pad_timer = None
         self.settings = Settings(self)
         self.apps = Apps(bus, tier, pins_file if pins_file is not None else (paths.PINS if paths else None), self)
         self.media = Media(bus, self)
@@ -1423,6 +1425,30 @@ class Shell(QObject):
         self._failed_at = {}
         if hasattr(bus, "callFailed"):
             bus.callFailed.connect(self._call_failed)
+        if tier == "full" and not use_mock and not greeter:
+            self._start_pad_routing()
+
+    def _start_pad_routing(self):
+        """Gamepads go to the app/game on screen, and back to the TV UI when it is in front
+        (faction.games.padroute). Polled: a game can end or come forward without telling us."""
+        try:
+            from faction.games.padroute import PadRouter
+        except Exception as e:
+            log.info("pad routing unavailable: %s", e)
+            return
+        self._pads = PadRouter(lambda mode: self.bus.call(
+            "Input", "SetProfile", mode,
+            cb=lambda _r, err: err and log.warning("Input.SetProfile(%s) failed: %s", mode, err)))
+        self._pad_timer = QTimer(self)
+        self._pad_timer.setInterval(700)
+        self._pad_timer.timeout.connect(self._route_pads)
+        self._pad_timer.start()
+        self._route_pads()
+
+    def _route_pads(self):
+        if self._pads is not None:
+            self.providers.app_in_front(
+                lambda front: self._pads.update(bool(front), self._overlay_shown))
 
     def _call_failed(self, what, err):
         now = time.monotonic()
@@ -1699,6 +1725,7 @@ class Shell(QObject):
         self._overlay_shown = bool(shown)
         if self._overlay_wid:
             self.providers.show_overlay(self._overlay_wid, bool(shown))
+        self._route_pads()           # the menu over the game takes the pad while it is open
 
     @Slot(bool, bool)
     def setAppOverlay(self, shown, focus):
