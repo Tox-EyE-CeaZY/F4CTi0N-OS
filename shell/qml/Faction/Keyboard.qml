@@ -44,7 +44,7 @@ Overlay {
         target: Osk
         function onChanged() {
             if (Osk.open && !kb.open) { kb.value = Osk.value; kb.r = 0; kb.c = 0; kb.kbLayer = "abc"; kb.shift = false; kb.show() }
-            else if (Osk.open && kb.open && !kb.activeFocus) kb.forceActiveFocus()   // re-requested: take keys back
+            else if (Osk.open && kb.open && !kb.activeFocus) { Nav.raise(kb); kb.forceActiveFocus() }   // re-requested: come up and take keys back
             else if (!Osk.open && kb.open) kb.hide()
         }
     }
