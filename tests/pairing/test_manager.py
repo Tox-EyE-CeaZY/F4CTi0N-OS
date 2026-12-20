@@ -152,3 +152,29 @@ def test_agent_only_allows_own_pairing():
     assert mgr.agent_allows("/y")
     mgr.pairing_path = "/x"
     assert mgr.agent_allows("/x")
+
+
+def test_connect_failure_after_bond_keeps_pairing():
+    # Pair() made the bond, only the first Connect failed: the bond must survive (removing it
+    # is what leaves a remote blinking red after the next reboot).
+    async def go():
+        bt, clk, mgr, ev = setup()
+        bt.connect_fail.add("/org/bluez/hci0/dev_R")
+        await mgr.start_seeking("boot")
+        feed(bt, clk, "R", "RR", -40, Name="Xbox Wireless Controller")
+        await asyncio.sleep(0.05)
+        assert bt.removed == []
+        assert ev["failed"] == [] and ev["paired"] and ev["paired"][0][0] == "RR"
+        assert mgr.state == m.IDLE
+    run(go())
+
+
+def test_adapter_powered_on_when_idle():
+    # Paired remotes reconnect only to a powered adapter; paird powers it at startup even when
+    # it isn't searching, without making it pairable.
+    async def go():
+        bt, clk, mgr, ev = setup()
+        mgr._on_adapter(True)
+        await asyncio.sleep(0)
+        assert bt.powered == [False]
+    run(go())
