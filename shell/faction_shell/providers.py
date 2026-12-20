@@ -16,6 +16,7 @@ from . import mock
 
 log = logging.getLogger("faction.shell.providers")
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="faction-prov")
+_overlay_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="faction-overlay")   # show/hide stay in order
 
 
 def _module(name):
@@ -94,13 +95,35 @@ class Providers(QObject):
         self.run(work, lambda _r: None)
 
     def game_overlay(self, cb):
-        """If a game is running, focus the shell and return overlay_actions(); else []."""
+        """cb(actions, in_front): the Guide sidebar's actions if a game/app is running (else []), and
+        whether it is showing right now (then the sidebar opens on top of it, not in the shell)."""
         def work():
             g = _module("faction.games")
             if g is None or not hasattr(g, "running") or g.running() is None:
-                return []
-            return g.overlay_actions()
-        self.run(work, lambda acts: cb(acts or []))
+                return [], False
+            return g.overlay_actions(), bool(hasattr(g, "in_front") and g.in_front())
+        self.run(work, lambda r: cb(*(r or ([], False))))
+
+    def app_in_front(self, cb):
+        """cb(True) while an app/game is showing under gamescope: menus open over it."""
+        def work():
+            g = _module("faction.games")
+            return bool(g is not None and hasattr(g, "in_front") and g.in_front())
+        self.run(work, lambda r: cb(bool(r)))
+
+    def tag_overlay(self, wid: int):
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "tag_overlay"):
+                g.tag_overlay(hex(wid))
+        _overlay_pool.submit(work)
+
+    def show_overlay(self, wid: int, shown: bool):
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "show_overlay"):
+                g.show_overlay(hex(wid), shown)
+        _overlay_pool.submit(work)
 
     def game_action(self, action_id):
         def work():
@@ -166,12 +189,14 @@ class Providers(QObject):
         self.run(work, lambda e: cb(e if isinstance(e, str) else None))
 
     def focus_shell(self, cb=lambda _r: None):
-        """Raise the shell above a running game/Steam (game keeps running)."""
+        """Raise the shell above a running game/Steam (game keeps running). cb(True) if an app was
+        showing and is now behind the shell (so it should be resumed afterwards)."""
         def work():
             g = _module("faction.games")
             if g is not None and hasattr(g, "running") and g.running() is not None:
+                front = g.in_front() if hasattr(g, "in_front") else True
                 g.back_to_home()
-                return True
+                return front
             return False
         self.run(work, cb)
 

@@ -12,7 +12,7 @@ Window {
     visibility: Launch.windowed ? Window.Windowed : Window.FullScreen
     property alias backdrop: bg
     property string screenshotPath: ""
-    onScreenshotPathChanged: if (screenshotPath) stage.grabToImage(function (r) { r.saveToFile(win.screenshotPath); Qt.quit() }, Qt.size(1920, 1080))
+    onScreenshotPathChanged: if (screenshotPath) (Launch.page === "overapp" ? appOverlay.stage : stage).grabToImage(function (r) { r.saveToFile(win.screenshotPath); Qt.quit() }, Qt.size(1920, 1080))
 
     Binding { target: Theme; property: "lite"; value: Shell.lite }
     Binding { target: Theme; property: "reduceMotion"; value: Shell.reduceMotion }
@@ -186,18 +186,25 @@ Window {
         Timer { interval: 2500; running: true; onTriggered: boot.ready = true }   // never wait forever
     }
 
+    // menus opened while an app is showing are drawn over the app, not in the shell
+    AppOverlayWindow { id: appOverlay }
+
     Connections {
         target: Shell
         function onToast(t, b, i) { toasts.push(t, b, i) }
         function onNavigate(p) { if (content.item && content.item.goTab) content.item.goTab(p, true) }
         function onShowImage(it) { viewer.view(it) }
-        function onGameOverlay(acts) { gameOverlay.popup(acts) }
+        function onGameOverlay(acts, overApp) {
+            if (!overApp) gameOverlay.popup(acts)
+            else if (appOverlay.busy) appOverlay.closeAll()     // Home again: back to the app
+            else appOverlay.showSidebar(acts)
+        }
         function onHomeChanged() { if (Shell.home.length) boot.ready = true }
     }
     Connections {
         target: Modes
-        function onOpenRequested() { if (!Shell.greeter) modeSwitcher.popup() }
-        function onQuickMenuRequested() { if (!Shell.greeter) quick.show() }
+        function onOpenRequested(overApp) { if (Shell.greeter) return; if (overApp) appOverlay.showSwitcher(); else modeSwitcher.popup() }
+        function onQuickMenuRequested(overApp) { if (Shell.greeter) return; if (overApp) appOverlay.showQuick(); else quick.show() }
     }
     // an unassigned button was pressed: offer to program it (at most once a minute per device, only on the TV home)
     property var _unboundAt: ({})
@@ -255,6 +262,7 @@ Window {
             else if (p === "pairing") { Devices.startSeeking("boot") }
             else if (p === "quick") quick.show()
             else if (p === "switcher") Modes.open()
+            else if (p === "overapp") appOverlay.showSwitcher()
             else if (p === "screenoff") Power.enterScreenOff()
             else if (p === "remap") remap.start("bt:xbox")
             else if (p === "sweep") remap.startSweep("bt:siri")

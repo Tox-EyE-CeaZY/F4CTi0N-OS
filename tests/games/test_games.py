@@ -315,3 +315,41 @@ def test_new_app_windows_get_tagged_and_focused(home):
     assert ["xprop", "-id", "0x400001", "-f", "STEAM_GAME", "32c", "-set", "STEAM_GAME", str(aid),
             "-display", ":1"] in cmds
     assert f"{aid},{running.SHELL_APPID}" in cmds[-1]
+
+
+def test_menus_draw_over_the_running_app(home):
+    """Input / quick menu / Guide while an app shows: the shell's overlay window goes on top of the app
+    (gamescope STEAM_OVERLAY), instead of the app being sent behind the shell."""
+    cmds = []
+
+    class R:
+        def __init__(self, argv): cmds.append(argv); self.stdout = ""
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+
+    def props():
+        return [(c[4], c[8]) for c in cmds if c[:2] == ["xprop", "-id"] and c[2] == "0x600001"]
+    s.tag_overlay("0x600001")
+    assert props() == [("STEAM_OVERLAY", "1"), ("STEAM_INPUT_FOCUS", "0"), ("_NET_WM_WINDOW_OPACITY", "0")]
+    cmds.clear()
+    s.show_overlay("0x600001", True)
+    assert props() == [("_NET_WM_WINDOW_OPACITY", str(0xFFFFFFFF)), ("STEAM_INPUT_FOCUS", "1")]
+    cmds.clear()
+    s.show_overlay("0x600001", False)     # keys go back to the app before it's invisible
+    assert props() == [("STEAM_INPUT_FOCUS", "0"), ("_NET_WM_WINDOW_OPACITY", "0")]
+
+    class P:
+        pid = 999999
+        def poll(self): return None
+    assert not s.in_front()
+    s.started({"id": "builtin:youtube", "title": "YouTube", "source": "custom", "kind": "app"}, P())
+    assert s.in_front()
+    s.back_to_home()                      # shell is showing: menus open in the shell as before
+    assert not s.in_front()
+
+    outside = running.Session(runner=lambda a: cmds.append(a), env={})
+    cmds.clear()
+    outside.tag_overlay("0x1")
+    outside.show_overlay("0x1", True)
+    outside.in_game, outside.proc, outside.entry = True, P(), {"id": "x", "source": "custom"}
+    assert cmds == [] and not outside.in_front()

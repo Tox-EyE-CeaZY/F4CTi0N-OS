@@ -187,8 +187,8 @@ def test_who_is_this_and_guide(qapp, tmp_path):
 def test_mode_switch_actions(qapp, tmp_path):
     sh = make_shell(tmp_path)
     opened, quick, remote = [], [], []
-    sh.modes.openRequested.connect(lambda: opened.append(1))
-    sh.modes.quickMenuRequested.connect(lambda: quick.append(1))
+    sh.modes.openRequested.connect(lambda over: opened.append(over))
+    sh.modes.quickMenuRequested.connect(lambda over: quick.append(over))
     sh.remoteAction.connect(lambda a, d: remote.append(a))
     sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "bt:xbox"])
     assert spin(qapp, until=lambda: opened)
@@ -239,7 +239,7 @@ def test_direct_switch_desktop_and_tv(qapp, tmp_path):
 def test_greeter_ignores_mode_switch(qapp, tmp_path):
     sh = make_shell(tmp_path, greeter=True)
     opened = []
-    sh.modes.openRequested.connect(lambda: opened.append(1))
+    sh.modes.openRequested.connect(lambda over: opened.append(1))
     sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "x"])
     spin(qapp)
     assert not opened
@@ -433,3 +433,57 @@ def test_terminal_and_claude_tiles_call_console(qapp, tmp_path):
     sh.bus.call = lambda comp, member, *a, cb=None: cb("Only a F4CTi0N profile can start Claude Code", "")
     sh.modes.switchTo("claude")
     assert toasts == [("Couldn't open Claude Code", "Only a F4CTi0N profile can start Claude Code")]
+
+
+def test_menus_open_over_a_showing_app(qapp, tmp_path):
+    """Input / hold Home / Home while YouTube shows: menus go in the overlay window over the app, and the
+    app is never sent behind Faction for them (it was: 'goes back to faction to show the menu')."""
+    sh = make_shell(tmp_path)
+    front, raised, resumed = [True], [], []
+    sh.providers.app_in_front = lambda cb: cb(front[0])
+    sh.providers.focus_shell = lambda cb=lambda _r: None: (raised.append(1), cb(True))
+    sh.providers.resume_game = lambda: resumed.append(1)
+    sh.providers.game_overlay = lambda cb: cb([{"id": "home", "label": "Back to Faction"}], front[0])
+    shown = []
+    sh.providers.show_overlay = lambda wid, on: shown.append(on)
+    sh.providers.tag_overlay = lambda wid: None
+    opened, quick, guide = [], [], []
+    sh.modes.openRequested.connect(opened.append)
+    sh.modes.quickMenuRequested.connect(quick.append)
+    sh.gameOverlay.connect(lambda acts, over: guide.append(over))
+
+    sh.set_app_overlay(0x600001)
+    assert sh.appOverlayReady
+    sh.bus.factionSignal.emit("Input", "Action", ["mode_switch", "r"])
+    assert spin(qapp, until=lambda: opened)
+    sh.bus.factionSignal.emit("Input", "Action", ["quick_menu", "r"])
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert spin(qapp, until=lambda: quick and guide)
+    assert opened == [True] and quick == [True] and guide == [True] and raised == []
+    sh.modes.dismissed()
+    assert resumed == []                   # the app never left, nothing to resume
+    sh.showAppOverlay(True)
+    assert shown == [True]
+
+    # Faction already in front (app in the background): menus open in the shell, app stays behind
+    front[0] = False
+    sh.bus.factionSignal.emit("Input", "Action", ["quick_menu", "r"])
+    assert spin(qapp, until=lambda: len(quick) == 2)
+    assert quick[-1] is False and raised == []
+    sh.modes.dismissed()
+    assert resumed == []                   # was: closing the menu pulled the background app forward
+
+
+def test_menus_without_overlay_window_raise_shell(qapp, tmp_path):
+    """Lite tier / no gamescope overlay: old behaviour, shell raised for the menu, app resumed after."""
+    sh = make_shell(tmp_path)
+    raised, resumed, opened = [], [], []
+    sh.providers.app_in_front = lambda cb: cb(True)
+    sh.providers.focus_shell = lambda cb=lambda _r: None: (raised.append(1), cb(True))
+    sh.providers.resume_game = lambda: resumed.append(1)
+    sh.modes.openRequested.connect(opened.append)
+    sh.modes.open()
+    assert spin(qapp, until=lambda: opened)
+    assert opened == [False] and raised == [1]
+    sh.modes.dismissed()
+    assert resumed == [1]
