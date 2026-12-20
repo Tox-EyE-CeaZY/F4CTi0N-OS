@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 from ..common import paths
-from . import heroic, lutris
+from . import heroic, local, lutris
 
 STEAM_FLATPAK = "com.valvesoftware.Steam"
 
@@ -69,6 +69,8 @@ def base_argv(g: dict) -> list[str]:
         return heroic.launch_argv(g)
     if src == "lutris":
         return lutris.launch_argv(g)
+    if src == "local":
+        return local.launch_argv(g)
     if g.get("exec"):
         return list(g["exec"]) if isinstance(g["exec"], list) else ["sh", "-c", g["exec"]]
     if g.get("flatpak_id"):
