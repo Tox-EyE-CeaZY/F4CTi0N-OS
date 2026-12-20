@@ -25,7 +25,8 @@ Nothing about Chromium is cut down: tabs, downloads, sign-ins and extensions all
 | D-pad / arrows | Move focus to the nearest thing in that direction. If nothing's there, scroll. |
 | Select (Enter, A) | Activate. On a text field: open the on-screen keyboard. |
 | Hold Select (½ s), or Y | Cursor mode: arrows / left stick move a pointer, Select clicks, pushing an edge scrolls. Back leaves it. |
-| Back (Esc, B) | Close keyboard/menu → stop editing → leave cursor mode → page's own Escape → history back |
+| Back (Esc, B) | Close keyboard/menu → stop editing → leave cursor mode → page's own Escape → history back → on a tab's first page, close the tab (the browser, if it's the last tab) |
+| Home | Back to F4CTi0N; the browser keeps running and its tile brings it back |
 | Menu (KEY_COMPOSE, Start) | TV menu: back/forward/reload, address bar, cursor mode, zoom, toolbar, new/close tab, tabs, recent downloads, exit |
 | Search key | TV menu with the address bar and keyboard open |
 | Right stick | Scroll |
@@ -48,7 +49,10 @@ The phone remote: while the overlay's keyboard is open, the extension tells fact
 
 ## Engines
 
-- **Chromium** (default, Fedora RPM): extension loaded with `--load-extension` (still supported in unbranded Chromium).
+- **Chromium** (default, Fedora RPM): extension loaded with `--load-extension` from a per-profile copy
+  (`~/.local/share/faction/browser-extension`, refreshed when the image's copy changes), because Chromium writes the
+  indexed network rules into the extension folder and `/usr` is read-only. Newer Chromium ignores that switch unless
+  the `DisableLoadExtensionCommandLineSwitch` feature is turned off, so the launcher turns it off.
 - **Google Chrome Flatpak** (optional, for Widevine): `faction-browser-chrome-setup`. Branded Chrome dropped `--load-extension`
   in v137, so the extension is force-installed by policy from a signed CRX that CI publishes
   (`/usr/share/faction/browser/chrome-update-url`). The native host runs on the host through `flatpak-spawn --host`.

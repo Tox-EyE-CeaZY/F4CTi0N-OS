@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 secrets/
 .pytest_cache/
+browser/extension/_metadata/

@@ -94,10 +94,20 @@ class Providers(QObject):
         self.run(work, lambda _r: None)
 
     def game_overlay(self, cb):
-        """If a game is running, focus the shell and return overlay_actions(); else []."""
+        """Home while something runs under gamescope. The shell is behind it, so bring the shell
+        to the front first, or the overlay is drawn where nobody can see it. An app (the browser,
+        web apps) just goes back to F4CTi0N and keeps running: [] (its tile resumes it). A game
+        returns overlay_actions() for "Back to Faction" / "Quit"; nothing running: []."""
         def work():
             g = _module("faction.games")
-            if g is None or not hasattr(g, "running") or g.running() is None:
+            if g is None or not hasattr(g, "running"):
+                return []
+            entry = g.running()
+            if entry is None:
+                return []
+            if hasattr(g, "back_to_home"):
+                g.back_to_home()
+            if entry.get("kind") == "app":
                 return []
             return g.overlay_actions()
         self.run(work, lambda acts: cb(acts or []))

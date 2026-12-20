@@ -433,3 +433,33 @@ def test_terminal_and_claude_tiles_call_console(qapp, tmp_path):
     sh.bus.call = lambda comp, member, *a, cb=None: cb("Only a F4CTi0N profile can start Claude Code", "")
     sh.modes.switchTo("claude")
     assert toasts == [("Couldn't open Claude Code", "Only a F4CTi0N profile can start Claude Code")]
+
+
+def _fake_games(entry, calls):
+    import types
+    return types.SimpleNamespace(
+        running=lambda: entry,
+        back_to_home=lambda: calls.append("home"),
+        overlay_actions=lambda: [{"id": "home", "label": "Back to Faction"}, {"id": "quit", "label": "Quit"}])
+
+
+def test_home_over_browser_goes_straight_to_faction(qapp, monkeypatch):
+    # The browser runs under gamescope as an "app": Home brings the shell to the front, no overlay.
+    from faction_shell import providers
+    calls, got = [], []
+    monkeypatch.setattr(providers, "_module", lambda n: _fake_games({"id": "builtin:browser", "kind": "app"}, calls))
+    p = providers.Providers(use_mock=True)
+    p.game_overlay(got.append)
+    assert spin(qapp, until=lambda: got)
+    assert got == [[]] and calls == ["home"]
+
+
+def test_home_over_game_shows_shell_then_overlay(qapp, monkeypatch):
+    # The overlay is drawn by the shell, which sits behind the game: focus the shell first.
+    from faction_shell import providers
+    calls, got = [], []
+    monkeypatch.setattr(providers, "_module", lambda n: _fake_games({"id": "g", "kind": "game"}, calls))
+    p = providers.Providers(use_mock=True)
+    p.game_overlay(got.append)
+    assert spin(qapp, until=lambda: got)
+    assert [a["id"] for a in got[0]] == ["home", "quit"] and calls == ["home"]
