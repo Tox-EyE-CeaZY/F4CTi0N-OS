@@ -272,25 +272,27 @@ class Media(QObject):
             self.refresh()
         self.bus.call("Media", "Eject", volume_id, cb=done)
 
-    @Slot("QVariantMap", result=str)
     @staticmethod
-    def player_argv(path: str) -> list[str]:
-        # --force-window: music gets a window too, so gamescope has something to show and focus.
+    def player_argv(path: str, ipc: str = "", input_conf: str = "") -> list[str]:
+        """Full-screen mpv for videos (music plays in Faction's own player). input_conf: Player's
+        video bindings (include the volume-key ignores); else the shipped volume-only conf."""
         argv = ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes", "--title=F4CTi0N Player"]
-        conf = paths.MPV_INPUT_CONF if paths else None
-        if conf is not None and conf.is_file():
+        if ipc:
+            argv.append(f"--input-ipc-server={ipc}")
+        conf = input_conf or (paths.MPV_INPUT_CONF if paths else None)
+        if conf and (input_conf or conf.is_file()):
             argv.append(f"--input-conf={conf}")   # volume buttons: system volume only (shell Volume)
         return argv + ["--", path]
 
-    def open(self, item):
-        """Play video/audio in mpv. Returns 'image' when QML should show its viewer."""
-        kind = item.get("kind")
-        if kind == "image":
-            return "image"
-        path = item.get("path", "")
-        if not _run(self.player_argv(path)):
-            self.toast.emit("Can't play", "mpv is not installed", "warning")
-        return "player"
+    def audio_queue(self, item) -> tuple[list, int]:
+        """Songs to play after this one: the list it was picked from (Media page, else Home's row)."""
+        path = item.get("path")
+        for src in (self._items, self._recent):
+            songs = [i for i in src if i.get("kind") == "audio"]
+            idx = next((n for n, i in enumerate(songs) if i.get("path") == path), -1)
+            if idx >= 0:
+                return songs, idx
+        return [item], 0
 
     def _on_signal(self, comp, member, args):
         if comp == "Downloads" and member == "DownloadSorted":
@@ -1399,12 +1401,15 @@ class Shell(QObject):
         self.osk = Osk(bus, self)
         self.modes = Modes(self, self)
         self.power_ = Power(self, parent=self)
+        from .player import Player
+        self.player = Player(use_mock, self)
         self.volume = Volume(mock=use_mock, parent=self)
         self._volume_pending = False
         self.volume.changed.connect(self._volume_read)
         from .network import Network
         self.network = Network(bus, use_mock, self)
-        for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_):
+        for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
+                  self.player):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
@@ -1491,7 +1496,18 @@ class Shell(QObject):
                 return
             if a.startswith("launch:") and not self._greeter:
                 self.launchApp(a.split(":", 1)[1])
+            if a in ("play_pause", "next", "prev") and not self._greeter and self._media_keys_ours():
+                self.player.remote(a)
             self.remoteAction.emit(a, args[1])
+
+    def _media_keys_ours(self) -> bool:
+        """Remote play/pause drives our player when our video is up (its mpv ignores the key) or
+        Faction itself is in front. With another app in front (YouTube, a game) the key is theirs;
+        music playing behind it is paused from the quick menu (hold Home) or the top bar."""
+        if self.player.kind == "video":
+            return True
+        from PySide6.QtGui import QGuiApplication
+        return QGuiApplication.focusWindow() is not None
 
     tier = Property(str, lambda s: s._tier, constant=True)
     lite = Property(bool, lambda s: s._tier == "lite", constant=True)
@@ -1584,8 +1600,9 @@ class Shell(QObject):
         return False
 
     def playMedia(self, item):
-        """Videos and music open in mpv, launched like an app: under gamescope an untagged mpv
-        window stays hidden behind the shell, so OK looked like it did nothing."""
+        """Music plays inside Faction (Player + Now Playing). Videos open in a full-screen mpv,
+        launched like an app (under gamescope an untagged window stays hidden behind the shell),
+        with an IPC socket so Player can pause/seek it and show it in the top bar."""
         if item.get("kind") == "image":
             self.showImage.emit(item)
             return
@@ -1596,16 +1613,24 @@ class Shell(QObject):
             self.toast.emit("Can't play", "This profile can't read the file. Unplug the drive "
                             "and plug it back in.", "warning")
             return
-        argv = Media.player_argv(path)
+        if item.get("kind") == "audio":
+            queue, start = self.media.audio_queue(item)
+            self.player.playQueue(queue, start)
+            return
+        from .player import video_ipc_path, video_input_conf
+        sock = video_ipc_path()
+        argv = Media.player_argv(path, ipc=sock, input_conf=video_input_conf())
         key = f"media:{path}"
         if self._opening(key, name):
             return
         if self._via_gamescope(key, name, argv):
+            self.player.attachVideo(sock, item)
             return
         pid = _start(argv)
         if pid:
             self._launches.started(key, pid)
             self.launching.emit(name)
+            self.player.attachVideo(sock, item)
             return
         self.toast.emit("Can't play", "mpv is not installed", "warning")
 

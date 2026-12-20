@@ -58,6 +58,7 @@ Window {
             RemapScreen { id: remap }
             WhatsNew { id: whatsNew }
             ImageViewer { id: viewer }
+            NowPlaying { id: nowPlaying }
             GameOverlay { id: gameOverlay }
             PromptDialog { id: prompt }
             ContextMenu {
@@ -146,6 +147,16 @@ Window {
                 if (keys.homeDown && keys.backDown) { keys.safeLeft = 10; safeTimer.restart() }
                 else { safeTimer.stop(); keys.safeArmed = false }
             }
+            // keyboard / remote media keys (the remote's D-Bus action does the same; Player acts once)
+            function mediaKey(k) {
+                if (k === Qt.Key_MediaTogglePlayPause || k === Qt.Key_MediaPlay) Player.toggle()
+                else if (k === Qt.Key_MediaPause) Player.setPaused(true)
+                else if (k === Qt.Key_MediaNext) Player.next()
+                else if (k === Qt.Key_MediaPrevious) Player.prev()
+                else if (k === Qt.Key_MediaStop) Player.stop()
+                else return false
+                return true
+            }
             function homeTap() {
                 var top = Nav.top()
                 if (top && top.captureHome) return
@@ -161,6 +172,8 @@ Window {
                     keys.backDown = true; checkSafe()
                 } else if (e.key === Qt.Key_Search) {
                     Nav.go("qr"); e.accepted = true
+                } else if (!e.isAutoRepeat && Player.active && root.mediaKey(e.key)) {
+                    e.accepted = true
                 }
             }
             Keys.onReleased: (e) => {
@@ -203,6 +216,8 @@ Window {
         }
         function onHomeChanged() { if (Shell.home.length) boot.ready = true }
     }
+    // picking a song opens the player (music plays in Faction, not in a separate window)
+    Connections { target: Player; function onOpenRequested() { if (!Shell.greeter) nowPlaying.show() } }
     Connections {
         target: Modes
         function onOpenRequested(overApp) { if (Shell.greeter) return; if (overApp) appOverlay.showSwitcher(); else modeSwitcher.popup() }
@@ -228,6 +243,7 @@ Window {
         function onRequest(what, arg) {
             switch (what) {
             case "qr": qr.show(); break
+            case "nowPlaying": if (Player.active) nowPlaying.show(); break
             case "pairing": pairing.reason = "user"; pairing.show(); break
             case "quick": quick.show(); break
             case "settings": if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory(arg || "network") } break
@@ -261,8 +277,18 @@ Window {
             if (!p || p === "boot") return
             if (["home", "apps", "media", "games", "settings"].indexOf(p) >= 0 && content.item.goTab) content.item.goTab(p, true)
             else if (p === "qr") qr.show()
+            else if (p === "nowplaying" || p === "playing") {
+                Player.playQueue([{title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243},
+                                  {title: "Blue Hour", path: "/run/media/tv/SANDISK/Blue Hour.flac", kind: "audio", duration: 198},
+                                  {title: "Tides", path: "/run/media/tv/SANDISK/Tides.flac", kind: "audio", duration: 260},
+                                  {title: "Northern Lights", path: "/run/media/tv/SANDISK/Northern Lights.flac", kind: "audio", duration: 231}], 0)
+                Player.seekTo(71)
+                if (p === "playing") Qt.callLater(function () { nowPlaying.hide(); content.item.goTab("home", true) })
+            }
             else if (p === "pairing") { Devices.startSeeking("boot") }
             else if (p === "quick") quick.show()
+            else if (p === "quickplaying") { Player.playItem({title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243})
+                                             Qt.callLater(function () { nowPlaying.hide(); quick.show() }) }
             else if (p === "switcher") Modes.open()
             else if (p === "overapp") appOverlay.showSwitcher()
             else if (p === "volume") volumeHud.poke()
