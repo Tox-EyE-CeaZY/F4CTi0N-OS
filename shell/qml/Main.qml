@@ -116,6 +116,7 @@ Window {
                 }
             }
             Keyboard { id: osk }
+            LaunchingOverlay { id: launchingOverlay }
             Toasts { id: toasts }
 
             // safe-mode countdown hint

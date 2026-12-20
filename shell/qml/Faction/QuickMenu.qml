@@ -56,7 +56,7 @@ Overlay {
                            dark: parent.parent.activeFocus }
                     Text { text: modelData.label; anchors.horizontalCenter: parent.horizontalCenter
                            color: parent.parent.activeFocus ? "#0b0f1d" : Theme.text; font.family: Theme.font; font.pixelSize: 22; font.weight: Font.DemiBold } }
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { qm.run(modelData.id); e.accepted = true } }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; qm.run(modelData.id); e.accepted = true } }
                 MouseArea { anchors.fill: parent; onClicked: qm.run(modelData.id) }
             }
         }

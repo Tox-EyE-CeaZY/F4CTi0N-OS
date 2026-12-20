@@ -37,7 +37,7 @@ FocusScope {
                            color: parent.parent.parent.activeFocus ? "#3a2a00" : Theme.warn } }
             }
             Keys.onPressed: (e) => {
-                if (Theme.isSelect(e.key)) { Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }
+                if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; Media.query(Media.kind, modelData.id); chips.forceActiveFocus(); e.accepted = true }
                 else if (Theme.isMenu(e.key) && modelData.removable) { Media.eject(modelData.id); e.accepted = true }
             }
             MouseArea { anchors.fill: parent; onClicked: Media.query(Media.kind, modelData.id) }
@@ -78,7 +78,7 @@ FocusScope {
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 20; preferredHighlightEnd: height - 360
-        delegate: Item {
+        delegate: FocusScope {   // FocusScope: the Card inside must get the key focus (Select, highlight)
             width: grid.cellWidth; height: grid.cellHeight
             Card {
                 x: 10; y: 14

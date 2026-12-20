@@ -296,7 +296,7 @@ FocusScope {
                         width: 150; height: 150
                         Avatar { anchors.centerIn: parent; size: 110; avatar: modelData; accent: wz.accent; ring: parent.activeFocus
                                  scale: parent.activeFocus ? 1.12 : 1; Behavior on scale { NumberAnimation { duration: Theme.fast } } }
-                        Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { wz.avatar = modelData; colors.forceActiveFocus(); e.accepted = true } }
+                        Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; wz.avatar = modelData; colors.forceActiveFocus(); e.accepted = true } }
                         MouseArea { anchors.fill: parent; onClicked: wz.avatar = modelData }
                     }
                     onCurrentIndexChanged: if (activeFocus) wz.avatar = Profiles.avatars[currentIndex]
@@ -317,7 +317,7 @@ FocusScope {
                     onCurrentIndexChanged: if (activeFocus) wz.accent = Profiles.accents[currentIndex]
                     Keys.onUpPressed: av.forceActiveFocus()
                     Keys.onDownPressed: nav.primary.forceActiveFocus()
-                    Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { nav.primary.forceActiveFocus(); e.accepted = true } }
+                    Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; nav.primary.forceActiveFocus(); e.accepted = true } }
                 }
                 NavRow { id: nav; primaryText: wz.mode === "edit" ? "Save" : "Continue"; Keys.onUpPressed: colors.forceActiveFocus() }
             }
