@@ -96,7 +96,12 @@ FocusScope {
     Component {
         id: pairStep
         FocusScope {
-            Component.onCompleted: { if (!Devices.devices.some(function (d) { return d.kind !== "phone" })) Devices.startSeeking("setup"); Remote.refresh() }
+            // Keyboards, mice and the laptop's own touchpad don't count: a TV needs a remote or
+            // controller, so look for one unless one is already connected.
+            readonly property bool hasRemote: Devices.devices.some(function (d) { return d.usable !== false && ["remote", "gamepad", "ir"].indexOf(d.kind) >= 0 })
+            property bool seeking: false
+            Component.onCompleted: { if (!hasRemote) { seeking = true; Devices.startSeeking("setup") } Remote.refresh() }
+            Component.onDestruction: if (seeking && Devices.pairing.state === "seeking" && Devices.pairing.reason === "setup") Devices.stopSeeking()
             Column {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 34
@@ -141,7 +146,7 @@ FocusScope {
                         }
                     }
                 }
-                NavRow { id: nav; primaryText: Devices.devices.length ? "Continue" : "Skip for now" }
+                NavRow { id: nav; primaryText: hasRemote ? "Continue" : "Skip for now" }
             }
             onActiveFocusChanged: if (activeFocus) nav.primary.forceActiveFocus()
         }
