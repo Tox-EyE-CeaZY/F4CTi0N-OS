@@ -22,6 +22,19 @@ systemctl enable bluetooth.service faction-update-system.timer faction-firstboot
 systemctl enable mbpfan.service 2>/dev/null || true   # fan control on Macs (if packaged)
 systemctl --global enable faction-downloads.service faction-update-apps.timer
 
+# Wi-Fi on Broadcom FullMAC chips (e.g. BCM43602 in 2013-2015 MacBook Pros). The base ships
+# broadcom-wl, whose modprobe config blacklists brcmfmac, and Bazzite then blacklists wl by
+# default, so nothing binds the card and first-time setup has no Wi-Fi. brcmfmac never claims
+# the wl-only chips (BCM4360/4352), so un-blacklisting it is safe for them.
+for f in /usr/lib/modprobe.d/*.conf /etc/modprobe.d/*.conf; do
+  [ -f "$f" ] && grep -qE '^[[:space:]]*blacklist[[:space:]]+brcmfmac\b' "$f" || continue
+  echo "un-blacklisting brcmfmac in $f"
+  sed -i -E '/^[[:space:]]*blacklist[[:space:]]+brcmfmac([[:space:]]|$)/d' "$f"
+done
+if grep -rqsE '^[[:space:]]*blacklist[[:space:]]+brcmfmac\b' /usr/lib/modprobe.d /etc/modprobe.d; then
+  echo "ERROR: brcmfmac is still blacklisted" >&2; exit 1
+fi
+
 # Silent boot
 mkdir -p /usr/lib/bootc/kargs.d
 cat > /usr/lib/bootc/kargs.d/10-faction.toml <<'K'
