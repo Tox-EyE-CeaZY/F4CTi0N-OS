@@ -49,7 +49,9 @@ QtObject {
     readonly property bool ambient: !lite && !reduceMotion
 
     function icon(name) { return Qt.resolvedUrl("icons/" + name + ".svg") }
-    function avatar(name) { return Qt.resolvedUrl("avatars/" + (name || "fox") + ".svg") }
+    // Built-in avatars by name; a picture (file:// URL) is used as is.
+    function isPicture(name) { return !!name && String(name).indexOf("file:") === 0 }
+    function avatar(name) { return isPicture(name) ? name : Qt.resolvedUrl("avatars/" + (name || "fox") + ".svg") }
 
     function isSelect(k) { return k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Select }
     function isBack(k) { return k === Qt.Key_Escape || k === Qt.Key_Back || k === Qt.Key_Backspace }

@@ -1,6 +1,15 @@
 #!/usr/bin/bash
 # Desktop mode: the environment chosen in Settings (KDE Plasma by default).
-# Nothing from TV mode runs here.
+# Nothing from TV mode runs here, except the small remote helper (faction-desktop-remote,
+# XDG autostart) that keeps the remote's Input button and hold-Home working.
+#
+# When the desktop ends we sign this profile out completely (loginctl terminate-user) instead
+# of just exiting. The TV session signs the same user straight back in, within the 10 s
+# before systemd would stop the user manager, so without this everything Plasma started there
+# survives into TV mode: autostarted Steam, kded, portals, and its environment (DISPLAY,
+# WAYLAND_DISPLAY, XDG_CURRENT_DESKTOP=KDE). Those leftovers fought gamescope for focus and
+# the display: the remote stopped reaching the shell and the screen blanked and flashed.
+export FACTION_DESKTOP=1
 # A "Return to TV" icon on the desktop itself, so the way back never needs the app menu.
 d=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
 [ -e "$d/faction-return-tv.desktop" ] || \
@@ -8,7 +17,13 @@ d=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
 cmd=$(python3 -m faction.session.desktop session-command 2>/dev/null || echo startplasma-wayland)
 command -v "$cmd" >/dev/null || cmd=startplasma-wayland
 case "$cmd" in
-  gnome-session) export XDG_SESSION_TYPE=wayland; exec gnome-session ;;
-  startxfce4|cinnamon-session|budgie-desktop) exec startx /usr/bin/"$cmd" -- vt1 ;;
-  *) exec "/usr/bin/$cmd" ;;
+  gnome-session) export XDG_SESSION_TYPE=wayland; gnome-session ;;
+  startxfce4|cinnamon-session|budgie-desktop) startx /usr/bin/"$cmd" -- vt1 ;;
+  *) "/usr/bin/$cmd" ;;
 esac
+rc=$?
+
+# Desktop is over: leave nothing of it behind for the TV session.
+systemctl --user stop graphical-session.target plasma-workspace.target 2>/dev/null
+exec loginctl terminate-user "$(id -un)"
+exit "$rc"

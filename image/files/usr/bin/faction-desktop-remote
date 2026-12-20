@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+# Desktop mode only (FACTION_DESKTOP=1 from faction-session-desktop): Input / hold Home menu.
+exec python3 -m faction.session.desktop_remote "$@"
