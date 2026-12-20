@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import grp
 import json
+import logging
 import os
 import pwd
 import re
@@ -22,6 +23,50 @@ AVATARS = [f"avatar-{i:02d}" for i in range(1, 25)]
 SWITCH_FILE = Path("/run/faction/switch-to")
 SETUP_DONE = paths.STATE / "setup-done"
 NAME_RE = re.compile(r"^[^\x00-\x1f/\\]{1,32}$")
+ETC_GROUP, ETC_GSHADOW, LIB_GROUP = Path("/etc/group"), Path("/etc/gshadow"), Path("/usr/lib/group")
+
+
+def _group_names(path: Path) -> set[str]:
+    try:
+        return {l.split(":", 1)[0] for l in path.read_text().splitlines() if l and not l.startswith("#")}
+    except OSError:
+        return set()
+
+
+def ensure_etc_groups(groups: list[str], etc_group: Path = ETC_GROUP, etc_gshadow: Path = ETC_GSHADOW,
+                      lib_group: Path = LIB_GROUP) -> list[str]:
+    """Copy groups that live only in /usr/lib/group (nss-altfiles on Fedora Atomic) into /etc.
+
+    useradd -G resolves such groups through NSS but then can't add the member to /etc/group,
+    so it fails ("group 'audio' does not exist in /etc/group"). Returns the groups that exist
+    afterwards; ones found nowhere are dropped so one missing group can't block a profile.
+    """
+    have = _group_names(etc_group)
+    lib = {}
+    try:
+        for l in lib_group.read_text().splitlines():
+            if l and not l.startswith("#"):
+                lib[l.split(":", 1)[0]] = l
+    except OSError:
+        pass
+    shadow = _group_names(etc_gshadow) if etc_gshadow.exists() else None
+    out = []
+    for g in groups:
+        if g not in have:
+            if g not in lib:
+                try:
+                    grp.getgrnam(g)
+                except KeyError:
+                    continue            # no such group anywhere: skip it
+            else:
+                f = lib[g].split(":")
+                with etc_group.open("a") as fh:
+                    fh.write(f"{f[0]}:x:{f[2]}:\n")
+                if shadow is not None and g not in shadow:
+                    with etc_gshadow.open("a") as fh:
+                        fh.write(f"{g}:!::\n")
+        out.append(g)
+    return out
 
 
 class Store:
@@ -62,8 +107,13 @@ class Store:
         return f"p{i}"
 
     def _run(self, *cmd: str) -> None:
-        if not self.dry_run:
-            subprocess.run(cmd, check=True, capture_output=True)
+        if self.dry_run:
+            return
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            # Surface the tool's own message (shown on the TV and in the journal).
+            msg = (r.stderr or r.stdout).strip() or f"exit status {r.returncode}"
+            raise RuntimeError(f"{cmd[0]}: {msg}")
 
     def create(self, data: dict) -> str:
         name = str(data.get("name", "")).strip()
@@ -75,7 +125,8 @@ class Store:
             try:
                 pwd.getpwnam(user)
             except KeyError:
-                self._run("useradd", "-m", "-c", name, "-G", PROFILE_GROUPS, user)
+                groups = ensure_etc_groups(PROFILE_GROUPS.split(","))
+                self._run("useradd", "-m", "-c", name, "-G", ",".join(groups), user)
                 self._run("passwd", "-d", user)
         card = {"name": name, "avatar": data.get("avatar") or AVATARS[0],
                 "accent": data.get("accent") or "#78c8ff", "guest": guest,
@@ -148,7 +199,11 @@ class AccountsInterface(ServiceInterface):
 
     @method()
     def CreateProfile(self, data: "s") -> "s":
-        user = self.store.create(json.loads(data))
+        try:
+            user = self.store.create(json.loads(data))
+        except Exception:
+            logging.exception("CreateProfile failed")
+            raise
         self.ProfilesChanged()
         return user
 
