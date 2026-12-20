@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: Settings › Updates › Check now works. It used to fail with "Updater unavailable"; it now downloads the newest system update and tells you when it is ready, that you are up to date, or why it could not check.
 - fixed: A menu opened on top of another one (like the quick menu over button setup) now always shows on top and gets the remote, instead of opening hidden underneath.
 - new: The Input menu has Terminal (a text console) and Claude Code (Remote Control, installed on first use). Press Input on any console to get back to the TV.
 - new: "Set up all buttons" walks through every remote button in one go: press each one when asked, hold it to make it a long press, or tap one you already set to skip.
