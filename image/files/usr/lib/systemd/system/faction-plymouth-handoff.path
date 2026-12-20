@@ -1,0 +1,9 @@
+[Unit]
+Description=Quit the boot splash when the TV shell asks (first frame on screen)
+
+[Path]
+PathExists=/run/faction/splash-handoff
+Unit=faction-plymouth-handoff.service
+
+[Install]
+WantedBy=multi-user.target

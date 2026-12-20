@@ -29,10 +29,11 @@ kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "vt.global_curs
 K
 plymouth-set-default-theme faction
 rm -f /usr/share/plymouth/themes/faction/preview-final.png
-# Seamless handoff: systemd must not quit plymouth when greetd starts; the shell does it
-# (faction-plymouth-handoff). A failsafe quits it after 45 s if the TV session never shows.
+# Seamless handoff: systemd must not quit plymouth when greetd starts. greetd deactivates it
+# (drop-in) so the compositor can take DRM master; the shell then asks root to quit it
+# (faction-plymouth-handoff -> .path unit). A failsafe quits it after 45 s regardless.
 systemctl mask plymouth-quit.service plymouth-quit-wait.service
-systemctl enable faction-plymouth-failsafe.timer
+systemctl enable faction-plymouth-failsafe.timer faction-plymouth-handoff.path
 
 # Rebuild the initramfs so the boot animation starts as early as possible (same recipe
 # as Universal Blue). If dracut fails the image still boots, just with the stock splash.

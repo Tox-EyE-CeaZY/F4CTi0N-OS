@@ -1,0 +1,7 @@
+[Unit]
+Description=Quit the boot splash, keeping its last frame (shell handoff)
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth quit --retain-splash
+ExecStartPost=/usr/bin/rm -f /run/faction/splash-handoff
