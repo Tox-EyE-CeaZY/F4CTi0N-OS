@@ -196,7 +196,7 @@ def test_mode_switch_actions(qapp, tmp_path):
     assert spin(qapp, until=lambda: quick)
     assert remote == []                     # signal-only: nothing leaks into the normal remote path
     tiles = {t["id"]: t for t in sh.modes.tiles}
-    assert set(tiles) == {"tv", "steam", "desktop"} and tiles["tv"]["current"]
+    assert set(tiles) == {"tv", "steam", "desktop", "terminal", "claude"} and tiles["tv"]["current"]
 
 
 def test_steam_tile_rules(qapp, tmp_path):
@@ -390,3 +390,18 @@ def test_power_restore_toggle(qapp, tmp_path, monkeypatch):
     sh.power_.setRestore(False)
     assert spin(qapp, until=lambda: not sh.power_.restoreEnabled)
     assert not any(a[0] == "pkexec" for a in ran)
+
+
+def test_terminal_and_claude_tiles_call_console(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh._mock = False
+    calls, toasts = [], []
+    sh.modes.toast.connect(lambda t, b, i: toasts.append((t, b)))
+    sh.bus.call = lambda comp, member, *a, cb=None: (calls.append((comp, member) + a), cb and cb("", ""))
+    sh.modes.switchTo("terminal")
+    sh.modes.switchTo("claude")
+    assert calls == [("Console", "ShowTerminal", 2), ("Console", "StartClaudeRemote")]
+    assert toasts == []
+    sh.bus.call = lambda comp, member, *a, cb=None: cb("Only a F4CTi0N profile can start Claude Code", "")
+    sh.modes.switchTo("claude")
+    assert toasts == [("Couldn't open Claude Code", "Only a F4CTi0N profile can start Claude Code")]

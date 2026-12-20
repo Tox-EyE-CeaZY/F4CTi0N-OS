@@ -1,12 +1,15 @@
 import QtQuick
 
-// F4CTi0N / Steam / Desktop switcher. Opened by org.faction.Input Action "mode_switch"
+// F4CTi0N / Steam / Desktop / Terminal / Claude Code switcher. Opened by org.faction.Input Action "mode_switch"
 // (onn Input button, hold Guide, hold TV on the Siri Remote) and works on top of Steam or a game.
 Overlay {
     id: ms
     z: 90
     dimOpacity: Theme.lite ? 0.88 : 0.7
     property bool chosen: false
+    // five tiles: shrink them to fit the screen (420 px each when there's room)
+    readonly property int tileCount: Math.max(1, Modes.tiles.length)
+    readonly property real tileW: Math.min(420, (width - 160 - 36 * (tileCount - 1)) / tileCount)
     function popup() { chosen = false; show(); Qt.callLater(function () {
         var cur = 0
         for (var i = 0; i < Modes.tiles.length; ++i) if (Modes.tiles[i].current) cur = i
@@ -31,7 +34,7 @@ Overlay {
             model: Modes.tiles; keyNavigationEnabled: true; focus: true
             delegate: FocusScope {
                 id: tile
-                width: 420; height: 380
+                width: ms.tileW; height: 380
                 focus: ListView.isCurrentItem
                 property bool cur: ListView.isCurrentItem
                 scale: activeFocus ? 1.07 : 1

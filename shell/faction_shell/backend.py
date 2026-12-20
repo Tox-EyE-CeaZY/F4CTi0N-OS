@@ -824,6 +824,10 @@ class Modes(QObject):
              "enabled": bool(steam_ok), "reason": "" if steam_ok else steam_why, "current": self._current == "steam"},
             {"id": "desktop", "label": "Desktop", "sub": "Full desktop, TV mode closes", "icon": "desktop",
              "enabled": True, "reason": "", "current": False},
+            {"id": "terminal", "label": "Terminal", "sub": "Text console. Input comes back", "icon": "terminal",
+             "enabled": True, "reason": "", "current": False},
+            {"id": "claude", "label": "Claude Code", "sub": "Remote Control from your phone", "icon": "claude",
+             "enabled": True, "reason": "", "current": False},
         ]
         self.tilesChanged.emit()
 
@@ -874,6 +878,22 @@ class Modes(QObject):
             self._rebuild()
             sh.providers.focus_shell()
             sh.navigate.emit("home")
+        elif mode == "terminal":
+            self._console("ShowTerminal", 2, what="the terminal", mock="Would switch to tty2")
+        elif mode == "claude":
+            self._console("StartClaudeRemote", what="Claude Code", mock="Would start Claude Code Remote Control on tty8")
+
+    def _console(self, member, *args, what="", mock=""):
+        """org.faction.Console (faction-system) switches VTs as root; replies "" or an error."""
+        if self.shell._mock:
+            self.toast.emit("Mock", mock, "terminal")
+            return
+
+        def done(res, err):
+            msg = err or res
+            if msg:
+                self.toast.emit(f"Couldn't open {what}", str(msg), "warning")
+        self.shell.bus.call("Console", member, *args, cb=done)
 
     def _go_steam(self):
         if not self._steam.get("ok"):
