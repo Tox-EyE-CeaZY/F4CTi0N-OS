@@ -5,6 +5,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 
 ## Unreleased
 - fixed: A menu opened on top of another one (like the quick menu over button setup) now always shows on top and gets the remote, instead of opening hidden underneath.
+- new: The Input menu has Terminal (a text console) and Claude Code (Remote Control, installed on first use). Press Input on any console to get back to the TV.
 - new: "Set up all buttons" walks through every remote button in one go: press each one when asked, hold it to make it a long press, or tap one you already set to skip.
 - new: Hold a button for about a second while programming it to use it only when held; its normal press stays the same.
 - fixed: After programming a button, the button list stays where you were instead of jumping back to the top.

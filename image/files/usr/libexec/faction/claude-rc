@@ -1,0 +1,45 @@
+#!/usr/bin/bash
+# Claude Code Remote Control on a text console (tty8), started from the remote's Input menu
+# (org.faction.Console.StartClaudeRemote, faction-system). Runs as the profile user.
+# Installs Claude Code into ~/.local/bin on first use (the official native installer; /usr is
+# read-only on an image-based system), then runs `claude remote-control` in ~/Claude.
+# Press Input on the remote to go back to the TV; this keeps running in the background.
+export PATH="$HOME/.local/bin:$PATH"
+WORKDIR="$HOME/Claude"
+
+say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+pause() { printf '\nPress OK (Enter) to %s, or Input to go back to the TV.\n' "$1"; read -r _ || sleep 5; }
+
+clear
+cat <<'BANNER'
+  F4CTi0N  ·  Claude Code Remote Control
+  ---------------------------------------
+  Open the session from claude.ai/code or the Claude app on your phone.
+  Press Input on the remote to go back to the TV (Claude keeps running).
+  First time only: answer y to the questions below with a USB keyboard.
+BANNER
+
+if ! command -v claude >/dev/null 2>&1; then
+    say "Installing Claude Code (first time only)…"
+    if ! curl -fsSL https://claude.ai/install.sh | bash; then
+        say "Install failed. Check the network (Settings > Wi-Fi) and try again."
+        pause "close"
+        exit 1
+    fi
+    hash -r
+fi
+
+mkdir -p "$WORKDIR" && cd "$WORKDIR" || cd "$HOME" || exit 1
+NAME="$(hostname -s 2>/dev/null || echo f4cti0n) TV"
+
+while :; do
+    claude remote-control --name "$NAME"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        say "Claude Code stopped (exit $rc). If you aren't signed in yet, sign in now:"
+        printf 'Starting Claude Code: type /login, follow the steps, then type /exit.\n'
+        pause "sign in"
+        claude
+    fi
+    pause "start Remote Control again"
+done
