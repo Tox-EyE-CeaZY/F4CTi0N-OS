@@ -790,6 +790,7 @@ class Updates(QObject):
             if err:
                 self.toast.emit("Couldn't check for updates", _short(err), "warning")
             self.refresh()
+        # The result arrives later as UpdateReady or CheckFinished (a download can take minutes).
         self.bus.call("Updater", "CheckNow", cb=done)
 
     @Slot()
@@ -809,6 +810,13 @@ class Updates(QObject):
         if comp == "Updater" and member == "UpdateReady":
             self._ready = args[0] == "os" or self._ready
             self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
+            self.refresh()
+        elif comp == "Updater" and member == "CheckFinished":
+            ok, message = (list(args) + [False, ""])[:2]
+            if ok:
+                self.toast.emit("You're up to date", "", "check")
+            else:
+                self.toast.emit("Couldn't check for updates", _short(message), "warning")
             self.refresh()
 
 
