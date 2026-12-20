@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 
 from ..common import paths
-from . import art, desktop, heroic, lutris, steam
+from . import art, desktop, heroic, local, lutris, steam
 
-SCANNERS = {"steam": steam.scan, "heroic": heroic.scan, "lutris": lutris.scan,
+SCANNERS = {"steam": steam.scan, "heroic": heroic.scan, "lutris": lutris.scan, "local": local.scan,
             "desktop": lambda home=None: desktop.scan(**({"home": home} if home else {}), include_apps=False)}
 
 

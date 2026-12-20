@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Window
 
 // Liquid-glass surface: blurred live backdrop + tint + specular rim.
 // Lite tier: same look without live blur (denser tint).
@@ -9,7 +10,10 @@ Item {
     property real radius: Theme.radius
     property real tint: 1.0                 // multiplier on Theme.glassTint
     property color tintColor: "white"
-    property bool live: !Theme.lite && backdrop !== null
+    // The blur samples the shell window's background. In another window (the overlay drawn over a
+    // running app) there is nothing of it to sample, so the glass would come out see-through: use
+    // the dense lite-tier fill there instead.
+    property bool live: !Theme.lite && backdrop !== null && backdrop.Window.window === g.Window.window
     property bool eatClicks: true
     default property alias content: inner.data
 
@@ -63,7 +67,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: g.radius
-        color: Theme.glassFill
+        color: g.live ? Theme.glassFill : Qt.rgba(0.11, 0.13, 0.22, 0.92)
     }
     Rectangle {
         anchors.fill: parent

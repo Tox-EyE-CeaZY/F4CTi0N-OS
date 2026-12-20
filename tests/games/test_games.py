@@ -343,6 +343,12 @@ def test_menus_draw_over_the_running_app(home):
     cmds.clear()
     s.show_overlay("0x600001", False)     # keys go back to the app before it's invisible
     assert props() == [("STEAM_INPUT_FOCUS", "0"), ("_NET_WM_WINDOW_OPACITY", "0")]
+    cmds.clear()
+    s.show_overlay("0x600001", True, False)   # volume HUD: drawn over the app, app keeps the keys
+    assert props() == [("STEAM_INPUT_FOCUS", "0"), ("_NET_WM_WINDOW_OPACITY", str(0xFFFFFFFF))]
+    cmds.clear()
+    s.show_overlay("0x600001", False, True)   # hidden never holds the keys
+    assert props() == [("STEAM_INPUT_FOCUS", "0"), ("_NET_WM_WINDOW_OPACITY", "0")]
 
     class P:
         pid = 999999

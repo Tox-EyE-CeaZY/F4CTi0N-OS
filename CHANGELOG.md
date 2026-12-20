@@ -9,6 +9,9 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 - fixed: After leaving Steam, the remote moves around Faction again. Steam's own menu was quietly keeping the remote.
 - fixed: Closing Steam from the open-apps list asks Steam to shut down and, if it freezes on "Shutting down Steam", finishes the job. Faction also clears a Steam that froze while exiting by itself.
 - new: Hold Power for 3 seconds to restart. It works even if everything else has frozen; keep holding (or press it again) to force it. A tap still puts the TV to sleep.
+- fixed: The remote's volume buttons now work everywhere in TV mode (home, apps, videos, games), not just in the Desktop and the music player.
+- new: A volume indicator slides in at the top right when you change the volume or mute, on top of whatever is playing.
+- improved: The quick menu (hold Home) now darkens what's behind it, so its buttons are easy to read over bright apps and videos.
 - fixed: Settings › Updates › Check now works. It used to fail with "Updater unavailable"; it now downloads the newest system update and tells you when it is ready, that you are up to date, or why it could not check.
 - new: Navigation sounds: a soft tick as you move between buttons, a blip on OK and a lower one on Back. Turn them off in Settings › Display & Sound.
 - improved: Apps, tiles and menu buttons now dip and spring back when you press OK, so every press visibly lands.

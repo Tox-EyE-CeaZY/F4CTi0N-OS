@@ -12,7 +12,7 @@ Window {
     visibility: Launch.windowed ? Window.Windowed : Window.FullScreen
     property alias backdrop: bg
     property string screenshotPath: ""
-    onScreenshotPathChanged: if (screenshotPath) (Launch.page === "overapp" ? appOverlay.stage : stage).grabToImage(function (r) { r.saveToFile(win.screenshotPath); Qt.quit() }, Qt.size(1920, 1080))
+    onScreenshotPathChanged: if (screenshotPath) (Launch.page.indexOf("overapp") >= 0 ? appOverlay.stage : stage).grabToImage(function (r) { r.saveToFile(win.screenshotPath); Qt.quit() }, Qt.size(1920, 1080))
 
     Binding { target: Theme; property: "lite"; value: Shell.lite }
     Binding { target: Theme; property: "reduceMotion"; value: Shell.reduceMotion }
@@ -120,6 +120,7 @@ Window {
             Keyboard { id: osk }
             LaunchingOverlay { id: launchingOverlay }
             Toasts { id: toasts }
+            VolumeHud { id: volumeHud }
 
             // safe-mode countdown hint
             Glass {
@@ -203,6 +204,10 @@ Window {
             if (gameOverlay.open) { gameOverlay.chosen = true; gameOverlay.hide() }   // the game stays behind
             recents.popup()
         }
+        function onVolumeHud(overApp) {
+            if (overApp) { volumeHud.shown = false; appOverlay.showVolume() }
+            else { appOverlay.hideVolume(); volumeHud.poke() }
+        }
         function onHomeChanged() { if (Shell.home.length) boot.ready = true }
     }
     Connections {
@@ -268,6 +273,9 @@ Window {
             else if (p === "switcher") Modes.open()
             else if (p === "recents") Shell.openRecents()
             else if (p === "overapp") appOverlay.showSwitcher()
+            else if (p === "volume") volumeHud.poke()
+            else if (p === "volumeoverapp") appOverlay.showVolume()
+            else if (p === "quickoverapp") appOverlay.showQuick()
             else if (p === "screenoff") Power.enterScreenOff()
             else if (p === "remap") remap.start("bt:xbox")
             else if (p === "sweep") remap.startSweep("bt:siri")

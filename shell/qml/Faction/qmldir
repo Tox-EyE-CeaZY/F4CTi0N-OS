@@ -40,3 +40,4 @@ ModeSwitcher 1.0 ModeSwitcher.qml
 RemapScreen 1.0 RemapScreen.qml
 AppOverlayWindow 1.0 AppOverlayWindow.qml
 Recents 1.0 Recents.qml
+VolumeHud 1.0 VolumeHud.qml
