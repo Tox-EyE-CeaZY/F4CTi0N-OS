@@ -4,6 +4,9 @@ import QtQuick
 Overlay {
     id: qm
     z: 60
+    // same weight of dim as the Input menu, plus a scrim that darkens toward the bar, so the
+    // labels read on any background (bright games and videos included)
+    dimOpacity: Theme.lite ? 0.85 : 0.6
     property var actions: [
         {id: "switch", label: "Switch profile", icon: "user"},
         {id: "pair", label: "Controllers", icon: "gamepad"},
@@ -31,6 +34,15 @@ Overlay {
         case "sleep": Power.sleep(); break
         case "restart": Shell.power("reboot"); break
         case "off": Shell.power("poweroff"); break
+        }
+    }
+    Rectangle {
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: 560
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(0.01, 0.02, 0.05, 0) }
+            GradientStop { position: 0.55; color: Qt.rgba(0.01, 0.02, 0.05, 0.45) }
+            GradientStop { position: 1; color: Qt.rgba(0.01, 0.02, 0.05, 0.8) }
         }
     }
     Glass {

@@ -42,3 +42,4 @@ AppOverlayWindow 1.0 AppOverlayWindow.qml
 NowPlaying 1.0 NowPlaying.qml
 MediaButton 1.0 MediaButton.qml
 EqBars 1.0 EqBars.qml
+VolumeHud 1.0 VolumeHud.qml

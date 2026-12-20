@@ -33,7 +33,11 @@ DEBOUNCE_S = 0.35            # the remote's key and its D-Bus action arrive toge
 
 # mpv's own key bindings for videos. Remote keys reach mpv as keys; play/pause/next/prev are handled
 # by Player over IPC (from the D-Bus action) so mpv must ignore them or they would toggle twice.
+# Volume keys set the system volume (shell Volume HUD), never mpv's own (same as the shipped input.conf).
 VIDEO_INPUT_CONF = """\
+VOLUME_UP ignore
+VOLUME_DOWN ignore
+MUTE ignore
 PLAYPAUSE ignore
 PLAY ignore
 PAUSE ignore

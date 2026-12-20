@@ -4,6 +4,9 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: The remote's volume buttons now work everywhere in TV mode (home, apps, videos, games), not just in the Desktop and the music player.
+- new: A volume indicator slides in at the top right when you change the volume or mute, on top of whatever is playing.
+- improved: The quick menu (hold Home) now darkens what's behind it, so its buttons are easy to read over bright apps and videos.
 - fixed: Settings › Updates › Check now works. It used to fail with "Updater unavailable"; it now downloads the newest system update and tells you when it is ready, that you are up to date, or why it could not check.
 - new: Navigation sounds: a soft tick as you move between buttons, a blip on OK and a lower one on Back. Turn them off in Settings › Display & Sound.
 - improved: Apps, tiles and menu buttons now dip and spring back when you press OK, so every press visibly lands.
