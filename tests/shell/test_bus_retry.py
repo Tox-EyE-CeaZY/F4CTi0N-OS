@@ -23,3 +23,18 @@ def test_keep_trying_until_connected(qapp, monkeypatch):
     finally:
         loop.close()
     assert "system" in b._buses and len(tries) == 3
+
+
+def test_message_handler_accepted_by_dbus_fast(qapp):
+    # dbus-fast >= 5 rejects multi-parameter handlers; the old `lambda m, k=kind:` meant the
+    # shell never connected to any bus ("Accounts unavailable" on first-time setup).
+    import pytest
+    dbus_aio = pytest.importorskip("dbus_fast.aio")
+    from faction_shell import bus as busmod
+    b = busmod.Bus(connect=False)
+    async def check():
+        mb = dbus_aio.MessageBus(bus_address="unix:path=/nonexistent")
+        mb.add_message_handler(b._message_handler("system"))
+        with pytest.raises(Exception):
+            mb.add_message_handler(lambda m, k="system": None)   # the old handler
+    asyncio.run(check())

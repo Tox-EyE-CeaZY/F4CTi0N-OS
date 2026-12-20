@@ -149,7 +149,7 @@ class Bus(QObject):
     async def _connect(self, kind, bus_type):
         bus = await MessageBus(bus_type=bus_type).connect()
         self._buses[kind] = bus
-        bus.add_message_handler(lambda m, k=kind: self._on_message(k, m))
+        bus.add_message_handler(self._message_handler(kind))
         await self._dbus(bus, "AddMatch", "s", ["type='signal',path_namespace='/org/faction'"])
         await self._dbus(bus, "AddMatch", "s", [
             "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.faction'"])
@@ -157,6 +157,14 @@ class Bus(QObject):
         for n in (names or [[]])[0]:
             if n.startswith(PREFIX) and bus_kind(n[len(PREFIX):]) == kind:
                 self._avail.emit(n[len(PREFIX):], True)
+
+    def _message_handler(self, kind):
+        # dbus-fast >= 5 rejects handlers with more than one parameter (even a defaulted one,
+        # as in `lambda m, k=kind: ...`); that left the shell with no bus at all, so every
+        # device service read as "unavailable" ("Couldn't create profile: Accounts unavailable").
+        def handler(msg):
+            self._on_message(kind, msg)
+        return handler
 
     async def _dbus(self, bus, member, sig, body):
         reply = await bus.call(Message(destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
