@@ -10,6 +10,11 @@ install -d "$DEST/usr/share/faction/browser" "$DEST/usr/libexec/faction" "$DEST/
            "$DEST/usr/share/applications" "$DEST/usr/share/icons/hicolor/128x128/apps"
 rm -rf "$DEST/usr/share/faction/browser/extension"
 cp -r "$SRC/extension" "$DEST/usr/share/faction/browser/extension"
+# YouTube app (faction-youtube): its own small extension, separate from the browser's overlay.
+install -d "$DEST/usr/share/faction/youtube"
+rm -rf "$DEST/usr/share/faction/youtube/extension"
+cp -r "$SRC/youtube/extension" "$DEST/usr/share/faction/youtube/extension"
+install -m 0755 "$SRC/youtube/bin/faction-youtube" "$DEST/usr/bin/"
 install -m 0755 "$SRC/bin/faction-browser" "$SRC/bin/faction-browser-chrome-setup" "$DEST/usr/bin/"
 install -m 0755 "$SRC/native-host/faction-browser-host" "$SRC/native-host/faction-browser-host-flatpak" "$DEST/usr/libexec/faction/"
 install -m 0644 "$SRC/native-host/org.faction.browser.json" "$DEST/etc/chromium/native-messaging-hosts/"

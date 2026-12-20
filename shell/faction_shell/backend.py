@@ -106,15 +106,15 @@ class Settings(QObject):
 
 # --------------------------------------------------------------------------- Apps
 BUILTINS = [
-    {"id": "faction.browser", "name": "Browser", "icon": "browser", "color": "#3d7bff",
+    {"id": "faction.browser", "name": "Browser", "icon": "chromium", "color": "#2a3140",
      "action": {"type": "builtin", "id": "browser"}},
     {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
-    {"id": "faction.steam", "name": "Steam", "icon": "gamepad", "color": "#1b2838", "tier": "full",
+    {"id": "faction.steam", "name": "Steam", "icon": "steam", "color": "#1b2838", "tier": "full",
      "action": {"type": "builtin", "id": "steam"}},
-    {"id": "faction.android", "name": "Android Apps", "icon": "android", "color": "#3ddc84", "tier": "full",
+    {"id": "faction.android", "name": "Android Apps", "icon": "android", "color": "#1f2a24", "tier": "full",
      "action": {"type": "builtin", "id": "waydroid"}},
     {"id": "faction.settings", "name": "Settings", "icon": "settings", "color": "#6b7280",
      "action": {"type": "navigate", "page": "settings"}},
@@ -1500,7 +1500,9 @@ class Shell(QObject):
         browser = ["faction-browser"] if shutil.which("faction-browser") else ["chromium-browser"]
         cmds = {
             "browser": [browser],
-            "youtube": [browser + ["--app=https://www.youtube.com/tv"]],
+            # Dedicated app (browser/youtube): own Chromium instance with a TV identity, so
+            # youtube.com/tv serves its TV interface instead of "get the YouTube app".
+            "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
             "steam": [["steam", "-gamepadui"]],
             "waydroid": [["waydroid", "show-full-ui"]],
         }.get(bid, [])
