@@ -28,6 +28,12 @@ echo "clearpart --all --initlabel --disklabel=gpt --drives=${target#/dev/}" > /t
 echo "ignoredisk --only-use=${target#/dev/}" >> /tmp/faction-disk.ks
 %end
 
+# Runs after partitioning, right before the system image is copied ("Deployment starting").
+# That step can sit with no visible progress for a long time from a USB stick.
+%pre-install --interpreter=/usr/bin/bash
+printf '\\n  FACTION AUTO-INSTALL: copying the system to disk. From USB this can take 20-40+ minutes\\n  with no visible progress. This is normal. Do not power off or remove the USB stick.\\n\\n' > /dev/tty1
+%end
+
 %post --erroronfail
 bootc switch --mutate-in-place --transport registry ghcr.io/@OWNER@/@IMAGE@:stable
 %end

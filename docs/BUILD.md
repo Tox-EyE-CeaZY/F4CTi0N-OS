@@ -19,6 +19,7 @@ The GHCR package must be **public** (repo Settings → Packages → visibility) 
 2. Boot it. On a Mac: hold **Option (⌥)** at the chime and pick "EFI Boot". With a broken built-in keyboard, a USB keyboard works for this one step.
    - **interactive**: normal installer; needs a mouse or keyboard once.
    - **autoinstall**: no input at all. Erases the largest internal disk after a 30 s on-screen countdown (pull the stick to cancel), installs, reboots into F4CTi0N.
+   - **Slow step is normal:** at "Deployment starting: /run/install/repo/container" the installer copies the whole system image off the USB stick. It can sit there for **20–40+ minutes** with the progress bar frozen (seen on the 2015 MacBook Pro). Don't power off or pull the stick; it finishes on its own. A USB 3 stick in a USB 3 port is fastest. The autoinstall ISO prints this warning on screen before the step starts.
 3. First boot creates the `tv` user and lands on Home. If no remote/controller is found, pairing mode starts automatically: hold your Xbox controller's pair button near the machine.
 
 ## Updates
