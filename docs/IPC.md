@@ -13,7 +13,8 @@ Per-profile services run in the TV session on the **session bus**: Shell, Downlo
 ## org.faction.Input  (faction-inputd)
 Methods
 - `ListDevices() -> s` JSON `[{id, name, kind: remote|gamepad|keyboard|mouse|ir|phone, bus: bt|usb|ir|virtual, battery?:int}]`
-- `StartLearn(action: s, device_id: s) -> b` — next key from device (or any if "") is bound to action. Emits `Learned`.
+- `StartLearn(action: s, device_id: s) -> b` — next key from device (or any if "") is bound to action. Emits `Learned`. A tap binds the button's normal press; holding it ≥ 0.8 s binds its long press only (stored as `"hold": {code: {"ms": 700, "action": …}}`), and `Learned` reports the code as `hold:<code>`.
+- `StartLearnSkipping(action: s, device_id: s, skip_codes_json: s) -> b` — `StartLearn` for the one-sweep "Set up all buttons" flow: a tap on a button in the JSON list binds nothing and emits `LearnSkipped`.
 - `CancelLearn()`
 - `ResetDevice(device_id: s)` — drop custom bindings.
 - `SetProfile(profile: s)` — `dpad|pointer|gamepad|keyboard|passthrough` (shell sets this on app focus).
@@ -21,7 +22,8 @@ Methods
 Signals
 - `Action(action: s, device_id: s)` — every normalized action (shell can use these, but primarily reads uinput keys).
 - `DevicesChanged(devices_json: s)`
-- `Learned(action: s, device_id: s, code: s)`
+- `Learned(action: s, device_id: s, code: s)` — code is `hold:<code>` for a long-press binding
+- `LearnSkipped(action: s, device_id: s, code: s)`
 - `NoInputDevices()` / `InputDeviceAvailable()`
 
 ## org.faction.Pairing  (faction-paird)

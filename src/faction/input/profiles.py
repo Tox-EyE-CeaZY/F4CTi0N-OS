@@ -142,13 +142,19 @@ class ProfileStore:
         except (OSError, ValueError):
             return {}
 
-    def bind(self, device_id: str, code: str, action: str) -> None:
+    def bind(self, device_id: str, code: str, action: str, hold_ms: int = 0) -> None:
+        """Bind a button (evdev key name or "scan:<hex>") to action. hold_ms > 0 binds the
+        button's long press instead ("hold": {code: {"ms", "action"}}); its tap is unchanged."""
         data = self.load_learned(device_id)
-        if code.startswith("scan:"):
-            sec, key = "scancodes", normalize_scan(code[5:])
+        if hold_ms:
+            key = "scan:" + normalize_scan(code[5:]) if code.startswith("scan:") else code
+            data.setdefault("hold", {})[key] = None if action == "none" else {"ms": hold_ms, "action": action}
         else:
-            sec, key = "keys", code
-        data.setdefault(sec, {})[key] = None if action == "none" else action
+            if code.startswith("scan:"):
+                sec, key = "scancodes", normalize_scan(code[5:])
+            else:
+                sec, key = "keys", code
+            data.setdefault(sec, {})[key] = None if action == "none" else action
         self._write(device_id, data)
 
     def reset(self, device_id: str) -> None:

@@ -110,9 +110,22 @@ class Mapper:
                               else ev.code, ev.code)
             action = self._lookup(ev.code, scan)
             self._down[ev.code] = action
-            return raw + [learn] + (self._press(ev.code, action, now) if action else [])
+            rule = self._button_hold(ev.code, scan)
+            if action or rule:
+                return raw + [learn] + self._press(ev.code, action, now, rule)
+            return raw + [learn]
         action = self._down.pop(ev.code, None)
-        return self._release(ev.code, action) if action else []
+        if action or ev.code in self._hold:
+            return self._release(ev.code, action)
+        return []
+
+    def _button_hold(self, code: str, scan: int | None) -> dict | None:
+        """Per-button long-press binding ("hold": {"KEY_X" | "scan:0x..": {"ms", "action"}}).
+        Action-keyed rules ("hold": {"back": ...}) are handled in _press."""
+        hold = self.profile.get("hold") or {}
+        rule = hold.get(f"scan:{hex(scan)}") if scan is not None else None
+        rule = rule or hold.get(code)
+        return rule if isinstance(rule, dict) and rule.get("action") else None
 
     def _scan_only(self, scan: int, now: float) -> list:
         """IR scancode without a keymap entry: learnable, and a tap if bound."""
@@ -123,18 +136,18 @@ class Mapper:
         return out
 
     # press / release with long-press rules and pointer-mode clicks
-    def _press(self, code: str, action: str, now: float) -> list:
-        rule = (self.profile.get("hold") or {}).get(action)
+    def _press(self, code: str, action: str | None, now: float, rule: dict | None = None) -> list:
+        rule = rule or (self.profile.get("hold") or {}).get(action or "")
         if rule:
             self._hold[code] = [action, now + rule.get("ms", 700) / 1000.0, rule, False]
             return []
-        return self._out(action, 1)
+        return self._out(action, 1) if action else []
 
-    def _release(self, code: str, action: str) -> list:
+    def _release(self, code: str, action: str | None) -> list:
         h = self._hold.pop(code, None)
-        if h:
-            return [] if h[3] else self._out_tap(h[0])
-        return self._out(action, 0)
+        if h:   # released before the hold fired: a tap (nothing, for a hold-only button)
+            return [] if h[3] or not h[0] else self._out_tap(h[0])
+        return self._out(action, 0) if action else []
 
     def _out(self, action: str, value: int) -> list:
         if self.mode == "pointer" and action == "select":

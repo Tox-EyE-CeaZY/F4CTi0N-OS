@@ -60,6 +60,9 @@ class Input(MockService):
         self.later(1800, self._learned)
         return True
 
+    def StartLearnSkipping(self, action, device_id, skip_codes_json):
+        return self.StartLearn(action, device_id)
+
     def _learned(self):
         if self.learning:
             a, d = self.learning

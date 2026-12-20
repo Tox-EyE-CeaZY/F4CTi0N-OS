@@ -308,6 +308,24 @@ _PAD = {"BTN_SOUTH": "A", "BTN_EAST": "B", "BTN_WEST": "X", "BTN_NORTH": "Y", "B
         "BTN_THUMBR": "Right stick click"}
 
 
+def parse_learned_code(code: str) -> tuple[str, bool]:
+    """Learned reports a long-press binding as "hold:<code>"."""
+    code = str(code or "")
+    return (code[5:], True) if code.startswith("hold:") else (code, False)
+
+
+# Setup sweep ("Set up all buttons"): the functions a remote is walked through, in this order.
+SWEEP_ORDER = ("up", "down", "left", "right", "select", "back", "home", "menu", "play_pause",
+               "vol_up", "vol_down", "mute", "next", "prev", "search", "keyboard", "power",
+               "mode_switch", "quick_menu")
+
+
+def sweep_steps(rows) -> list:
+    """Remap rows -> [{action,label}] for the sweep, in SWEEP_ORDER, skipping what isn't offered."""
+    by = {r.get("action"): r for r in rows or []}
+    return [{"action": a, "label": by[a].get("label", a)} for a in SWEEP_ORDER if a in by]
+
+
 def _pretty_code(code: str) -> str:
     if code in _PAD:
         return _PAD[code]
@@ -339,6 +357,8 @@ class Devices(QObject):
     passkeyChanged = Signal()
     remapChanged = Signal()
     unbound = Signal(str, str, str)       # device_id, code, device name
+    learned = Signal(str, str, str, bool)  # action, device_id, code, hold (long press)
+    learnSkipped = Signal(str, str, str)   # action, device_id, code (setup sweep)
     devices = _prop("QVariantList", "_devices", devicesChanged)
     passkey = _prop("QVariantMap", "_passkey", passkeyChanged)
     pairing = _prop("QVariantMap", "_pairing", pairingChanged)
@@ -349,15 +369,19 @@ class Devices(QObject):
     @Slot(str)
     def loadRemap(self, device_id):
         """Build {device, name, rows:[{action,label,buttons}]} for the remap screen."""
-        st = {"device": device_id, "name": self._name_of(device_id), "rows": [], "loading": True}
+        # same device (refresh after a button was learned): keep the rows on screen until the new
+        # ones arrive, so the list doesn't empty out and lose its place
+        rows = self._remap.get("rows", []) if self._remap.get("device") == device_id else []
+        st = {"device": device_id, "name": self._name_of(device_id), "rows": rows, "loading": True}
         self._remap = st
         self.remapChanged.emit()
         box = {}
 
         def have():
             if "cat" in box and "bind" in box:
+                rows = build_remap_rows(box["cat"], box["bind"], self._app_actions())
                 self._remap = {"device": device_id, "name": st["name"], "loading": False,
-                               "rows": build_remap_rows(box["cat"], box["bind"], self._app_actions())}
+                               "rows": rows, "sweep": sweep_steps(rows)}
                 self.remapChanged.emit()
         self.bus.call_json("Input", "ListActions", cb=lambda r, e: (box.update(cat=r or []), have()), default=[])
         self.bus.call_json("Input", "Bindings", device_id, cb=lambda r, e: (box.update(bind=r or {}), have()), default={})
@@ -412,13 +436,22 @@ class Devices(QObject):
 
     @Slot(str, str)
     def startLearn(self, action, device_id):
-        self._learn = {"active": True, "action": action, "device": device_id, "code": ""}
+        self._learn = {"active": True, "action": action, "device": device_id, "code": "", "hold": False}
         self.learnChanged.emit()
         self.bus.call("Input", "StartLearn", action, device_id or "")
 
+    @Slot(str, str, "QVariantList")
+    def startSweepLearn(self, action, device_id, skip_codes):
+        """One step of "Set up all buttons": like startLearn, but a tap on a button set earlier in
+        the sweep skips this function (LearnSkipped) instead of moving that button."""
+        self._learn = {"active": True, "action": action, "device": device_id, "code": "", "hold": False}
+        self.learnChanged.emit()
+        self.bus.call("Input", "StartLearnSkipping", action, device_id or "",
+                      json.dumps([str(c) for c in (skip_codes or [])]))
+
     @Slot()
     def cancelLearn(self):
-        self._learn = {"active": False, "action": "", "device": "", "code": ""}
+        self._learn = {"active": False, "action": "", "device": "", "code": "", "hold": False}
         self.learnChanged.emit()
         self.bus.call("Input", "CancelLearn")
 
@@ -444,10 +477,16 @@ class Devices(QObject):
                 except (ValueError, IndexError):
                     self.refresh()
             elif member == "Learned":
-                self._learn = {"active": False, "action": args[0], "device": args[1], "code": args[2]}
+                code, hold = parse_learned_code(args[2])
+                self._learn = {"active": False, "action": args[0], "device": args[1], "code": code, "hold": hold}
                 self.learnChanged.emit()
+                self.learned.emit(args[0], args[1], code, hold)
                 if self._remap.get("device"):
                     self.loadRemap(self._remap["device"])
+            elif member == "LearnSkipped" and len(args) >= 3:
+                self._learn = {"active": False, "action": args[0], "device": args[1], "code": "", "hold": False}
+                self.learnChanged.emit()
+                self.learnSkipped.emit(args[0], args[1], args[2])
             elif member == "Unbound" and len(args) >= 2:
                 self.unbound.emit(args[0], args[1], self._name_of(args[0]))
             elif member == "NoInputDevices":

@@ -48,6 +48,8 @@ def action_catalog() -> list[dict[str, str]]:
 
 TRACKED = {"remote", "ir", "gamepad", "keyboard", "media", "touch"}
 LEARN_TIMEOUT = 20.0
+HOLD_LEARN_S = 0.8      # in learn mode, holding a button this long binds it as a long press
+HOLD_MS = 700           # the long-press time stored for such a binding
 PASSTHROUGH_MODES = ("gamepad", "passthrough")
 
 
@@ -87,6 +89,11 @@ class InputCore:
         self.devices: dict[str, Dev] = {}
         self.mode = "dpad"
         self.learning: tuple[str, str, float] | None = None   # action, device_id ("" any), deadline
+        self.skip_codes: set[str] = set()                       # a tap on one of these skips (sweep)
+        # learn press waiting for release (tap) or HOLD_LEARN_S (long press):
+        # [action, device_id, code, ev_code, pressed_at]
+        self._learn_press: list | None = None
+        self._now = 0.0
         self._usable: bool | None = None
 
     # ------------------------------------------------------------ devices
@@ -120,6 +127,8 @@ class InputCore:
         self._dispatch(dev, dev.mapper.release_all())
         if self.learning and self.learning[1] == dev_id:
             self.learning = None
+        if self._learn_press and self._learn_press[1] == dev_id:
+            self._learn_press = None
         self._changed()
 
     def reload_profiles(self) -> None:
@@ -180,14 +189,22 @@ class InputCore:
     def handle(self, dev_id: str, ev: Ev, now: float | None = None) -> None:
         dev = self.devices.get(dev_id)
         if dev:
-            self._dispatch(dev, dev.mapper.feed(ev, self.clock() if now is None else now))
+            now = self.clock() if now is None else now
+            self._now = now
+            self._dispatch(dev, dev.mapper.feed(ev, now))
+            lp = self._learn_press
+            if lp and lp[1] == dev_id and ev.type == "EV_KEY" and ev.code == lp[3] and ev.value == 0:
+                self._finish_learn(hold=now - lp[4] >= HOLD_LEARN_S)
 
     def poll(self, now: float | None = None) -> float | None:
         """Run timers (long-press, stick pointer, learn timeout). Returns next deadline."""
         now = self.clock() if now is None else now
+        self._now = now
         if self.learning and now > self.learning[2]:
             log.info("learn timed out")
             self.learning = None
+        if self._learn_press and now - self._learn_press[4] >= HOLD_LEARN_S:
+            self._finish_learn(hold=True)
         deadlines = []
         for dev in list(self.devices.values()):
             self._dispatch(dev, dev.mapper.poll(now))
@@ -196,6 +213,8 @@ class InputCore:
                 deadlines.append(d)
         if self.learning:
             deadlines.append(self.learning[2])
+        if self._learn_press:
+            deadlines.append(self._learn_press[4] + HOLD_LEARN_S)
         return min(deadlines) if deadlines else None
 
     def _emits(self, dev: Dev, action: str | None = None) -> bool:
@@ -206,17 +225,21 @@ class InputCore:
         return True
 
     def _dispatch(self, dev: Dev, outs: list) -> None:
-        if self.learning and any(isinstance(o, Learnable) for o in outs):
+        lr = next((o for o in outs if isinstance(o, Learnable)), None)
+        if lr and self._learn_press and self._learn_press[1] == dev.id:
+            dev.mapper.forget(lr.ev_code)       # another button while one is held for learning
+            return
+        if self.learning and lr:
             action, want_dev, _ = self.learning
             if not want_dev or want_dev == dev.id:
-                lr = next(o for o in outs if isinstance(o, Learnable))
-                self.store.bind(dev.id, lr.code, action)
                 dev.mapper.forget(lr.ev_code)
-                dev.mapper.profile = self.store.resolve(dev.info, dev.kind)
                 self.learning = None
-                self.signal("Learned", action, dev.id, lr.code)
+                if lr.ev_code:   # a real key: wait for its release (tap) or HOLD_LEARN_S (hold)
+                    self._learn_press = [action, dev.id, lr.code, lr.ev_code, self._now]
+                else:            # bare IR scancode: no release event, always a tap
+                    self._learn_press = [action, dev.id, lr.code, "", self._now]
+                    self._finish_learn(hold=False)
                 return
-        lr = next((o for o in outs if isinstance(o, Learnable)), None)
         if lr and dev.kind in ("remote", "ir", "media", "gamepad") and not any(
                 isinstance(o, (Key, Click)) for o in outs) and not dev.mapper.has_hold(lr.ev_code):
             # a button nothing is bound to: the shell can offer "Program this button?"
@@ -243,16 +266,37 @@ class InputCore:
                 self.emitter.key("BTN_LEFT" if o.button == "left" else "BTN_RIGHT", o.value)
 
     # ------------------------------------------------------------ learn
-    def start_learn(self, action: str, device_id: str = "") -> bool:
+    def start_learn(self, action: str, device_id: str = "", skip_codes=()) -> bool:
+        """The next button pressed is bound to action: a tap as a normal press, held for
+        HOLD_LEARN_S as a long press only. In a setup sweep, a tap on a skip_codes button
+        (one set earlier in the sweep) binds nothing and signals LearnSkipped instead."""
         if not valid_action(action):
             return False
         if device_id and device_id not in self.devices:
             return False
         self.learning = (action, device_id, self.clock() + LEARN_TIMEOUT)
+        self.skip_codes = set(skip_codes or ())
+        self._learn_press = None
         return True
 
     def cancel_learn(self) -> None:
         self.learning = None
+        self._learn_press = None
+        self.skip_codes = set()
+
+    def _finish_learn(self, hold: bool) -> None:
+        action, dev_id, code, _ev_code, _t = self._learn_press
+        self._learn_press = None
+        skips, self.skip_codes = self.skip_codes, set()
+        dev = self.devices.get(dev_id)
+        if not dev:
+            return
+        if not hold and code in skips:
+            self.signal("LearnSkipped", action, dev_id, code)
+            return
+        self.store.bind(dev_id, code, action, hold_ms=HOLD_MS if hold else 0)
+        dev.mapper.profile = self.store.resolve(dev.info, dev.kind)
+        self.signal("Learned", action, dev_id, ("hold:" + code) if hold else code)
 
     def reset_device(self, device_id: str) -> None:
         self.store.reset(device_id)

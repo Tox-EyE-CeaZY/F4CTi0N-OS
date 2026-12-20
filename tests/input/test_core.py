@@ -208,3 +208,91 @@ def test_unbound_button_raises_signal_and_catalog(store):
     assert ("Unbound", onn.id, "KEY_PROG3") in sigs
     names = {a["action"] for a in action_catalog()}
     assert {"mode_switch", "switch:steam", "switch:desktop", "switch:tv", "select", "mute", "none"} <= names
+
+
+def _clocked(store):
+    t = [0.0]
+    sigs = []
+    em = RecordingEmitter()
+    core = InputCore(em, store, signal=lambda *a: sigs.append(a), clock=lambda: t[0])
+    return core, em, sigs, t
+
+
+def test_learn_hold_binds_long_press_only(store):
+    core, em, sigs, t = _clocked(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    assert core.start_learn("quick_menu", onn.id)
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1))
+    t[0] = 1.0
+    core.poll()                                     # held long enough: learned as a hold
+    assert sigs[-1] == ("Learned", "quick_menu", onn.id, "hold:KEY_PROG1")
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 0))
+    assert em.log == []
+    sigs.clear()
+    # tap: nothing (the button has no tap binding), and no "program this button?" offer either
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1))
+    t[0] = 1.2
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 0))
+    assert em.log == [] and not [s for s in sigs if s[0] in ("Action", "Unbound")]
+    # hold: quick menu
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1))
+    t[0] = 2.2
+    core.poll()
+    assert ("Action", "quick_menu", onn.id) in sigs
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 0))
+    bnd = core.bindings(onn.id)
+    assert bnd["learned"]["hold"]["KEY_PROG1"] == {"ms": 700, "action": "quick_menu"}
+
+
+def test_learn_hold_keeps_the_tap_binding(store):
+    core, em, sigs, t = _clocked(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    core.start_learn("mute", onn.id)
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 1))
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 0))     # quick tap
+    assert sigs[-1] == ("Learned", "mute", onn.id, "KEY_PROG2")
+    core.start_learn("power", onn.id)
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 1))
+    t[0] = 0.9
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 0))     # released after the hold time
+    assert sigs[-1] == ("Learned", "power", onn.id, "hold:KEY_PROG2")
+    em.log.clear()
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 1))
+    t[0] = 1.0
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 0))
+    assert em.keys_pressed() == ["KEY_MUTE"]              # tap still mutes
+    em.log.clear()
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 1))
+    t[0] = 2.0
+    core.poll()
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG2", 0))
+    assert em.keys_pressed() == ["KEY_POWER"]
+
+
+def test_sweep_skip_with_a_button_already_set(store):
+    core, em, sigs, t = _clocked(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    core.start_learn("up", onn.id)
+    feed(core, onn, fakes.key("KEY_PROG1", 1) + fakes.key("KEY_PROG1", 0), 0.0)
+    assert core.start_learn("down", onn.id, ["KEY_PROG1"])
+    feed(core, onn, fakes.key("KEY_PROG1", 1) + fakes.key("KEY_PROG1", 0), 0.0)
+    assert sigs[-1] == ("LearnSkipped", "down", onn.id, "KEY_PROG1")
+    assert core.bindings(onn.id)["learned"]["keys"]["KEY_PROG1"] == "up"
+    # holding a button set earlier still binds its long press
+    core.start_learn("quick_menu", onn.id, ["KEY_PROG1"])
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1))
+    t[0] = 5.0
+    core.poll()
+    assert sigs[-1] == ("Learned", "quick_menu", onn.id, "hold:KEY_PROG1")
+
+
+def test_learn_hold_unbind_with_none(store):
+    core, em, sigs, t = _clocked(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    core.start_learn("quick_menu", onn.id)
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1)); t[0] = 1.0; core.poll()
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 0))
+    core.start_learn("none", onn.id)
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1)); t[0] = 2.0; core.poll()
+    core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 0))
+    assert "KEY_PROG1" not in (core.bindings(onn.id)["hold"] or {})

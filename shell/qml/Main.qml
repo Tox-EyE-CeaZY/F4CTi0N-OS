@@ -68,6 +68,7 @@ Window {
                     else if (id === "forget") Devices.forget(t.id)
                     else if (id === "reset") Devices.resetDevice(t.id)
                     else if (id === "remap") remap.start(t.id)
+                    else if (id === "sweep") remap.startSweep(t.id)
                     else if (id === "link") Profiles.link(Profiles.me.user, t.id)
                     else if (id === "unlink") Profiles.unlink(Profiles.me.user, t.id)
                 }
@@ -205,7 +206,8 @@ Window {
             var now = Date.now()
             if (Shell.greeter || Modes.current !== "tv" || Nav.top() || now - (win._unboundAt[id] || 0) < 60000) return
             win._unboundAt[id] = now
-            confirm.popup({id: id}, [{id: "remap", label: "Program this button", icon: "remote"}, {id: "cancel", label: "Not now"}],
+            confirm.popup({id: id}, [{id: "remap", label: "Program this button", icon: "remote"},
+                                     {id: "sweep", label: "Set up all buttons", icon: "remote"}, {id: "cancel", label: "Not now"}],
                           name + ": that button isn't assigned")
         }
     }
@@ -230,6 +232,7 @@ Window {
                 var acts = []
                 if (arg.kind === "gamepad") acts.push(linked ? {id: "unlink", label: "Unlink from me", icon: "user"} : {id: "link", label: "Link to me (signs me in)", icon: "user"})
                 acts.push({id: "remap", label: "Customize buttons", icon: "remote"})
+                if (arg.kind !== "phone") acts.push({id: "sweep", label: "Set up all buttons", icon: "remote"})
                 acts.push({id: "reset", label: "Reset buttons", icon: "refresh"})
                 acts.push({id: "forget", label: "Forget", icon: "trash", danger: true})
                 confirm.popup(arg, acts, arg.name); break
@@ -253,6 +256,7 @@ Window {
             else if (p === "switcher") Modes.open()
             else if (p === "screenoff") Power.enterScreenOff()
             else if (p === "remap") remap.start("bt:xbox")
+            else if (p === "sweep") remap.startSweep("bt:siri")
             else if (p === "osk") Osk.request("Search YouTube", "lo-fi", "dev", "search")
             else if (p === "install") Prompts.offerInstall("/run/media/tv/USB/tube-viewer.faction", "usb")
             else if (p === "unsafe") Prompts.offerInstall("/run/media/tv/USB/glass-theme.faction", "usb")
