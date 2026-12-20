@@ -94,14 +94,26 @@ class Providers(QObject):
                 g.tag_shell(hex(wid))
         self.run(work, lambda _r: None)
 
-    def game_overlay(self, cb):
-        """cb(actions, in_front): the Guide sidebar's actions if a game/app is running (else []), and
-        whether it is showing right now (then the sidebar opens on top of it, not in the shell)."""
+    def game_overlay(self, cb, over_ok=False):
+        """Home while something runs under gamescope -> cb(actions, over_app).
+        An app (the browser, web apps) just goes back to F4CTi0N and keeps running: [] (its tile
+        resumes it). A game returns overlay_actions() for "Back to Faction" / "Quit": drawn over the
+        game when it is showing and over_ok (the shell has an overlay window), otherwise the shell is
+        brought to the front first so the sidebar isn't drawn where nobody can see it. Nothing: []."""
         def work():
             g = _module("faction.games")
-            if g is None or not hasattr(g, "running") or g.running() is None:
+            if g is None or not hasattr(g, "running"):
                 return [], False
-            return g.overlay_actions(), bool(hasattr(g, "in_front") and g.in_front())
+            entry = g.running()
+            if entry is None:
+                return [], False
+            front = bool(hasattr(g, "in_front") and g.in_front())
+            if entry.get("kind") == "app" or not (over_ok and front):
+                if hasattr(g, "back_to_home"):
+                    g.back_to_home()
+            if entry.get("kind") == "app":
+                return [], False
+            return g.overlay_actions(), bool(over_ok and front)
         self.run(work, lambda r: cb(*(r or ([], False))))
 
     def app_in_front(self, cb):

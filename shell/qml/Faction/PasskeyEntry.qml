@@ -34,6 +34,9 @@ FocusScope {
         }
         entered(tokens)
     }
+    onCursorChanged: if (activeFocus) Sfx.play("move")
+    property bool tapping: false
+    Timer { id: tapTimer; interval: 90; onTriggered: pk.tapping = false }
     function backspace() { if (tokens.length) { var t = tokens.slice(); t.pop(); tokens = t } }
 
     // Raw controller buttons. Keys that the same press also produced are dropped (see pending).
@@ -62,7 +65,8 @@ FocusScope {
         else if (k === Qt.Key_Escape || k === Qt.Key_Back) pk.cancelled()
     }
     readonly property var pad: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"]
-    function pressPad(v) { if (v === "⌫") backspace(); else if (v === "✓") { if (tokens.length === length) complete() } else add(v) }
+    function pressPad(v) { if (!Theme.reduceMotion) { tapping = true; tapTimer.restart() }; pressPadNow(v) }
+    function pressPadNow(v) { if (v === "⌫") backspace(); else if (v === "✓") { if (tokens.length === length) complete() } else add(v) }
     Keys.onPressed: (e) => {
         if (e.isAutoRepeat) { e.accepted = true; return }
         pendingKey.key = e.key; pendingKey.text = e.text; pendingKey.restart()
@@ -119,7 +123,8 @@ FocusScope {
                     width: 130; height: 84; radius: 22
                     property bool cur: pk.cursor === index && pk.activeFocus
                     color: cur ? "white" : Qt.rgba(1, 1, 1, 0.09)
-                    scale: cur ? 1.08 : 1
+                    scale: cur ? (pk.tapping ? 0.94 : 1.08) : 1
+                    Behavior on scale { NumberAnimation { duration: 90 } }
                     Text { anchors.centerIn: parent; text: modelData; color: parent.cur ? "#0b0f1d" : Theme.text; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.DemiBold }
                     MouseArea { anchors.fill: parent; onClicked: { pk.cursor = index; pk.pressPad(modelData) } }
                 }

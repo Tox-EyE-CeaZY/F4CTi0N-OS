@@ -43,6 +43,27 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Chromium writes the extension's indexed network rules into <extension>/_metadata when it loads
+# an unpacked extension. /usr is read-only on F4CTi0N (bootc), so loading straight from there fails
+# with "youtube-tv-ua.json: Internal error while parsing rules". Load a per-profile copy instead,
+# refreshed whenever the OS ships a different extension. The ID comes from the manifest key, so
+# it's the same extension wherever it's loaded from. (Content hash, not mtimes: ostree sets every
+# file in /usr to the same mtime.)
+writable_extension() { # prints the directory to pass to --load-extension
+  local src="$1" dest="${XDG_DATA_HOME:-$HOME/.local/share}/faction/browser-extension" stamp
+  stamp="$(cd "$src" && find . -type f ! -path './_metadata/*' -print0 | sort -z | xargs -0 sha1sum | sha1sum | cut -d' ' -f1)" \
+    || { printf '%s\n' "$src"; return; }
+  if [ "$(cat "$dest/.faction-stamp" 2>/dev/null)" != "$stamp" ]; then
+    if ! { rm -rf "$dest.new" && mkdir -p "$dest.new" && cp -r "$src/." "$dest.new/" && rm -rf "$dest.new/_metadata" \
+           && chmod -R u+w "$dest.new" && printf '%s\n' "$stamp" > "$dest.new/.faction-stamp" \
+           && rm -rf "$dest" && mv "$dest.new" "$dest"; } 2>/dev/null; then
+      echo "faction-browser: couldn't copy the extension to $dest; loading it from $src" >&2
+      printf '%s\n' "$src"; return
+    fi
+  fi
+  printf '%s\n' "$dest"
+}
+
 have_chrome() { command -v flatpak >/dev/null && flatpak info "$CHROME_REF" >/dev/null 2>&1; }
 chromium_bin() {
   for b in chromium-browser chromium; do command -v "$b" >/dev/null && { command -v "$b"; return; }; done
@@ -67,10 +88,16 @@ flags=(
   --check-for-update-interval=31536000         # the OS updates the browser, not the browser
   --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL
 )
+# Chromium reads only the last --disable-features, so every feature goes into this one list.
+# DisableLoadExtensionCommandLineSwitch: newer Chromium ignores --load-extension unless this is
+# off, and without it the TV overlay (remote navigation, Back, on-screen keyboard) never loads.
+disable_features=(DisableLoadExtensionCommandLineSwitch)
 if [ "$FACTION_TIER" = lite ]; then
   # 2010 Mac mini class GPUs: keep scrolling and video cheap.
-  flags+=(--disable-smooth-scrolling --disable-features=BackForwardCache)
+  flags+=(--disable-smooth-scrolling)
+  disable_features+=(BackForwardCache)
 fi
+flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
 # Guest profiles: the home is on tmpfs and wiped at sign-out, so normal mode already leaves nothing
 # behind; --incognito would disable the TV overlay (unpacked extensions are off in incognito).
 # Set FACTION_BROWSER_INCOGNITO=1 to force it anyway.
@@ -90,6 +117,6 @@ case "$engine" in
     ;;
   chromium|*)
     bin="$(chromium_bin)" || { echo "faction-browser: Chromium is not installed" >&2; exit 127; }
-    exec "$bin" --load-extension="$EXT_DIR" "${flags[@]}" "${args[@]}"
+    exec "$bin" --load-extension="$(writable_extension "$EXT_DIR")" "${flags[@]}" "${args[@]}"
     ;;
 esac

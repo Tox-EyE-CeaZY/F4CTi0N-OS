@@ -80,14 +80,16 @@ Signals
 - `ClientConnected(name: s)`, `ClientDisconnected(name: s)`
 - `InstallRequested(url: s, client: s)` — phone asked to install a GitHub app; shell confirms on TV.
 
-## org.faction.Updater
+## org.faction.Updater  (faction-system, root)
 Methods
-- `Status() -> s` JSON `{os:{current, staged?, checking}, flatpak:{pending}, apps:{pending}}`
+- `Status() -> s` JSON `{os:{current, staged?, rollback?, checking}}` (`checking` is also true while the 6-hourly timer runs)
 - `Changelog(which: s) -> s` — `current|staged|all`; JSON per ARCHITECTURE §10
 - `AppChangelog(app_id: s) -> s`
-- `CheckNow()`, `RebootToApply()`, `Rollback()`
+- `CheckNow() -> b` — starts `bootc upgrade` (download + stage) and returns at once; false if a check is already running. Ends with `UpdateReady` or `CheckFinished`.
+- `RebootToApply()`, `Rollback() -> b`
 Signals
-- `UpdateReady(kind: s, version: s)`
+- `UpdateReady(kind: s, version: s)` — something new was staged
+- `CheckFinished(ok: b, message: s)` — nothing new (`ok`), or why the check failed
 
 ## org.faction.Accounts  (system bus)
 See docs/USERS.md §5.

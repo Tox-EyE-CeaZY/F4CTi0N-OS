@@ -104,11 +104,12 @@ FocusScope {
                     avatar: Profiles.me.avatar || "fox"; accent: Profiles.me.accent || Theme.accent
                     scale: avatarBtn.activeFocus ? 1.1 : 1
                     Behavior on scale { NumberAnimation { duration: Theme.fast } }
+                    transform: Press { id: avPress; target: avatarBtn }
                 }
                 KeyNavigation.left: qrBtn
                 Keys.onDownPressed: bar.enterPage()
-                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; bar.openProfile(); e.accepted = true } }
-                MouseArea { anchors.fill: parent; onClicked: bar.openProfile() }
+                Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; avPress.tap(); bar.openProfile(); e.accepted = true } }
+                MouseArea { anchors.fill: parent; onClicked: { avPress.tap(); bar.openProfile() } }
             }
         }
     }

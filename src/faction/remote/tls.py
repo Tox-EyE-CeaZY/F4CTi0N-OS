@@ -12,10 +12,26 @@ import ssl
 from pathlib import Path
 
 
-def ensure_cert(directory: Path, hostname: str | None = None) -> tuple[Path, Path]:
+def cert_covers(cert: Path, ip: str) -> bool:
+    """True if the certificate's SAN lists this IP (or the IP is loopback/unknown)."""
+    if not ip or ip == "127.0.0.1":
+        return True
+    try:
+        from cryptography import x509
+        crt = x509.load_pem_x509_certificate(Path(cert).read_bytes())
+        sans = crt.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        return ipaddress.ip_address(ip) in sans.get_values_for_type(x509.IPAddress)
+    except Exception:
+        return False
+
+
+def ensure_cert(directory: Path, hostname: str | None = None, ip: str | None = None) -> tuple[Path, Path]:
+    """Create the cert once; re-issue it when the LAN address it was made for has changed.
+    The service starts before Wi-Fi is up on most boots, so the first cert often has no LAN IP."""
     directory = Path(directory)
     cert, key = directory / "cert.pem", directory / "key.pem"
-    if cert.exists() and key.exists():
+    ip = local_ip() if ip is None else ip
+    if cert.exists() and key.exists() and cert_covers(cert, ip):
         return cert, key
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -27,7 +43,6 @@ def ensure_cert(directory: Path, hostname: str | None = None) -> tuple[Path, Pat
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"F4CTi0N OS ({hostname})")])
     sans = [x509.DNSName(hostname), x509.DNSName(f"{hostname}.local"), x509.DNSName("localhost"),
             x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
-    ip = local_ip()
     if ip and ip != "127.0.0.1":
         sans.append(x509.IPAddress(ipaddress.ip_address(ip)))
     now = datetime.datetime.now(datetime.timezone.utc)

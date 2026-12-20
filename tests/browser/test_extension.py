@@ -80,3 +80,60 @@ def test_js_syntax():
     for f in EXT.rglob("*.js"):
         r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
         assert r.returncode == 0, f"{f}: {r.stderr}"
+
+
+@pytest.mark.parametrize("tier", ["full", "lite"])
+def test_launcher_keeps_load_extension_working(tmp_path, tier):
+    # Newer Chromium ignores --load-extension unless DisableLoadExtensionCommandLineSwitch is off,
+    # and Chromium only honours the last --disable-features, so there must be exactly one.
+    fake = tmp_path / "chromium-browser"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "FACTION_TIER": tier,
+           "XDG_RUNTIME_DIR": str(tmp_path), "FACTION_BROWSER_SCALE": "1"}
+    out = subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser"), "--engine", "chromium"],
+                         env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert any(a.startswith("--load-extension=") for a in out)
+    disabled = [a for a in out if a.startswith("--disable-features=")]
+    assert len(disabled) == 1
+    feats = disabled[0].split("=", 1)[1].split(",")
+    assert "DisableLoadExtensionCommandLineSwitch" in feats
+    assert ("BackForwardCache" in feats) == (tier == "lite")
+
+
+def test_back_leaves_only_from_the_first_page():
+    overlay = (EXT / "content/overlay.js").read_text()
+    bg = (EXT / "background.js").read_text()
+    assert 'send({ t: "browser:back-out" })' in overlay and '"browser:back-out"' in bg
+    assert 'e.key === "BrowserHome"' in overlay
+
+
+def test_launcher_loads_a_writable_copy(tmp_path):
+    # /usr is read-only on the device and Chromium writes the indexed DNR rules into the extension
+    # directory, so the launcher must load a per-profile copy ("Internal error while parsing rules").
+    src = tmp_path / "share/extension"
+    shutil.copytree(EXT, src)
+    (src / "_metadata").mkdir(exist_ok=True)
+    (src / "_metadata/stale").write_text("x")
+    fake = tmp_path / "bin/chromium-browser"
+    fake.parent.mkdir()
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake.chmod(0o755)
+    home = tmp_path / "home"
+    env = {"PATH": f"{fake.parent}:/usr/bin:/bin", "HOME": str(home), "FACTION_TIER": "full",
+           "XDG_RUNTIME_DIR": str(tmp_path), "FACTION_BROWSER_EXT": str(src)}
+
+    def launch():
+        out = subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser"), "--engine", "chromium"],
+                             env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+        return Path(next(a for a in out if a.startswith("--load-extension=")).split("=", 1)[1])
+
+    dest = launch()
+    assert dest == home / ".local/share/faction/browser-extension"
+    assert (dest / "manifest.json").read_text() == (src / "manifest.json").read_text()
+    assert not (dest / "_metadata").exists()
+    (dest / "_metadata").mkdir()                 # what Chromium writes; kept while nothing changed
+    assert launch() == dest and (dest / "_metadata").exists()
+    (src / "background.js").write_text((src / "background.js").read_text() + "\n// update\n")
+    assert launch() == dest and not (dest / "_metadata").exists()
+    assert (dest / "background.js").read_text().endswith("// update\n")

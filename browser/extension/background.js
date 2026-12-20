@@ -184,6 +184,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       for (const w of await chrome.windows.getAll()) await chrome.windows.remove(w.id);
       return true;
     },
+    // Back on a tab's first page: close that tab, or the whole browser if it's the last one.
+    "browser:back-out": async () => {
+      const tabs = await chrome.tabs.query({});
+      if (tabs.length > 1 && tabId != null) await chrome.tabs.remove(tabId);
+      else for (const w of await chrome.windows.getAll()) await chrome.windows.remove(w.id);
+      return true;
+    },
     "downloads:recent": async () => {
       const items = await chrome.downloads.search({ orderBy: ["-startTime"], limit: 8, state: "complete" });
       return items.map((d) => ({ id: d.id, path: d.filename, name: C.basename(d.filename),

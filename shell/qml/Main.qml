@@ -194,11 +194,8 @@ Window {
         function onToast(t, b, i) { toasts.push(t, b, i) }
         function onNavigate(p) { if (content.item && content.item.goTab) content.item.goTab(p, true) }
         function onShowImage(it) { viewer.view(it) }
-        function onGameOverlay(acts, overApp) {
-            if (!overApp) gameOverlay.popup(acts)
-            else if (appOverlay.busy) appOverlay.closeAll()     // Home again: back to the app
-            else appOverlay.showSidebar(acts)
-        }
+        function onGameOverlay(acts, overApp) { if (overApp) appOverlay.showSidebar(acts); else gameOverlay.popup(acts) }
+        function onAppOverlayClose() { appOverlay.closeAll() }
         function onHomeChanged() { if (Shell.home.length) boot.ready = true }
     }
     Connections {
