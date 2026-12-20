@@ -4,9 +4,9 @@ export XDG_CURRENT_DESKTOP=F4CTi0N XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=
 export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 export QT_QUICK_CONTROLS_STYLE=Basic
 tier=$(/usr/bin/faction-tier)
-# Release the display from the boot splash but keep its last frame on screen; the shell
-# quits plymouth (faction-plymouth-handoff) after its first frame for a seamless handoff.
-/usr/bin/plymouth deactivate 2>/dev/null || true
+# The boot splash already released the display (greetd ExecStartPre, as root: plymouthd
+# ignores non-root clients); the shell quits it (faction-plymouth-handoff) after its first
+# frame for a seamless handoff.
 export FACTION_TIER="$tier"
 
 SHELL_ARGS=("$@")          # "--greeter" when started by faction-greeter-launch

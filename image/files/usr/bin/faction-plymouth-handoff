@@ -1,4 +1,8 @@
 #!/usr/bin/bash
 # Called by the shell once its first frame is on screen: keep the last splash frame
-# (no black flash) and let the shell crossfade over it.
-exec /usr/bin/plymouth quit --retain-splash
+# (no black flash) and let the shell crossfade over it. plymouthd refuses commands from
+# non-root users, so as a profile/greeter user we ask root via faction-plymouth-handoff.path.
+if [ "$(id -u)" = 0 ]; then
+  exec /usr/bin/plymouth quit --retain-splash
+fi
+exec touch /run/faction/splash-handoff
