@@ -9,8 +9,8 @@ FocusScope {
 
     Hero {
         id: hero
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: 640
+        anchors.fill: parent
+        shelfY: 640
         item: home.focusedItem || (home.rows.length && home.rows[0].items.length ? home.rows[0].items[0] : null)
         kicker: rowsView.currentItem ? rowsView.currentItem.title : ""
     }
