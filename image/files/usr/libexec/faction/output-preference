@@ -1,0 +1,17 @@
+#!/usr/bin/bash
+# Print the DRM connectors in the order the TV session should prefer them, comma-separated:
+# every external connector (HDMI/DP/...) first, connected ones before the rest, then the
+# built-in panel (eDP/LVDS/DSI). gamescope --prefer-output takes this list and re-picks on
+# hotplug, so plugging a TV in moves the picture to it and unplugging falls back to the panel.
+conn=(); disc=(); builtin=()
+for c in "${FACTION_DRM_SYSFS:-/sys/class/drm}"/card*-*; do
+  [ -e "$c/status" ] || continue
+  base=${c##*/}; name=${base#card*-}
+  case "$name" in
+    eDP*|LVDS*|DSI*) builtin+=("$name"); continue ;;
+    Writeback*) continue ;;
+  esac
+  if [ "$(cat "$c/status" 2>/dev/null)" = connected ]; then conn+=("$name"); else disc+=("$name"); fi
+done
+all=("${conn[@]}" "${disc[@]}" "${builtin[@]}")
+(IFS=,; echo "${all[*]}")

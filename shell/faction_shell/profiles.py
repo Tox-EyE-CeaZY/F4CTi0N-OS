@@ -6,7 +6,7 @@ import logging
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal, Slot, Property
+from PySide6.QtCore import QObject, Signal, Slot, Property, QTimer
 
 from . import mock
 
@@ -25,6 +25,10 @@ def normalize_passkey(tokens) -> str:
     if len(toks) != PASSKEY_LEN or any(t not in PASSKEY_TOKENS for t in toks):
         raise ValueError("passkey must be 6 inputs from " + " ".join(PASSKEY_TOKENS))
     return " ".join(toks)
+
+
+SETUP_RETRIES = 30            # x 1 s: wait up to 30 s for org.faction.Accounts at boot
+SETUP_RETRY_MS = 1000
 
 
 class Profiles(QObject):
@@ -47,7 +51,8 @@ class Profiles(QObject):
         self._known_devices: set[str] | None = None
         self._setup = {"done": True, "profiles": 1, "known": False}
         bus.factionSignal.connect(self._on_signal)
-        bus.availabilityChanged.connect(lambda c, up: c == "Accounts" and up and self.refresh())
+        self._setup_retries = 0
+        bus.availabilityChanged.connect(self._on_availability)
 
     profiles = Property("QVariantList", lambda s: s._profiles, notify=profilesChanged)
     active = Property(str, lambda s: s._active, notify=activeChanged)
@@ -61,13 +66,25 @@ class Profiles(QObject):
 
     setup = Property("QVariantMap", lambda s: s._setup, notify=setupChanged)
 
+    def _on_availability(self, comp, up):
+        if comp == "Accounts" and up:
+            self.refresh()
+            if not self._setup.get("known"):
+                self.refreshSetup()
+
     @Slot()
     def refreshSetup(self):
         def done(res, err):
             if isinstance(res, dict):
                 self._setup = {**res, "known": True}
+                self._setup_retries = 0
             else:
                 self._setup = {"done": True, "profiles": len(self._profiles), "known": False}
+                # First boot races faction-system: without a retry the greeter shows the
+                # empty picker instead of first-time setup (pair a remote first).
+                if self._setup_retries < SETUP_RETRIES:
+                    self._setup_retries += 1
+                    QTimer.singleShot(SETUP_RETRY_MS, self.refreshSetup)
             self.setupChanged.emit()
         self.bus.call_json("Accounts", "SetupState", cb=done, default=None)
 

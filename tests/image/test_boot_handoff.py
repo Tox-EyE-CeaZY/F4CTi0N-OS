@@ -71,3 +71,22 @@ def test_gamescope_failure_falls_back_to_cage():
     backend = (ROOT / "shell/faction_shell/backend.py").read_text()
     handoff = backend[backend.index("def plymouthHandoff"):]
     assert 'os.environ.get("FACTION_SHELL_UP")' in handoff[:600]
+
+
+def test_output_preference_puts_external_first(tmp_path):
+    import os
+    import subprocess
+    for name, status in [("card1-eDP-1", "connected"), ("card1-HDMI-A-1", "connected"),
+                         ("card1-DP-1", "disconnected"), ("card1-Writeback-1", "unknown")]:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "status").write_text(status + "\n")
+    out = subprocess.run(["bash", str(FILES / "usr/libexec/faction/output-preference")],
+                         env={**os.environ, "FACTION_DRM_SYSFS": str(tmp_path)},
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "HDMI-A-1,DP-1,eDP-1"
+
+
+def test_tv_session_uses_one_screen():
+    tv = _session_tv()
+    assert "cage -d -s -m last -- /usr/libexec/faction/cage-outputs" in tv
+    assert "output-preference" in tv and '--prefer-output "$pref"' in tv
