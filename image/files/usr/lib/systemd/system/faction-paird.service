@@ -8,6 +8,9 @@ Type=dbus
 BusName=org.faction.Pairing
 User=faction
 Group=faction
+# Device services have no login session, so no /run/user/<uid>: give them their own.
+RuntimeDirectory=faction-paird
+Environment=XDG_RUNTIME_DIR=/run/faction-paird
 ExecStart=/usr/bin/faction-paird
 Restart=on-failure
 RestartSec=2

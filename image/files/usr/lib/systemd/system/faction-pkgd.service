@@ -8,6 +8,9 @@ Type=dbus
 BusName=org.faction.Packages
 User=faction
 Group=faction
+# Device services have no login session, so no /run/user/<uid>: give them their own.
+RuntimeDirectory=faction-pkgd
+Environment=XDG_RUNTIME_DIR=/run/faction-pkgd
 SupplementaryGroups=
 ExecStart=/usr/bin/faction-pkg serve
 Restart=on-failure

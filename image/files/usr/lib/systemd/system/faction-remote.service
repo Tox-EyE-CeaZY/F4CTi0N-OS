@@ -7,6 +7,9 @@ Type=dbus
 BusName=org.faction.Remote
 User=faction
 Group=faction
+# Device services have no login session, so no /run/user/<uid>: give them their own.
+RuntimeDirectory=faction-remote
+Environment=XDG_RUNTIME_DIR=/run/faction-remote
 ExecStart=/usr/bin/faction-remote
 StateDirectory=faction/remote
 StateDirectoryMode=0750

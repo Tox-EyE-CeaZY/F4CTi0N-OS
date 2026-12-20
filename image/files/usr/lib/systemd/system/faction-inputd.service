@@ -10,6 +10,9 @@ Type=dbus
 BusName=org.faction.Input
 User=faction
 Group=faction
+# Device services have no login session, so no /run/user/<uid>: give them their own.
+RuntimeDirectory=faction-inputd
+Environment=XDG_RUNTIME_DIR=/run/faction-inputd
 SupplementaryGroups=input
 ExecStart=/usr/bin/faction-inputd
 Restart=always
