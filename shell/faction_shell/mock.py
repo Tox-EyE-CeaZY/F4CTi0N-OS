@@ -290,6 +290,7 @@ class Updater(MockService):
             self.status["os"]["staged"] = "faction 42.20261220"
             self.emit("UpdateReady", "os", "42.20261220")
         self.later(2500, done)
+        return True
 
     def RebootToApply(self):
         return None

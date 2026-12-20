@@ -463,3 +463,26 @@ def test_home_over_game_shows_shell_then_overlay(qapp, monkeypatch):
     p.game_overlay(got.append)
     assert spin(qapp, until=lambda: got)
     assert [a["id"] for a in got[0]] == ["home", "quit"] and calls == ["home"]
+def test_media_plays_like_an_app_under_gamescope(qapp, tmp_path, monkeypatch):
+    """OK on a song/video did nothing: mpv's window was never tagged, so gamescope kept the shell."""
+    sh = make_shell(tmp_path)
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"x")
+    sh._mock = False
+    monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    monkeypatch.setattr("faction_shell.backend.shutil.which", lambda exe: "/usr/bin/" + exe)
+    launched, opening = [], []
+    monkeypatch.setattr(sh.providers, "game_launch", launched.append)
+    sh.launching.connect(opening.append)
+    sh.launch({"title": "Song", "kind": "audio", "path": str(song), "action": {"type": "media"}})
+    assert launched and launched[0]["exec"][0] == "mpv" and launched[0]["exec"][-1] == str(song)
+    assert opening == ["Song"]
+
+
+def test_media_unreadable_file_says_why(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh._mock = False
+    toasts = []
+    sh.toast.connect(lambda *a: toasts.append(a))
+    sh.launch({"title": "Gone", "kind": "video", "path": str(tmp_path / "nope.mkv"), "action": {"type": "media"}})
+    assert toasts and toasts[0][0] == "Can't play"

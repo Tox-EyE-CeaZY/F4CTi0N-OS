@@ -47,3 +47,34 @@ def test_dbus_interface_builds(tmp_path, backend):  # dbus-fast, no bus needed
     ctl = RemoteController(Hub(backend), PairingStore(tmp_path / "c.json"))
     iface = _dbus_interface(ctl)
     assert iface.name == "org.faction.Remote"
+
+
+def test_cert_reissued_when_lan_ip_changes(tmp_path):
+    from faction.remote.tls import cert_covers
+    d = tmp_path / "remote"
+    cert, key = ensure_cert(d, hostname="faction", ip="127.0.0.1")  # booted before Wi-Fi
+    assert not cert_covers(cert, "192.168.1.50")
+    first = cert.read_bytes()
+    ensure_cert(d, ip="192.168.1.50")
+    assert cert.read_bytes() != first and cert_covers(cert, "192.168.1.50")
+    same = cert.read_bytes()
+    ensure_cert(d, ip="192.168.1.50")
+    assert cert.read_bytes() == same
+    server_context(cert, key).load_cert_chain(cert, key)
+
+
+def test_wifi_powersave_disabled():
+    from pathlib import Path
+    conf = Path(__file__).resolve().parents[2] / \
+        "image/files/usr/lib/NetworkManager/conf.d/50-faction-wifi-powersave.conf"
+    text = conf.read_text()
+    assert "[connection]" in text and "wifi.powersave = 2" in text
+
+
+def test_pairing_url_refreshes_cert_ip(tmp_path, backend):
+    seen = []
+    ctl = RemoteController(Hub(backend), PairingStore(tmp_path / "c.json"),
+                           host_ip=lambda: "10.0.0.7", on_ip=seen.append)
+    assert "10.0.0.7" in ctl.pairing_info()["url"] and seen == ["10.0.0.7"]
+    ctl.on_ip = lambda ip: 1 / 0  # cert trouble must not block the QR
+    assert ctl.pairing_info()["url"]

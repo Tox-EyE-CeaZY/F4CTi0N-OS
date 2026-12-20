@@ -1,0 +1,4 @@
+# USB drives are mounted by faction-mediad (user "faction"). By default UDisks2 puts them in
+# /run/media/faction/, which only that user can enter, so profiles could list the media but not
+# play it. Shared mounts go to /media/<label> instead, readable by every profile.
+SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_FILESYSTEM_SHARED}="1"

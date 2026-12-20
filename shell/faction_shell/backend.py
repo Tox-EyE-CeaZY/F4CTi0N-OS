@@ -273,13 +273,19 @@ class Media(QObject):
         self.bus.call("Media", "Eject", volume_id, cb=done)
 
     @Slot("QVariantMap", result=str)
+    @staticmethod
+    def player_argv(path: str) -> list[str]:
+        # --force-window: music gets a window too, so gamescope has something to show and focus.
+        return ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes",
+                "--title=F4CTi0N Player", "--", path]
+
     def open(self, item):
         """Play video/audio in mpv. Returns 'image' when QML should show its viewer."""
         kind = item.get("kind")
         if kind == "image":
             return "image"
         path = item.get("path", "")
-        if not _run(["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes", path]):
+        if not _run(self.player_argv(path)):
             self.toast.emit("Can't play", "mpv is not installed", "warning")
         return "player"
 
@@ -784,6 +790,7 @@ class Updates(QObject):
             if err:
                 self.toast.emit("Couldn't check for updates", _short(err), "warning")
             self.refresh()
+        # The result arrives later as UpdateReady or CheckFinished (a download can take minutes).
         self.bus.call("Updater", "CheckNow", cb=done)
 
     @Slot()
@@ -803,6 +810,13 @@ class Updates(QObject):
         if comp == "Updater" and member == "UpdateReady":
             self._ready = args[0] == "os" or self._ready
             self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
+            self.refresh()
+        elif comp == "Updater" and member == "CheckFinished":
+            ok, message = (list(args) + [False, ""])[:2]
+            if ok:
+                self.toast.emit("You're up to date", "", "check")
+            else:
+                self.toast.emit("Couldn't check for updates", _short(message), "warning")
             self.refresh()
 
 
@@ -1388,8 +1402,7 @@ class Shell(QObject):
         elif t == "game":
             self.providers.game_launch(item)
         elif t == "media":
-            if self.media.open(item) == "image":
-                self.showImage.emit(item)
+            self.playMedia(item)
         else:
             log.info("no launcher for %s", item)
 
@@ -1398,6 +1411,32 @@ class Shell(QObject):
             self.toast.emit("Opening…", f"{name} is starting, give it a moment", "info")
             return True
         return False
+
+    def playMedia(self, item):
+        """Videos and music open in mpv, launched like an app: under gamescope an untagged mpv
+        window stays hidden behind the shell, so OK looked like it did nothing."""
+        if item.get("kind") == "image":
+            self.showImage.emit(item)
+            return
+        path = item.get("path", "")
+        name = item.get("title") or Path(path).name or "Media"
+        if not self._mock and (not path or not os.access(path, os.R_OK)):
+            log.warning("media not readable by this profile: %s", path)
+            self.toast.emit("Can't play", "This profile can't read the file. Unplug the drive "
+                            "and plug it back in.", "warning")
+            return
+        argv = Media.player_argv(path)
+        key = f"media:{path}"
+        if self._opening(key, name):
+            return
+        if self._via_gamescope(key, name, argv):
+            return
+        pid = _start(argv)
+        if pid:
+            self._launches.started(key, pid)
+            self.launching.emit(name)
+            return
+        self.toast.emit("Can't play", "mpv is not installed", "warning")
 
     def _via_gamescope(self, key, name, argv) -> bool:
         """Under gamescope only the focused, tagged app is shown. Launch through faction.games so

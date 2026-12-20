@@ -23,7 +23,7 @@ from .hub import Hub
 from .qr import qr_png_base64
 from .setup import SETUP_PORT, DBusNetwork, Network, make_setup_app
 from .server import STATIC, default_origin_check, installed_web_origins, make_local_app, make_phone_app
-from .tls import ensure_cert, local_ip, server_context
+from .tls import cert_covers, ensure_cert, local_ip, server_context
 from .tokens import PairingStore
 
 log = logging.getLogger("faction.remote")
@@ -41,11 +41,18 @@ def _spawn(coro) -> None:
 class RemoteController:
     """Glue between hub, pairing store and the D-Bus interface (no I/O of its own)."""
 
-    def __init__(self, hub: Hub, store: PairingStore, port: int = PHONE_PORT, host_ip=local_ip):
+    def __init__(self, hub: Hub, store: PairingStore, port: int = PHONE_PORT, host_ip=local_ip,
+                 on_ip=None):
         self.hub, self.store, self.port, self._host_ip = hub, store, port, host_ip
+        self.on_ip = on_ip  # called with the LAN IP before each QR, to keep the cert in step
 
     def url(self) -> str:
         ip = self._host_ip()
+        if self.on_ip:
+            try:
+                self.on_ip(ip)
+            except Exception as e:  # never let cert trouble block the QR
+                log.warning("cert refresh failed: %s", e)
         host = f"[{ip}]" if ":" in ip else ip
         return f"https://{host}:{self.port}/?t={self.store.token}"
 
@@ -176,9 +183,20 @@ async def run(phone_port: int, local_port: int, use_dbus: bool = True) -> None:
     runners.append(setup)
     if conf.get("remote.phone_enabled", True):
         cert, key = ensure_cert(REMOTE_DIR)
+        tls = server_context(cert, key)
+
+        def refresh_cert(ip: str) -> None:
+            # Wi-Fi usually connects after this service starts: re-issue the cert for the new
+            # address and load it into the live context (applies to new connections).
+            if not cert_covers(cert, ip):
+                log.info("LAN address is now %s; re-issuing phone certificate", ip)
+                ensure_cert(REMOTE_DIR, ip=ip)
+                tls.load_cert_chain(cert, key)
+
+        ctl.on_ip = refresh_cert
         phone = web.AppRunner(make_phone_app(hub, store))
         await phone.setup()
-        await web.TCPSite(phone, None, phone_port, ssl_context=server_context(cert, key)).start()
+        await web.TCPSite(phone, None, phone_port, ssl_context=tls).start()
         runners.append(phone)
         log.info("phone remote at %s", ctl.url())
 
