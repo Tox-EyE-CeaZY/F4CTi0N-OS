@@ -1,0 +1,28 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "sec-ch-ua", "operation": "set", "value": "\"F4CTi0N\";v=\"27\"" },
+        { "header": "sec-ch-ua-mobile", "operation": "set", "value": "?0" },
+        { "header": "sec-ch-ua-platform", "operation": "set", "value": "\"Starboard\"" },
+        { "header": "sec-ch-ua-full-version-list", "operation": "remove" },
+        { "header": "sec-ch-ua-full-version", "operation": "remove" },
+        { "header": "sec-ch-ua-platform-version", "operation": "remove" },
+        { "header": "sec-ch-ua-arch", "operation": "remove" },
+        { "header": "sec-ch-ua-bitness", "operation": "remove" },
+        { "header": "sec-ch-ua-model", "operation": "remove" },
+        { "header": "sec-ch-ua-wow64", "operation": "remove" },
+        { "header": "sec-ch-ua-form-factors", "operation": "remove" }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["youtube.com", "googlevideo.com", "ytimg.com", "ggpht.com", "google.com", "googleapis.com",
+                         "gstatic.com", "googleusercontent.com", "youtube-nocookie.com", "doubleclick.net"],
+      "resourceTypes": ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest",
+                        "ping", "csp_report", "media", "websocket", "webtransport", "webbundle", "other"]
+    }
+  }
+]

@@ -38,6 +38,24 @@ A real pointer (inputd `pointer` profile, touchpad) works too; the focus ring hi
 The phone remote: while the overlay's keyboard is open, the extension tells faction-remote
 (`ws://127.0.0.1:7381/api`, `{"t":"osk",...}`) and phone typing comes straight into the field.
 
+## YouTube app
+
+`faction-youtube` (the YouTube tile) runs YouTube's own TV interface, `youtube.com/tv`, as its own full-screen app.
+The remote drives it the way YouTube on a TV is driven: arrows, OK, Back (= Escape), and YouTube's Exit closes the app.
+
+- **Why it's not just a browser tab:** youtube.com/tv only serves TV/console clients and sends anything else to
+  youtube.com with a "get the YouTube app" nag. It checks the User-Agent *and* Chromium's client hints
+  (`Sec-CH-UA*`, `navigator.userAgentData`), which still say "Chromium / Linux" under `--user-agent`.
+- **builtin engine** (default): a separate Chromium instance with its own profile folder
+  (`~/.local/share/faction/youtube`, so `--user-agent` isn't swallowed by an open browser window), a Cobalt-format TV
+  user agent, `--kiosk`, scale 1, and `youtube/extension/`: DNR rule for the client-hint headers (all request types,
+  including navigations), a MAIN-world script for `navigator.userAgentData`, and Exit → close window.
+- **VacuumTube** (`flatpak install flathub rocks.shy.VacuumTube`, MIT, open source): used automatically when installed.
+  It keeps its TV identity up to date and skips ads/sponsors.
+- Settings: `youtube.engine` = `auto|builtin|vacuumtube`; `youtube.user_agent` overrides the UA if YouTube stops
+  accepting the default (e.g. `Mozilla/5.0 (PS4; Leanback Shell) Cobalt/25.lts.40.1035033; compatible;`).
+- Sign-in: YouTube shows a code; enter it at youtube.com/activate on a phone.
+
 ## Downloads
 
 - Saved straight into `~/Downloads/{Videos,Music,Images,Files,Apps}` (`lib/categorize.js`).
@@ -64,6 +82,6 @@ and incognito would switch the overlay off. `FACTION_BROWSER_INCOGNITO=1` forces
 ## Tests
 
 ```
-pytest tests/browser                      # host + static checks + Node unit tests
+pytest tests/browser                      # host + static checks + Node unit tests (+ YouTube app)
 pytest tests/browser/test_overlay_chromium.py   # real Chromium, needs `pip install playwright && playwright install chromium`
 ```
