@@ -7,6 +7,7 @@ FocusScope {
     property var restoreFocus: null
     property bool dim: true
     property bool closeOnBack: true
+    property real baseZ: -1          // set by Nav from z on first open; z is lifted above what's already open
     property real dimOpacity: Theme.lite ? 0.78 : 0.55
     signal closed()
     anchors.fill: parent
@@ -18,7 +19,7 @@ FocusScope {
     z: 50
     Behavior on opacity { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
 
-    function show() { if (!open) Nav.push(ov) }
+    function show() { if (!open) Nav.push(ov); else Nav.raise(ov) }
     function hide() { if (open) { Nav.pop(ov); closed() } }
 
     Rectangle {
