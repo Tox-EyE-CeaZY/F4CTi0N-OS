@@ -681,13 +681,17 @@
       .some((d) => d.checkVisibility?.() !== false && d.getBoundingClientRect().width > 0);
     if (modal) return;
     if (!TOP) return send({ t: "frame:exit", dir: "down" });
+    // Back is the page's Back; only on the first page does it leave (closes this tab, or the
+    // browser when it's the last one).
     if (history.length > 1) history.back();
-    else toast("Press Home to leave the browser, or Menu → Exit browser");
+    else send({ t: "browser:back-out" });
   }
 
   // ------------------------------------------------------------------ keyboard wiring
   function onKeyDown(e) {
     if (!e.isTrusted) return;
+    // Home belongs to F4CTi0N (the shell takes over); don't let Chromium also jump to its home page.
+    if (e.key === "BrowserHome") { e.preventDefault(); e.stopImmediatePropagation(); return; }
     const act = Keys.action(e);
     const active = deepActive();
     const info = Keys.describe(active);

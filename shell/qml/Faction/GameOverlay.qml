@@ -5,7 +5,8 @@ Overlay {
     id: go
     z: 88
     property var actions: []
-    function popup(acts) { actions = acts; show(); Qt.callLater(function () { lv.currentIndex = 0; lv.forceActiveFocus() }) }
+    property bool chosen: false
+    function popup(acts) { actions = acts; chosen = false; show(); Qt.callLater(function () { lv.currentIndex = 0; lv.forceActiveFocus() }) }
     Glass {
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; leftMargin: go.open ? 0 : -width }
         Behavior on anchors.leftMargin { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
@@ -18,9 +19,10 @@ Overlay {
                 model: go.actions; keyNavigationEnabled: true; focus: true
                 delegate: TvButton { width: 500; text: modelData.label; icon: modelData.id === "quit" ? "close" : "home"
                                      danger: modelData.id === "quit"; focus: ListView.isCurrentItem
-                                     onClicked: { go.hide(); Shell.gameAction(modelData.id) } }
+                                     onClicked: { go.chosen = true; go.hide(); Shell.gameAction(modelData.id) } }
             }
         }
     }
-    onClosed: {}
+    // Back out of the overlay without picking: the game comes back to the front.
+    onClosed: { if (!chosen) Shell.gameAction("resume") }
 }
