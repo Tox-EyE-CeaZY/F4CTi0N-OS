@@ -10,8 +10,10 @@ Shell-facing API (blocking; call from a worker thread):
 - refresh_art()                       download missing covers/icons (background worker), then scan() again
 Every entry always has image (cover 600x900), banner (16:9), icon: real art or a generated SVG.
 
-In-game (gamescope, full tier): running() -> entry|None ; overlay_actions() -> [{id:"home",
-label:"Back to Faction"}, {id:"quit", ...}] ; back_to_home() ; resume() ; quit_game() ;
+In-game (gamescope, full tier). Several apps can be open at once (ingame.Session):
+running() -> the app on screen, else the most recent open one, else None ; running_apps() -> recents,
+most recent first, each with front: bool ; is_running(id) ; overlay_actions() -> [{id:"home",
+label:"Back to Faction"}, {id:"quit", ...}] ; back_to_home() ; resume(id=None) ; quit_game(id=None) ;
 tag_shell(x_window_id) once at shell start. Menus over the app: tag_overlay(x_window_id) once,
 show_overlay(x_window_id, shown), in_front() -> True while an app is showing on top of the shell.
 """
@@ -31,11 +33,11 @@ def launch(entry: dict | str):
     if not g:
         raise LaunchError(f"unknown entry {entry!r}")
     s = _running.session()
-    if s.running() and s.entry["id"] == g["id"]:
-        s.resume()
-        return s.proc
-    if s.running():
-        s.quit()
+    # Already open: bring it to the front instead of starting a second copy (a second Chromium just
+    # hands off to the first and exits, which looked like "nothing happens" or "waits until I close it").
+    # Nothing else is closed: other apps, Steam and its games keep running behind (recents).
+    if s.is_running(g["id"]) and s.resume(g["id"]):
+        return s.apps[g["id"]].proc if g["id"] in s.apps else None
     proc = _launcher.launch(g)
     _library.mark_played(g["id"])
     s.started(g, proc)
@@ -46,6 +48,14 @@ def running():
     return _running.session().running()
 
 
+def running_apps() -> list[dict]:
+    return _running.session().list_running()
+
+
+def is_running(app_id: str) -> bool:
+    return _running.session().is_running(app_id)
+
+
 def overlay_actions():
     return _running.session().overlay_actions()
 
@@ -54,12 +64,12 @@ def back_to_home():
     _running.session().back_to_home()
 
 
-def resume():
-    _running.session().resume()
+def resume(app_id: str | None = None) -> bool:
+    return _running.session().resume(app_id)
 
 
-def quit_game():
-    _running.session().quit()
+def quit_game(app_id: str | None = None):
+    _running.session().quit(app_id)
 
 
 def tag_shell(window_id: str):

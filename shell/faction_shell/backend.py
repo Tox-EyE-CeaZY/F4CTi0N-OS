@@ -1276,6 +1276,9 @@ class Shell(QObject):
         self.providers = providers
         self._overlay_wid = 0                    # X id of the window drawn over running apps
         self._overlay_shown = False
+        self._home_at = -1e9
+        self._recents: list = []
+        self._recents_shown = False
         self._launches = Launches()
         self.settings = Settings(self)
         self.apps = Apps(bus, tier, pins_file if pins_file is not None else (paths.PINS if paths else None), self)
@@ -1319,9 +1322,14 @@ class Shell(QObject):
         self.toast.emit("That didn't work", _short(err), "warning")
 
     launching = Signal(str)                  # app name: show "Opening …" until it appears
+    recentsChanged = Signal()
+    recentsRequested = Signal()              # double-tap Home: show what's open
+    recentsClose = Signal()                  # Home while recents is showing
+    HOME_DOUBLE_S = 0.5
     gameOverlay = Signal("QVariantList", bool)   # Guide while a game runs -> [{id,label}], over the app?
     appOverlayChanged = Signal()
     appOverlayClose = Signal()                   # Home while a menu is open over the app
+    appOverlayDismiss = Signal()                 # close those menus and leave the app behind the shell
 
     def _on_input(self, comp, member, args):
         if comp != "Input" or len(args) < 2:
@@ -1335,7 +1343,14 @@ class Shell(QObject):
                 self.power_.sleep()
                 return
         if member == "Action" and args[0] == "home" and not self._greeter:
-            if self._overlay_shown:
+            now = time.monotonic()
+            double = now - self._home_at < self.HOME_DOUBLE_S
+            self._home_at = -1e9 if double else now
+            if double:                          # Apple TV style: double-tap Home = recents
+                self.openRecents()
+            elif self._recents_shown:
+                self.recentsClose.emit()
+            elif self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
             else:
                 self.providers.game_overlay(self._guide, over_ok=self.appOverlayReady)
@@ -1434,6 +1449,8 @@ class Shell(QObject):
             log.info("no launcher for %s", item)
 
     def _opening(self, key, name) -> bool:
+        if self.providers.tracked(key):         # already open: the press brings it to the front
+            return False
         if self._launches.busy(key):
             self.toast.emit("Opening…", f"{name} is starting, give it a moment", "info")
             return True
@@ -1474,6 +1491,10 @@ class Shell(QObject):
             return False
         if not shutil.which(argv[0]):
             return False
+        if self.providers.tracked(key):         # open behind the shell: faction.games brings it forward
+            self.providers.game_launch({"id": key, "title": name, "kind": "app", "source": "custom",
+                                        "exec": list(argv)})
+            return True
         self._launches.started(key, -1)
         self.providers.game_launch({"id": key, "title": name, "kind": "app", "source": "custom",
                                     "exec": list(argv)})
@@ -1584,6 +1605,57 @@ class Shell(QObject):
     def raiseShell(self):
         """Bring the shell in front of the app (it keeps running), for a menu entry that opens a shell page."""
         self.providers.focus_shell()
+
+    # --- recents: double-tap Home (any remote or pad) lists what's open, like the Apple TV switcher ---
+    recents = _prop("QVariantList", "_recents", recentsChanged)
+
+    def _recent_item(self, e):
+        app = None
+        key = e.get("id", "")
+        if key.startswith("builtin:"):
+            app = next((a for a in self.apps._apps if (a.get("action") or {}).get("id") == key[8:]), None)
+        elif key.startswith("app:"):
+            app = next((a for a in self.apps._apps if a.get("id") == key[4:]), None)
+        title = e.get("title") or (app or {}).get("name") or key
+        return {"id": key, "title": title, "kind": e.get("kind", "game"), "front": bool(e.get("front")),
+                "image": e.get("banner") or e.get("image") or "",
+                "icon": (app or {}).get("icon") or e.get("icon") or ("gamepad" if e.get("kind", "game") == "game" else "apps"),
+                "color": (app or {}).get("color") or mock.color_for(title)}
+
+    @Slot()
+    def openRecents(self):
+        """Bring the shell forward (apps keep running), then show what's open."""
+        if self._greeter:
+            return
+        self.appOverlayDismiss.emit()           # close menus over the app without resuming it
+
+        def got(items):
+            self._recents = [self._recent_item(e) for e in items]
+            self.recentsChanged.emit()
+            self.recentsRequested.emit()
+        self.providers.focus_shell(lambda _r: self.providers.running_apps(got))
+
+    @Slot(bool)
+    def recentsShown(self, shown):
+        self._recents_shown = bool(shown)
+
+    @Slot(str)
+    def switchToApp(self, app_id):
+        def done(ok):
+            if not ok:
+                self.toast.emit("Already closed", "That app isn't open any more", "info")
+                self._drop_recent(app_id)
+        self.providers.switch_app(app_id, done)
+
+    @Slot(str)
+    def quitApp(self, app_id):
+        self._drop_recent(app_id)
+        self._launches._started.pop(app_id, None)
+        self.providers.quit_app(app_id)
+
+    def _drop_recent(self, app_id):
+        self._recents = [r for r in self._recents if r.get("id") != app_id]
+        self.recentsChanged.emit()
 
     def _guide(self, acts, over_app):
         if acts:

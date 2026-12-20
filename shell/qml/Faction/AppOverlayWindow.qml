@@ -21,7 +21,8 @@ Window {
     function showQuick() { _up(); quick.show() }
     function showSwitcher() { _up(); switcher.popup() }
     function showSidebar(acts) { _up(); sidebar.popup(acts) }
-    function closeAll() { sidebar.hide(); quick.hide(); switcher.hide() }
+    // quiet: leave the app where it is (the recents switcher is about to bring Faction forward)
+    function closeAll(quiet) { if (quiet) sidebar.chosen = true; sidebar.hide(); quick.hide(); switcher.hide() }
 
     function _up() {
         hideLater.stop()

@@ -466,6 +466,7 @@ def test_menus_open_over_a_showing_app(qapp, tmp_path):
     assert shown == [True]
     closed = []
     sh.appOverlayClose.connect(lambda: closed.append(1))
+    sh._home_at = -1e9                     # a while later (two quick taps would open recents)
     sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])   # Home with a menu up: close it
     spin(qapp)
     assert closed == [1] and guide == [True]
@@ -561,3 +562,54 @@ def test_home_over_showing_game_draws_sidebar_over_it(qapp, monkeypatch):
     p.game_overlay(lambda acts, over: got.append((acts, over)), over_ok=True)
     assert spin(qapp, until=lambda: got)
     assert got[0][1] is True and calls == []
+
+
+def test_double_tap_home_opens_recents(qapp, tmp_path):
+    """Apple TV style: two quick Home taps on any remote or pad show what's open."""
+    sh = make_shell(tmp_path)
+    raised, dismissed, asked, closed = [], [], [], []
+    sh.providers.focus_shell = lambda cb=lambda _r: None: (raised.append(1), cb(True))
+    sh.providers.running_apps = lambda cb: cb([{"id": "builtin:youtube", "title": "YouTube", "kind": "app"},
+                                               {"id": "steam:620", "title": "Portal 2", "image": "/c.jpg"}])
+    sh.providers.game_overlay = lambda cb, over_ok=False: cb([], False)
+    sh.appOverlayDismiss.connect(lambda: dismissed.append(1))
+    sh.recentsRequested.connect(lambda: asked.append(1))
+    sh.recentsClose.connect(lambda: closed.append(1))
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert asked == []
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert asked == [1] and dismissed == [1] and raised == [1]
+    assert [r["id"] for r in sh.recents] == ["builtin:youtube", "steam:620"]
+    assert sh.recents[0]["icon"] == "youtube" and sh.recents[1]["image"] == "/c.jpg"
+    sh.recentsShown(True)
+    sh._home_at = -1e9
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])    # one more tap closes it
+    assert closed == [1] and asked == [1]
+
+
+def test_recents_switch_and_close(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    switched, quit_ = [], []
+    sh.providers.switch_app = lambda i, cb=lambda _r: None: (switched.append(i), cb(True))
+    sh.providers.quit_app = lambda i, cb=lambda _r: None: quit_.append(i)
+    sh._recents = [{"id": "a"}, {"id": "b"}]
+    sh.switchToApp("a")
+    sh.quitApp("b")
+    assert switched == ["a"] and quit_ == ["b"] and [r["id"] for r in sh.recents] == ["a"]
+
+
+def test_open_app_comes_forward_instead_of_waiting(qapp, tmp_path, monkeypatch):
+    """Tapping Browser while it's open in the background did nothing for 25 s (the start guard)."""
+    sh = make_shell(tmp_path)
+    sh._mock = False
+    monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    monkeypatch.setattr("faction_shell.backend.shutil.which", lambda exe: "/usr/bin/" + exe)
+    launched, opening = [], []
+    monkeypatch.setattr(sh.providers, "game_launch", launched.append)
+    sh.launching.connect(opening.append)
+    item = {"name": "Browser", "action": {"type": "builtin", "id": "browser"}}
+    sh.launch(item)
+    assert len(launched) == 1 and opening == ["Browser"]
+    monkeypatch.setattr(sh.providers, "tracked", lambda key: key == "builtin:browser")
+    sh.launch(item)                        # open in the background: straight to it, no "Opening…"
+    assert len(launched) == 2 and opening == ["Browser"]

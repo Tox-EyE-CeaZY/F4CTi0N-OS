@@ -5,6 +5,7 @@ Overlay {
     id: qm
     z: 60
     property var actions: [
+        {id: "recents", label: "Open apps", icon: "apps"},
         {id: "switch", label: "Switch profile", icon: "user"},
         {id: "pair", label: "Controllers", icon: "gamepad"},
         {id: "qr", label: "Phone remote", icon: "phone"},
@@ -22,6 +23,7 @@ Overlay {
         hide()
         if (overApp && ["pair", "qr", "wifi", "desktop"].indexOf(id) >= 0) Shell.raiseShell()
         switch (id) {
+        case "recents": Shell.openRecents(); break
         case "switch": Profiles.switchTo(""); break
         case "pair": Devices.startSeeking("user"); Nav.go("pairing"); break
         case "qr": Nav.go("qr"); break

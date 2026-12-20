@@ -18,7 +18,8 @@ for s in NetworkManager-wait-online.service ModemManager.service cups.service cu
 done
 
 systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service \
-  faction-power-restore.service faction-system.service faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service
+  faction-power-restore.service faction-system.service faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service \
+  faction-powerkeyd.service
 systemctl enable mbpfan.service 2>/dev/null || true   # fan control on Macs (if packaged)
 systemctl --global enable faction-downloads.service faction-update-apps.timer
 

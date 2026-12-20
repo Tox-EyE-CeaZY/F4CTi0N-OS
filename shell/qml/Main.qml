@@ -55,6 +55,7 @@ Window {
             QrScreen { id: qr }
             QuickMenu { id: quick }
             ModeSwitcher { id: modeSwitcher }
+            Recents { id: recents }
             RemapScreen { id: remap }
             WhatsNew { id: whatsNew }
             ImageViewer { id: viewer }
@@ -196,6 +197,12 @@ Window {
         function onShowImage(it) { viewer.view(it) }
         function onGameOverlay(acts, overApp) { if (overApp) appOverlay.showSidebar(acts); else gameOverlay.popup(acts) }
         function onAppOverlayClose() { appOverlay.closeAll() }
+        function onAppOverlayDismiss() { appOverlay.closeAll(true) }
+        function onRecentsRequested() {
+            if (Shell.greeter) return
+            if (gameOverlay.open) { gameOverlay.chosen = true; gameOverlay.hide() }   // the game stays behind
+            recents.popup()
+        }
         function onHomeChanged() { if (Shell.home.length) boot.ready = true }
     }
     Connections {
@@ -259,6 +266,7 @@ Window {
             else if (p === "pairing") { Devices.startSeeking("boot") }
             else if (p === "quick") quick.show()
             else if (p === "switcher") Modes.open()
+            else if (p === "recents") Shell.openRecents()
             else if (p === "overapp") appOverlay.showSwitcher()
             else if (p === "screenoff") Power.enterScreenOff()
             else if (p === "remap") remap.start("bt:xbox")
