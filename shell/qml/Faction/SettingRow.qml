@@ -15,6 +15,14 @@ FocusScope {
     width: parent ? parent.width : 900
     height: detail ? 108 : 86
     activeFocusOnTab: true
+    property real pressK: 1
+    function press() { pressAnim.restart(); row.clicked() }
+    SequentialAnimation {
+        id: pressAnim
+        NumberAnimation { target: row; property: "pressK"; to: 0.97; duration: 70; easing.type: Easing.OutQuad }
+        NumberAnimation { target: row; property: "pressK"; to: 1; duration: 160; easing.type: Easing.OutBack }
+    }
+    scale: pressK
     Rectangle {
         anchors.fill: parent; radius: 22
         color: row.activeFocus ? "white" : Qt.rgba(1, 1, 1, 0.06)
@@ -56,6 +64,6 @@ FocusScope {
             Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
         }
     }
-    Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { row.clicked(); e.accepted = true } }
-    MouseArea { anchors.fill: parent; onClicked: { row.forceActiveFocus(); row.clicked() } }
+    Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { if (!e.isAutoRepeat) row.press(); e.accepted = true } }
+    MouseArea { anchors.fill: parent; onClicked: { row.forceActiveFocus(); row.press() } }
 }

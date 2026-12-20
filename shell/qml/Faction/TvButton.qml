@@ -16,8 +16,16 @@ FocusScope {
     activeFocusOnTab: true
     readonly property bool focused: activeFocus
 
-    scale: focused ? 1.06 : 1
-    Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+    // Press feedback: a quick dip so every Select visibly lands, even when the action is slow.
+    property real pressK: 1
+    function press() { pressAnim.restart(); b.clicked() }
+    SequentialAnimation {
+        id: pressAnim
+        NumberAnimation { target: b; property: "pressK"; to: 0.92; duration: 70; easing.type: Easing.OutQuad }
+        NumberAnimation { target: b; property: "pressK"; to: 1; duration: 160; easing.type: Easing.OutBack }
+    }
+    scale: (focused ? 1.06 : 1) * pressK
+    Behavior on scale { enabled: !pressAnim.running; NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
     Rectangle {
         id: bgr
@@ -66,6 +74,6 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
         }
     }
-    Keys.onPressed: (e) => { if (Theme.isSelect(e.key) || e.key === Qt.Key_Space) { b.clicked(); e.accepted = true } }
-    MouseArea { anchors.fill: parent; onClicked: { b.forceActiveFocus(); b.clicked() } }
+    Keys.onPressed: (e) => { if (Theme.isSelect(e.key) || e.key === Qt.Key_Space) { if (!e.isAutoRepeat) b.press(); e.accepted = true } }
+    MouseArea { anchors.fill: parent; onClicked: { b.forceActiveFocus(); b.press() } }
 }

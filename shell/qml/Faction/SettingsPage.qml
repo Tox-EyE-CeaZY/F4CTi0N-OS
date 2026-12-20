@@ -69,12 +69,13 @@ FocusScope {
         default property alias content: col.data
         property alias spacing: col.spacing
         anchors.fill: parent
-        contentHeight: col.height + 40
+        contentHeight: col.height + 50
         clip: true
         interactive: false
         boundsBehavior: Flickable.StopAtBounds
         Behavior on contentY { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
-        Column { id: col; width: fl.width; spacing: 14 }
+        // Inset so focused buttons (scaled up, with a glow ring) aren't cut off by clip.
+        Column { id: col; x: 14; y: 10; width: fl.width - 28; spacing: 14 }
         function focusables(item, out) {
             for (var i = 0; i < item.children.length; i++) {
                 var c = item.children[i]

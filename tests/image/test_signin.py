@@ -36,3 +36,11 @@ def test_device_services_have_own_runtime_dir():
 def test_switch_file_labelled_for_greeter():
     script = (ROOT / "image/scripts/configure.sh").read_text()
     assert "xdm_var_run_t" in script and "/run/faction(/.*)?" in script
+
+
+def test_session_switches_out_of_greeter_selinux_context():
+    # Without pam_selinux the TV session stays xdm_t: Chromium's sandbox and Steam fail.
+    lines = [l.split() for l in (FILES / "etc/pam.d/greetd").read_text().splitlines()
+             if l.strip() and not l.startswith("#")]
+    sess = [" ".join(l[2:]) for l in lines if l[0] == "session"]
+    assert sess[:3] == ["pam_selinux.so close", "pam_loginuid.so", "pam_selinux.so open"]

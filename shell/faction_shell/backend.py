@@ -37,6 +37,14 @@ def _start(argv: list[str]) -> int:
     return (pid or -1) if ok else 0
 
 
+def _short(err: str) -> str:
+    """D-Bus errors read 'org.freedesktop.DBus.Error.X: detail'; people need only the detail."""
+    err = (err or "").strip()
+    if ": " in err and err.split(": ", 1)[0].count(".") >= 2:
+        err = err.split(": ", 1)[1] or err
+    return err[:120]
+
+
 def _alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -100,7 +108,7 @@ class Settings(QObject):
 BUILTINS = [
     {"id": "faction.browser", "name": "Browser", "icon": "browser", "color": "#3d7bff",
      "action": {"type": "builtin", "id": "browser"}},
-    {"id": "faction.youtube", "name": "YouTube", "icon": "play", "color": "#ff3b3b",
+    {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
@@ -731,7 +739,13 @@ class Updates(QObject):
 
     @Slot()
     def checkNow(self):
-        self.bus.call("Updater", "CheckNow", cb=lambda r, e: self.refresh())
+        self.toast.emit("Checking for updates…", "", "refresh")
+
+        def done(_r, err):
+            if err:
+                self.toast.emit("Couldn't check for updates", _short(err), "warning")
+            self.refresh()
+        self.bus.call("Updater", "CheckNow", cb=done)
 
     @Slot()
     def rebootToApply(self):
@@ -1196,6 +1210,16 @@ class Shell(QObject):
         self.profiles.toast.connect(self.toast)
         self.changelog = Changelog(self.settings, use_mock, parent=self)
         bus.factionSignal.connect(self._on_input)
+        self._failed_at = {}
+        if hasattr(bus, "callFailed"):
+            bus.callFailed.connect(self._call_failed)
+
+    def _call_failed(self, what, err):
+        now = time.monotonic()
+        if now - self._failed_at.get(what, -1e9) < 30:
+            return
+        self._failed_at[what] = now
+        self.toast.emit("That didn't work", _short(err), "warning")
 
     gameOverlay = Signal("QVariantList")     # Guide pressed while a game runs -> [{id,label}]
 
