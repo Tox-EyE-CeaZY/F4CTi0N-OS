@@ -1,6 +1,14 @@
 # bootc-image-builder config: UNATTENDED installer. Wipes the largest internal disk.
 # For machines with no working keyboard/mouse (e.g. MacBook Pro with broken input).
 # Shows a 30-second warning on screen; pull the USB stick to abort.
+
+# No root password and no user at install time: the first profile is created in F4CTi0N
+# first-time setup. Disabling the Users module removes the "Root password" and "User creation"
+# spokes, which are otherwise mandatory and abort a cmdline (--non-interactive) install.
+# Do not add rootpw/user commands to the kickstart: they belong to the disabled module.
+[customizations.installer.modules]
+disable = ["org.fedoraproject.Anaconda.Modules.Users"]
+
 [customizations.installer.kickstart]
 contents = """
 text --non-interactive
