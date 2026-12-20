@@ -51,6 +51,8 @@ FocusScope {
         }
         function onFailed(msg) {
             gv.fails++
+            // Say why (PAM/greetd message) instead of silently going back to the picker.
+            if (msg && msg !== "Wrong passkey") Shell.toast("Couldn't sign in", msg, "warning")
             if (gv.fails >= 5) { gv.cooling = true; cool.restart(); entry.reset("Too many tries. Wait 30 seconds."); gv.phase = "pick"; Qt.callLater(gv.focusPick); return }
             if (gv.phase === "passkey" || gv.chosen && needsPasskey(gv.chosen)) { gv.phase = "passkey"; entry.reset(msg || "Wrong passkey"); entry.forceActiveFocus() }
             else { gv.phase = "pick"; Qt.callLater(gv.focusPick) }

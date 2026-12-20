@@ -10,7 +10,9 @@ FocusScope {
     property real dimOpacity: Theme.lite ? 0.78 : 0.55
     signal closed()
     anchors.fill: parent
-    visible: opacity > 0.01
+    // Visible as soon as it opens (not after the fade-in starts): an invisible item can't take
+    // active focus, so Nav.push()'s forceActiveFocus() silently failed and keys went elsewhere.
+    visible: open || opacity > 0.01
     opacity: open ? 1 : 0
     enabled: open
     z: 50

@@ -55,6 +55,7 @@ class Greetd:
             raise GreetdError(r.get("description", "authentication failed"))
         r = self._rpc({"type": "start_session", "cmd": cmd, "env": env or []})
         if r.get("type") == "error":
+            self._rpc({"type": "cancel_session"})   # or the next create_session is refused
             raise GreetdError(r.get("description", "could not start session"))
 
     def close(self) -> None:
