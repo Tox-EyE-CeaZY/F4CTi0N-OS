@@ -1,26 +1,38 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
 
-// tvOS-style top shelf: full-bleed art of the focused item, crossfaded.
+// Full-bleed backdrop of the focused item, crossfaded, behind the whole Home page.
+// The banner is never cropped sideways: it spans the full width at its own aspect ratio
+// (a 3840x1240 Steam hero ends right where the rows start). Whatever it leaves uncovered
+// is filled by a blurred, cropped copy of the same picture (skipped on the lite tier).
 Item {
     id: h
     property var item: null
     property string kicker: ""
+    property real shelfY: 640          // where the rows start; title block sits just above it
 
     property var shown: null
     onItemChanged: swap.restart()
     Timer { id: swap; interval: 120; onTriggered: { h.shown = h.item; fadeIn.restart() } }
 
-    function art(it) { return it ? (it.banner || it.image || it.thumb || "") : "" }
+    function artOf(it) { return it ? (it.banner || it.image || it.thumb || "") : "" }
+    function url(s) {
+        if (!s) return ""
+        if (s.indexOf("://") > 0 || s.indexOf("data:") === 0 || s.indexOf("qrc:") === 0) return s
+        return "file://" + s
+    }
+    readonly property string source: url(artOf(shown))
+    readonly property bool hasArt: sharp.status === Image.Ready
 
-    // no artwork: a soft color field of the item's color (keeps the shelf from looking empty)
+    // no artwork: a soft color field of the item's color (keeps the backdrop from looking empty)
     Shape {
         id: glow
         property color c: h.shown && h.shown.color ? h.shown.color : Theme.accent
-        visible: !art.visible
+        visible: !h.hasArt
         width: 1300; height: 1000
         x: parent.width - 1000; y: -260
-        opacity: art.opacity * 0.9
+        opacity: 0.9
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeWidth: -1
@@ -33,46 +45,95 @@ Item {
             PathAngleArc { centerX: 650; centerY: 500; radiusX: 650; radiusY: 500; startAngle: 0; sweepAngle: 360 }
         }
     }
-    ArtFrame {
-        id: art
-        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-        width: parent.width * 0.68
-        radius: 0
-        source: h.art(h.shown)
-        color: h.shown && h.shown.color ? h.shown.color : "transparent"
-        label: ""
+
+    Item {
+        id: artLayer
+        anchors.fill: parent
+        visible: h.hasArt
         opacity: 0
         NumberAnimation on opacity { id: fadeIn; from: 0.0; to: 1.0; duration: Theme.slow; easing.type: Easing.OutCubic }
-        visible: h.art(h.shown) !== ""
+
+        // blurred fill: same picture, cropped to the screen, decoded small (cheap to blur)
+        Image {
+            id: fill
+            anchors.fill: parent
+            visible: !Theme.lite && sharp.height < h.height - 1
+            source: visible ? h.source : ""
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            sourceSize.width: 480
+            opacity: 0.5
+            layer.enabled: visible
+            layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 48; brightness: -0.15 }
+        }
+
+        // the banner itself, uncropped: full width at its own aspect ratio (a portrait cover
+        // falls back to full height at the right edge)
+        Item {
+            id: sharpBox
+            readonly property real aspect: sharp.implicitHeight > 0 ? sharp.implicitWidth / sharp.implicitHeight : 16 / 9
+            anchors { top: parent.top; right: parent.right }
+            height: Math.min(h.height, h.width / aspect)
+            width: height * aspect
+            layer.enabled: true
+            layer.effect: MultiEffect { maskEnabled: true; maskSource: sharpMask; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+            Image {
+                id: sharp
+                anchors.fill: parent
+                source: h.source
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                sourceSize.width: h.width
+            }
+        }
+        // soft edges so the banner melts into the blurred fill instead of ending on a hard line
+        Item {
+            id: sharpMask
+            width: sharpBox.width; height: sharpBox.height
+            visible: false
+            layer.enabled: true
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "black" }
+                    GradientStop { position: 0.72; color: "black" }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+        }
     }
-    // fades: left (text legibility) + bottom (into rows)
+
+    // legibility: darken the left (title text) and everything below the shelf line (rows)
     Rectangle {
-        anchors.fill: art
+        anchors.fill: parent
+        visible: h.hasArt
+        opacity: artLayer.opacity
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Theme.bg0 }
-            GradientStop { position: 0.35; color: Qt.rgba(0.02, 0.03, 0.06, 0.6) }
+            GradientStop { position: 0.0; color: Qt.rgba(0.02, 0.03, 0.06, 0.85) }
+            GradientStop { position: 0.45; color: Qt.rgba(0.02, 0.03, 0.06, 0.35) }
             GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0) }
         }
-        visible: art.visible
     }
-    Rectangle {      // fade the art into the rows below (only over the art, so no hard band)
-        anchors { left: art.left; right: art.right; bottom: art.bottom }
-        visible: art.visible
-        height: parent.height * 0.5
+    Rectangle {
+        anchors.fill: parent
+        visible: h.hasArt
+        opacity: artLayer.opacity
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0) }
-            GradientStop { position: 1.0; color: Theme.bg0 }
+            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.15) }
+            GradientStop { position: Math.max(0.05, (h.shelfY - 260) / Math.max(1, h.height)); color: Qt.rgba(0, 0, 0, 0) }
+            GradientStop { position: Math.min(0.95, (h.shelfY + 60) / Math.max(1, h.height)); color: Qt.rgba(0.02, 0.03, 0.06, 0.78) }
+            GradientStop { position: 1.0; color: Qt.rgba(0.02, 0.03, 0.06, 0.9) }
         }
     }
 
     Column {
         id: info
         x: Theme.margin
-        anchors { bottom: parent.bottom; bottomMargin: 70 }
+        y: h.shelfY - 70 - height
         width: parent.width * 0.5
         spacing: 14
-        opacity: art.opacity > 0 || !art.visible ? 1 : 0
+        opacity: artLayer.opacity > 0 || !h.hasArt ? 1 : 0
         Text {
             text: h.kicker
             visible: text !== ""
