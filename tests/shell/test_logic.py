@@ -273,6 +273,34 @@ def test_remap_load_and_unbound(qapp, tmp_path):
     assert seen and seen[0][0] == "bt:xbox"
 
 
+def test_remap_keeps_rows_and_parses_hold_and_sweep(qapp, tmp_path):
+    from faction_shell.backend import parse_learned_code, sweep_steps
+    assert parse_learned_code("hold:KEY_PROG1") == ("KEY_PROG1", True)
+    assert parse_learned_code("scan:0x1e") == ("scan:0x1e", False)
+    steps = sweep_steps([{"action": "home", "label": "Home"}, {"action": "up", "label": "Up"},
+                         {"action": "launch:x", "label": "Open X"}])
+    assert [s["action"] for s in steps] == ["up", "home"]
+    sh = make_shell(tmp_path)
+    sh.devices.refresh()
+    spin(qapp, until=lambda: sh.devices.devices)
+    sh.devices.loadRemap("bt:siri")
+    assert spin(qapp, until=lambda: sh.devices.remap.get("rows") and not sh.devices.remap.get("loading"))
+    assert sh.devices.remap["sweep"][0]["action"] == "up"
+    states = []
+    sh.devices.remapChanged.connect(lambda: states.append(len(sh.devices.remap.get("rows") or [])))
+    got = []
+    sh.devices.learned.connect(lambda *a: got.append(a))
+    skipped = []
+    sh.devices.learnSkipped.connect(lambda *a: skipped.append(a))
+    sh.bus.factionSignal.emit("Input", "Learned", ["quick_menu", "bt:siri", "hold:KEY_PROG1"])
+    spin(qapp, until=lambda: len(states) >= 2)
+    assert got == [("quick_menu", "bt:siri", "KEY_PROG1", True)] and sh.devices.learn["hold"]
+    assert 0 not in states                       # the list never empties while it reloads
+    sh.bus.factionSignal.emit("Input", "LearnSkipped", ["down", "bt:siri", "KEY_UP"])
+    spin(qapp)
+    assert skipped == [("down", "bt:siri", "KEY_UP")]
+
+
 def test_volume_problem_notice_and_badge(qapp, tmp_path):
     sh = make_shell(tmp_path)
     shown = []
