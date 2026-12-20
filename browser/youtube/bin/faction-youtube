@@ -1,0 +1,114 @@
+#!/bin/bash
+# faction-youtube — the YouTube app: YouTube's own TV interface (youtube.com/tv), full screen,
+# driven by the remote the same way YouTube on a TV is (arrows, OK, Back = Escape).
+#
+#   faction-youtube [URL]     default URL https://www.youtube.com/tv
+#
+# Engines (setting youtube.engine = auto|builtin|vacuumtube):
+#   vacuumtube  VacuumTube (Flathub rocks.shy.VacuumTube, MIT): an open-source desktop wrapper for
+#               youtube.com/tv that keeps its TV identity current and adds ad/sponsor skipping.
+#   builtin     a separate Chromium instance with its own profile folder, a TV user agent and the
+#               F4CTi0N YouTube extension (TV client hints, Exit closes the app).
+#   auto        VacuumTube if it's installed, else builtin.
+#
+# youtube.com/tv turns away anything that doesn't look like a TV app ("go to youtube.com /
+# get the YouTube app"). It checks the User-Agent and Chromium's client hints, so builtin sets
+# both. The UA is in the format YouTube's TV apps (Cobalt) send; override it with the setting
+# youtube.user_agent if YouTube stops accepting it.
+set -euo pipefail
+
+SHARE="${FACTION_SHARE:-/usr/share/faction}"
+EXT_DIR="${FACTION_YOUTUBE_EXT:-$SHARE/youtube/extension}"
+VT_REF="rocks.shy.VacuumTube"
+
+setting() { # setting KEY DEFAULT
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || printf '%s\n' "$2"
+import json, os, sys
+key, default = sys.argv[1], sys.argv[2]
+val = default
+for f in ("/etc/faction/settings.json", os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "faction/settings.json")):
+    try:
+        val = json.load(open(f)).get(key, val)
+    except (OSError, ValueError):
+        pass
+print(val)
+PY
+}
+
+# Cobalt's user agent format (cobalt/browser/user_agent/user_agent_platform_info.cc):
+# Mozilla/5.0 (<os>) Cobalt/<ver> (unlike Gecko) <js> <gl> Starboard/<api>, <brand>_<type>_<chipset>_<year>/<fw> (<brand>, <model>) <aux>
+tv_user_agent() {
+  local arch chipset os year
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64) chipset=x8664 ;; aarch64|arm64) chipset=arm64 ;; i?86) chipset=x86 ;; *) chipset="${arch//[^a-zA-Z0-9]/}" ;;
+  esac
+  os="X11; Linux $arch"
+  year="$(date +%Y)"
+  printf 'Mozilla/5.0 (%s) Cobalt/27.lts.3.1040976-gold (unlike Gecko) v8/13.8.258.54-jit gles Starboard/18, F4CTi0N_DESKTOP_%s_%s/1.0 (F4CTi0N, Linux) org.faction.youtube/1.0\n' \
+    "$os" "$chipset" "$year"
+}
+
+# Chromium writes indexed network rules into <extension>/_metadata, and /usr is read-only:
+# load a per-profile copy, refreshed when the OS ships a different one (same as faction-browser).
+writable_extension() {
+  local src="$1" dest="${XDG_DATA_HOME:-$HOME/.local/share}/faction/youtube-extension" stamp
+  stamp="$(cd "$src" && find . -type f ! -path './_metadata/*' -print0 | sort -z | xargs -0 sha1sum | sha1sum | cut -d' ' -f1)" \
+    || { printf '%s\n' "$src"; return; }
+  if [ "$(cat "$dest/.faction-stamp" 2>/dev/null)" != "$stamp" ]; then
+    if ! { rm -rf "$dest.new" && mkdir -p "$dest.new" && cp -r "$src/." "$dest.new/" && rm -rf "$dest.new/_metadata" \
+           && chmod -R u+w "$dest.new" && printf '%s\n' "$stamp" > "$dest.new/.faction-stamp" \
+           && rm -rf "$dest" && mv "$dest.new" "$dest"; } 2>/dev/null; then
+      echo "faction-youtube: couldn't copy the extension to $dest; loading it from $src" >&2
+      printf '%s\n' "$src"; return
+    fi
+  fi
+  printf '%s\n' "$dest"
+}
+
+have_vacuumtube() { command -v flatpak >/dev/null && flatpak info "$VT_REF" >/dev/null 2>&1; }
+chromium_bin() {
+  for b in chromium-browser chromium; do command -v "$b" >/dev/null && { command -v "$b"; return; }; done
+  return 1
+}
+
+url="${1:-https://www.youtube.com/tv}"
+engine="${FACTION_YOUTUBE_ENGINE:-$(setting youtube.engine auto)}"
+if [ "$engine" = auto ]; then
+  if have_vacuumtube; then engine=vacuumtube; else engine=builtin; fi
+fi
+
+if [ "$engine" = vacuumtube ]; then
+  exec flatpak run "$VT_REF" --fullscreen
+fi
+
+ua="$(setting youtube.user_agent "")"
+[ -n "$ua" ] || ua="$(tv_user_agent)"
+
+tier="${FACTION_TIER:-}"
+[ -z "$tier" ] && [ -r "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/tier" ] && tier="$(cat "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/tier")"
+[ -z "$tier" ] && [ -r /run/faction/tier ] && tier="$(cat /run/faction/tier)"
+
+flags=(
+  # Its own instance: a browser window that's already open would otherwise swallow this launch
+  # and ignore --user-agent. Per-profile (inside this user's home), never shared.
+  --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/faction/youtube"
+  --user-agent="$ua"
+  --app="$url" --kiosk                         # no browser UI, always full screen
+  --class=faction-youtube
+  --force-device-scale-factor=1                # the TV UI lays itself out for the screen; 1.5 would cap it at 720p
+  --no-first-run --no-default-browser-check --hide-crash-restore-bubble
+  --password-store=basic
+  --autoplay-policy=no-user-gesture-required
+  --ozone-platform-hint=auto
+  --check-for-update-interval=31536000
+  --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL
+)
+disable_features=(DisableLoadExtensionCommandLineSwitch)
+if [ "${tier:-full}" = lite ]; then
+  flags+=(--disable-smooth-scrolling)
+fi
+flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
+
+bin="$(chromium_bin)" || { echo "faction-youtube: Chromium is not installed" >&2; exit 127; }
+exec "$bin" --load-extension="$(writable_extension "$EXT_DIR")" "${flags[@]}"

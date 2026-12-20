@@ -1500,7 +1500,9 @@ class Shell(QObject):
         browser = ["faction-browser"] if shutil.which("faction-browser") else ["chromium-browser"]
         cmds = {
             "browser": [browser],
-            "youtube": [browser + ["--app=https://www.youtube.com/tv"]],
+            # Dedicated app (browser/youtube): own Chromium instance with a TV identity, so
+            # youtube.com/tv serves its TV interface instead of "get the YouTube app".
+            "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
             "steam": [["steam", "-gamepadui"]],
             "waydroid": [["waydroid", "show-full-ui"]],
         }.get(bid, [])
