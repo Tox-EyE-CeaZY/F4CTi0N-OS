@@ -65,6 +65,37 @@ class Providers(QObject):
             return None
         self.run(work, lambda _r: None)
 
+    # --- live TV (Pluto) ---
+    def livetv_guide(self, cb, force=False):
+        def work():
+            if self.use_mock:
+                return mock.livetv_guide()
+            lt = _module("faction.livetv")
+            if lt is None:
+                return {"channels": [], "categories": [], "error": "Live TV isn't installed"}
+            return lt.guide(force=force)
+        self.run(work, lambda r: cb(r or {"channels": [], "categories": [], "error": "Couldn't load the guide"}))
+
+    def livetv_rows(self, cb):
+        def work():
+            if self.use_mock:
+                return mock.livetv_rows()
+            lt = _module("faction.livetv")
+            return lt.home_rows() if lt is not None else []
+        self.run(work, cb)
+
+    def livetv_argv(self, channel_id, channel_ids, cb):
+        """cb(argv) for mpv on that channel, or cb(error str)."""
+        def work():
+            lt = _module("faction.livetv")
+            if lt is None:
+                return "Live TV isn't installed"
+            try:
+                return lt.player_argv(channel_id, channel_ids)
+            except Exception as e:      # PlutoError, OSError: shown to the person as a toast
+                return str(e) or "Pluto TV didn't answer"
+        self.run(work, lambda r: cb(r if r is not None else "Pluto TV didn't answer"))
+
     # --- games ---
     def games(self, cb, refresh_art=False):
         def work():
