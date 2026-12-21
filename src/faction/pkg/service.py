@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dbus_fast.service import ServiceInterface, method, signal
 
 from faction.common import bus as lbus, settings
-from . import catalog, installer, registry, sources, updates
+from . import catalog, installer, registry, sources, store, updates
 
 log = logging.getLogger("faction-pkg")
 CHECK_EVERY_S = 30 * 60  # wake every 30 min; real checks honour updates.interval_hours
@@ -127,6 +127,44 @@ class Packages(ServiceInterface):
     @method()
     def RefreshCatalog(self) -> "s":  # noqa: N802
         return self._job(lambda prog: {"indexes": len(catalog.refresh()["indexes"])})
+
+    @method()
+    def StoreBrowse(self, query: "s") -> "s":  # noqa: N802
+        """Software center: Flathub apps. Empty query = curated list, else search. [{id,name,summary,icon,installed,...}]"""
+        try:
+            return json.dumps(store.search(query))
+        except Exception as e:  # noqa: BLE001
+            log.exception("store browse failed")
+            return json.dumps({"error": str(e)})
+
+    @method()
+    def StoreInstall(self, app_id: "s", name: "s") -> "s":  # noqa: N802
+        """Install a Flatpak app for every profile; returns a job id (JobProgress/JobFinished)."""
+        return self._job(lambda prog, i, n: store.install(i, prog, n), app_id, name)
+
+    @method()
+    def StoreAddons(self) -> "s":  # noqa: N802
+        """Faction add-ons in store shape; install/update with Install("store:<id>")."""
+        try:
+            return json.dumps(store.addons())
+        except Exception as e:  # noqa: BLE001
+            return json.dumps({"error": str(e)})
+
+    @method()
+    def StoreSources(self) -> "s":  # noqa: N802
+        try:
+            return json.dumps(store.sources())
+        except Exception as e:  # noqa: BLE001
+            return json.dumps({"error": str(e)})
+
+    @method()
+    def StoreAddSource(self, url: "s") -> "s":  # noqa: N802
+        """Add a Flatpak repository (.flatpakrepo) or add-on index (.json). Returns a job id."""
+        return self._job(lambda prog, u: store.add_source(u), url)
+
+    @method()
+    def StoreRemoveSource(self, kind: "s", key: "s") -> "s":  # noqa: N802
+        return self._job(lambda prog, k, n: {"removed": store.remove_source(k, n)}, kind, key)
 
     # -- signals --
     @signal()

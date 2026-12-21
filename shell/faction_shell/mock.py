@@ -253,6 +253,46 @@ class Packages(MockService):
         self.later(2000, fin)
         return job
 
+    STORE = [("tv.kodi.Kodi", "Kodi", "Media center for movies, shows, music and live TV"),
+             ("org.videolan.VLC", "VLC", "Plays almost any video or audio file"),
+             ("com.github.iwalton3.jellyfin-media-player", "Jellyfin Media Player", "Desktop client for your Jellyfin server"),
+             ("com.spotify.Client", "Spotify", "Music streaming"),
+             ("org.mozilla.firefox", "Firefox", "Web browser"),
+             ("net.lutris.Lutris", "Lutris", "Game manager for Windows and retro games")]
+
+    def StoreBrowse(self, query):
+        q = (query or "").lower()
+        have = {a["id"] for a in self.apps}
+        return json.dumps([{"id": i, "name": n, "summary": d, "icon": "", "installed": i in have}
+                           for i, n, d in self.STORE if not q or q in n.lower() or q in d.lower()])
+
+    def StoreAddons(self):
+        return json.dumps([{"id": "io.github.alice.tubeviewer", "name": "Tube Viewer", "summary": "Lean-back YouTube",
+                            "icon": "", "installed": False, "update": False, "kind": "faction"}])
+
+    def StoreSources(self):
+        return json.dumps([{"kind": "flatpak", "name": "flathub", "url": "https://dl.flathub.org/repo/flathub.flatpakrepo", "builtin": True},
+                           {"kind": "addons", "name": "F4CTi0N-OS", "url": "https://example.org/addons/index.json", "builtin": True}])
+
+    def StoreAddSource(self, url):
+        return "job-src"
+
+    def StoreRemoveSource(self, kind, key):
+        return "job-src"
+
+    def StoreInstall(self, app_id, name):
+        self._job += 1
+        job = f"job{self._job}"
+        for i, p in enumerate((15, 40, 70)):
+            self.later(400 * (i + 1), lambda p=p: self.emit("JobProgress", job, p, "Downloading…"))
+
+        def fin():
+            self.apps.append({"id": app_id, "name": name, "version": "flatpak", "type": "flatpak"})
+            self.emit("JobFinished", job, True, f"{name} installed")
+            self.emit("AppsChanged")
+        self.later(2000, fin)
+        return job
+
     def Remove(self, app_id):
         self.apps = [a for a in self.apps if a["id"] != app_id]
         self.emit("AppsChanged")

@@ -63,6 +63,10 @@ Methods
 - `Install(path_or_url: s) -> s` job id; `Remove(app_id: s)`; `List() -> s`
 - `CheckUpdates() -> s`, `UpdateAll() -> s`
 - `Launch(app_id: s) -> b` — on the system service always False; the shell runs `faction-pkg run <id>` in the profile session
+- `StoreBrowse(query: s) -> s` — software center (Flathub): empty query = curated list, else search; `[{id,name,summary,icon,installed,category?}]` or `{error}`
+- `StoreInstall(app_id: s, name: s) -> s` job id — system-wide Flatpak from Flathub, registered so it shows in Apps
+- `StoreAddons() -> s` — Faction add-ons in store shape (install/update with `Install("store:<id>")`)
+- `StoreSources() -> s` — `[{kind: flatpak|addons, name, url, builtin}]`; `StoreAddSource(url: s) -> s` job (`.flatpakrepo` or add-on index `.json`); `StoreRemoveSource(kind: s, key: s) -> s` job
 - `Catalog() -> s`, `RefreshCatalog() -> s` job — add-on index (docs/ADDONS.md)
 - `Install` also accepts JSON `{src, choice?, accept_risk?}`. `JobFinished(job, false, msg)` may carry JSON
   `{needs_choice:[…]}` or `{needs_confirmation:{risk, warnings, official}}`; the shell shows the warning, then retries with `accept_risk: true`.

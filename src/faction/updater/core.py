@@ -130,7 +130,9 @@ def update_apps() -> int:
     wait_until_idle()
     rc = 0
     if shutil.which("flatpak"):
-        rc |= _run(["flatpak", "update", "--user", "-y", "--noninteractive"]).returncode
+        # Store apps are system installs (shared by every profile); --user covers sideloaded ones.
+        for scope in ("--system", "--user"):
+            rc |= _run(["flatpak", "update", scope, "-y", "--noninteractive"]).returncode
     try:
         from faction.pkg import updates  # provided by the packages workstream
         updates.update_all()

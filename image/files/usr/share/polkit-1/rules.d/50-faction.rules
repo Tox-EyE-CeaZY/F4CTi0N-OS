@@ -31,6 +31,15 @@ polkit.addRule(function(action, subject) {
   }
 });
 
+// Flatpak updates run from each profile's session timer (faction-update-apps), not as user "faction".
+polkit.addRule(function(action, subject) {
+  if (subject.isInGroup("faction") && subject.active &&
+      (action.id === "org.freedesktop.Flatpak.app-update" || action.id === "org.freedesktop.Flatpak.runtime-update" ||
+       action.id === "org.freedesktop.Flatpak.appstream-update")) {
+    return polkit.Result.YES;
+  }
+});
+
 // Settings → Power → "Power on after power loss" (shell falls back to pkexec faction-power-restore).
 polkit.addRule(function(action, subject) {
   if (action.id === "org.freedesktop.policykit.exec" && subject.isInGroup("faction") && subject.active &&

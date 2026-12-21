@@ -60,6 +60,7 @@ Window {
             WhatsNew { id: whatsNew }
             ImageViewer { id: viewer }
             LiveGuide { id: liveGuide }
+            StorePage { id: storePage }
             NowPlaying { id: nowPlaying }
             GameOverlay { id: gameOverlay }
             PromptDialog { id: prompt }
@@ -212,6 +213,7 @@ Window {
         function onToast(t, b, i) { toasts.push(t, b, i) }
         function onNavigate(p) {
             if (p === "livetv") liveGuide.show()
+            else if (p === "store") storePage.show()
             else if (p === "jellyfin") { if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory("jellyfin") } }
             else if (content.item && content.item.goTab) content.item.goTab(p, true) }
         function onShowImage(it) { viewer.view(it) }
@@ -260,6 +262,7 @@ Window {
             case "pairing": pairing.reason = "user"; pairing.show(); break
             case "quick": quick.show(); break
             case "livetv": liveGuide.show(); break
+            case "store": storePage.show(); break
             case "settings": if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory(arg || "network") } break
             case "addProfile": wizardOverlay.start("add"); break
             case "editProfile": wizardOverlay.start("edit"); break
@@ -302,6 +305,7 @@ Window {
             else if (p === "pairing") { Devices.startSeeking("boot") }
             else if (p === "quick") quick.show()
             else if (p === "livetv") liveGuide.show()
+            else if (p === "store") storePage.show()
             else if (p === "quickplaying") { Player.playItem({title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243})
                                              Qt.callLater(function () { nowPlaying.hide(); quick.show() }) }
             else if (p === "switcher") Modes.open()
