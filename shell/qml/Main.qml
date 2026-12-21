@@ -58,6 +58,7 @@ Window {
             RemapScreen { id: remap }
             WhatsNew { id: whatsNew }
             ImageViewer { id: viewer }
+            LiveGuide { id: liveGuide }
             NowPlaying { id: nowPlaying }
             GameOverlay { id: gameOverlay }
             PromptDialog { id: prompt }
@@ -206,7 +207,7 @@ Window {
     Connections {
         target: Shell
         function onToast(t, b, i) { toasts.push(t, b, i) }
-        function onNavigate(p) { if (content.item && content.item.goTab) content.item.goTab(p, true) }
+        function onNavigate(p) { if (p === "livetv") liveGuide.show(); else if (content.item && content.item.goTab) content.item.goTab(p, true) }
         function onShowImage(it) { viewer.view(it) }
         function onGameOverlay(acts, overApp) { if (overApp) appOverlay.showSidebar(acts); else gameOverlay.popup(acts) }
         function onAppOverlayClose() { appOverlay.closeAll() }
@@ -246,6 +247,7 @@ Window {
             case "nowPlaying": if (Player.active) nowPlaying.show(); break
             case "pairing": pairing.reason = "user"; pairing.show(); break
             case "quick": quick.show(); break
+            case "livetv": liveGuide.show(); break
             case "settings": if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory(arg || "network") } break
             case "addProfile": wizardOverlay.start("add"); break
             case "editProfile": wizardOverlay.start("edit"); break
@@ -287,6 +289,7 @@ Window {
             }
             else if (p === "pairing") { Devices.startSeeking("boot") }
             else if (p === "quick") quick.show()
+            else if (p === "livetv") liveGuide.show()
             else if (p === "quickplaying") { Player.playItem({title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243})
                                              Qt.callLater(function () { nowPlaying.hide(); quick.show() }) }
             else if (p === "switcher") Modes.open()

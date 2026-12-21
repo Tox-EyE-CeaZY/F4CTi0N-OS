@@ -534,3 +534,49 @@ def fake_qr_png(text: str) -> str:
     buf.open(QIODevice.WriteOnly)
     img.save(buf, "PNG")
     return base64.b64encode(bytes(ba)).decode()
+
+
+# ---- live TV (Pluto) ----
+_LIVE = [("News", ["Newsroom 24", "World Report", "Weather Now", "Business Today"]),
+         ("Movies", ["Action Movies", "Classic Cinema", "Thrillers", "Family Movies", "Westerns"]),
+         ("Comedy", ["Stand-Up Central", "Sitcom Rewind", "Sketch Hour"]),
+         ("Reality", ["Home Rescue", "Kitchen Battles", "Antiques Road"]),
+         ("Kids", ["Cartoon Classics", "Junior Science"]),
+         ("Sports", ["Fight Night", "Extreme Sports", "Golf Highlights"])]
+_SHOWS = ["The Late Edition", "Deep Space", "Cold Case Files", "Road Trip", "Night Shift", "The Big Bake",
+          "Lost Cities", "Hard Target", "Midnight Run", "Ocean Rescue", "Inside the Vault", "Desert Kings"]
+
+
+def livetv_guide(now: float | None = None) -> dict:
+    import time as _t
+    now = _t.time() if now is None else now
+    start = now - now % 1800
+    chans, n = [], 100
+    for cat, names in _LIVE:
+        for name in names:
+            n += 1
+            t, progs, i = start - 1800 * (n % 3), [], n
+            while t < start + 6 * 3600:
+                length = 1800 * (1 + (i * 7) % 4)
+                title = _SHOWS[i % len(_SHOWS)]
+                progs.append({"start": t, "stop": t + length, "title": title,
+                              "episode": f"Episode {1 + i % 9}" if i % 3 else "", "season": 1, "number": 1 + i % 9,
+                              "description": f"{title}: a sample listing for the guide preview. Press OK to watch.",
+                              "rating": ["TV-PG", "TV-14", "TV-G"][i % 3], "genre": cat, "image": "", "kind": "series"})
+                t += length
+                i += 5
+            chans.append({"id": f"mock{n}", "number": n, "name": name, "logo": "", "category": cat,
+                          "summary": f"Free 24/7 {cat.lower()} channel", "programs": [p for p in progs if p["stop"] > now]})
+    return {"fetched": now, "channels": chans, "categories": [c for c, _ in _LIVE]}
+
+
+def livetv_rows() -> list:
+    import time as _t
+    now = _t.time()
+    items = []
+    for ch in livetv_guide(now)["channels"][:8]:
+        p = ch["programs"][0]
+        items.append({"id": "pluto:" + ch["id"], "title": p["title"], "subtitle": f"{ch['name']} · live",
+                      "progress": (now - p["start"]) / (p["stop"] - p["start"]), "kind": "live", "source": "pluto",
+                      "color": color_for(ch["name"]), "action": {"type": "livetv", "channel": ch["id"]}})
+    return [{"id": "livetv", "title": "On now · Pluto TV", "style": "wide", "items": items}]
