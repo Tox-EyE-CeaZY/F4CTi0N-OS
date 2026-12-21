@@ -139,10 +139,13 @@ class Providers(QObject):
             if entry is None:
                 return [], False
             front = bool(hasattr(g, "in_front") and g.in_front())
-            if entry.get("kind") == "app" or not (over_ok and front):
+            # Steam Big Picture behaves like an app here: its own overlay competes with ours for the
+            # keys, so Home goes straight back to Faction (quit it from recents or Steam's menu).
+            plain = entry.get("kind") == "app" or entry.get("id") == self.STEAM_ENTRY["id"]
+            if plain or not (over_ok and front):
                 if hasattr(g, "back_to_home"):
                     g.back_to_home()
-            if entry.get("kind") == "app":
+            if plain:
                 return [], False
             return g.overlay_actions(), bool(over_ok and front)
         self.run(work, lambda r: cb(*(r or ([], False))))
@@ -191,7 +194,7 @@ class Providers(QObject):
 
 
     # --- mode switcher (F4CTi0N / Steam / Desktop) ---
-    STEAM_ENTRY = {"id": "steam:bigpicture", "title": "Steam", "kind": "game", "source": "custom"}
+    STEAM_ENTRY = {"id": "steam:bigpicture", "title": "Steam", "kind": "game", "source": "custom", "icon": "gamepad"}
 
     def steam_status(self, cb):
         """cb({"ok": bool, "reason": str, "running": bool}). Steam needs the full tier and an install."""
@@ -207,9 +210,10 @@ class Providers(QObject):
             installed = bool(st.is_installed()) if st is not None and hasattr(st, "is_installed") else False
             if not installed and not self.use_mock:
                 return {"ok": False, "reason": "Steam isn't installed", "running": False}
-            r = g.running() if hasattr(g, "running") else None
-            return {"ok": True, "reason": "", "running": bool(r and r.get("id") == self.STEAM_ENTRY["id"]),
-                    "game": bool(r)}
+            open_ = g.running_apps() if hasattr(g, "running_apps") else []
+            steam_up = any(a.get("id") == self.STEAM_ENTRY["id"] for a in open_)
+            return {"ok": True, "reason": "", "running": steam_up,
+                    "game": any(a.get("id") != self.STEAM_ENTRY["id"] and a.get("kind", "game") == "game" for a in open_)}
         self.run(work, lambda r: cb(r or {"ok": False, "reason": "Steam isn't available", "running": False}))
 
     def steam_bigpicture(self, cb):
@@ -244,6 +248,34 @@ class Providers(QObject):
                 g.back_to_home()
                 return front
             return False
+        self.run(work, cb)
+
+    # --- recents (double-tap Home): what is open, switch to it, quit it ---
+    def tracked(self, key: str) -> bool:
+        """Cheap, for the UI thread: an app with this launch key is open (no liveness check)."""
+        g = _module("faction.games.ingame")
+        s = getattr(g, "_session", None) if g is not None else None
+        return bool(s is not None and key in getattr(s, "apps", {}))
+
+    def running_apps(self, cb):
+        def work():
+            g = _module("faction.games")
+            res = g.running_apps() if g is not None and hasattr(g, "running_apps") else []
+            return res or (mock.running_apps() if self.use_mock else [])
+        self.run(work, lambda r: cb(r or []))
+
+    def switch_app(self, app_id, cb=lambda _r: None):
+        def work():
+            g = _module("faction.games")
+            return bool(g is not None and hasattr(g, "resume") and g.resume(app_id))
+        self.run(work, cb)
+
+    def quit_app(self, app_id, cb=lambda _r: None):
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "quit_game"):
+                g.quit_game(app_id)
+            return True
         self.run(work, cb)
 
     def resume_game(self):

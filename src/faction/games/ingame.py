@@ -1,17 +1,27 @@
-"""Running-game tracking and the gamescope "Back to Faction" flow (full tier).
+"""Running apps/games under gamescope: several at once, a recents list, and "Back to Faction".
 
 Gamescope shows exactly one base-layer app. The root window property GAMESCOPECTRL_BASELAYER_APPID
 (list of app ids, first = focused) chooses which; each X window carries its app id in STEAM_GAME.
-The shell window is tagged SHELL_APPID. Inside a game, the Guide/Home button opens the shell's
-overlay, which offers only: "Back to Faction" (game keeps running, shell on top) and
-"Quit game". No desktop/close buttons.
+The shell window is tagged SHELL_APPID.
+
+Several apps can run at once (Apple TV style). Each launch is tracked by its library id; tapping
+an app that is already open brings it to the front instead of starting a second copy, and the
+recents switcher (double-tap Home) lists what is open. Home leaves the app running behind the shell.
+
+Steam is special: under `gamescope -e` the Steam client is the session controller. It writes the
+base-layer focus itself and its own overlay windows (STEAM_OVERLAY) take the keyboard whenever they
+set STEAM_INPUT_FOCUS, even while invisible. While the shell should be in front, a guard keeps the
+focus on the shell and takes input focus away from overlay windows that aren't ours, so the remote
+keeps driving Faction after leaving Steam.
 
 All X calls go through `xprop`/`xwininfo` on the gamescope Xwayland display and are best-effort:
-outside gamescope they are no-ops. Verify on hardware.
+outside gamescope they are no-ops.
 """
 from __future__ import annotations
 
+import logging
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -19,8 +29,20 @@ import time
 import zlib
 from typing import Callable
 
+log = logging.getLogger(__name__)
+
 SHELL_APPID = 7690001  # arbitrary, outside Steam's appid range in practice
+STEAM_CLIENT_APPID = 769          # Steam tags its own (Big Picture) windows with this
+STEAM_BIGPICTURE_ID = "steam:bigpicture"
+STEAM_GAME_GRACE_S = 120.0        # a Steam game may take this long before its process shows up
+HANDOFF_GRACE_S = 8.0             # an app whose launcher handed off (Chromium) gets this long to show a window
+STEAM_QUIT_GRACE_S = 10.0         # `steam -shutdown`, then kill what is left
+STEAM_STUCK_S = 8.0               # Steam client gone but its helpers still up: "Shutting down Steam" hang
+GUARD_INTERVAL_S = 1.5
 Runner = Callable[[list[str]], "subprocess.CompletedProcess"]
+
+_GEOM_RE = re.compile(r"\s(\d+)x(\d+)[+-]\d+[+-]\d+\s+[+-]\d+[+-]\d+\s*$")   # xwininfo: WxH+x+y  +x+y
+_PROP_RE = re.compile(r"^([A-Z_]+)\([A-Z_]+\)\s*=\s*(.*)$")
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
@@ -30,24 +52,126 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(argv, 1, "", "")
 
 
+def is_steam_client(entry: dict | None) -> bool:
+    return bool(entry) and entry.get("id") == STEAM_BIGPICTURE_ID
+
+
 def appid_for(entry: dict) -> int:
     """Stable 32-bit id for gamescope focus. Steam games use their real appid."""
+    if is_steam_client(entry):
+        return STEAM_CLIENT_APPID
     if entry.get("steam_appid"):
         return int(entry["steam_appid"])
     return (zlib.crc32(entry["id"].encode()) & 0x7FFFFFFF) | 0x40000000
 
 
-class Session:
-    """One per shell process. launch() → back_to_home() ⇄ resume() → quit()."""
+# ------------------------------------------------------------------ processes (/proc)
+def _proc_cmdlines(root: str = "/proc") -> dict[int, list[str]]:
+    """pid -> argv for this user's processes."""
+    out: dict[int, list[str]] = {}
+    uid = os.getuid()
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return out
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            if os.stat(f"{root}/{name}").st_uid != uid:
+                continue
+            with open(f"{root}/{name}/cmdline", "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if raw:
+            out[int(name)] = [a.decode(errors="replace") for a in raw.rstrip(b"\0").split(b"\0")]
+    return out
 
-    def __init__(self, runner: Runner = _run, env: dict | None = None, watch: bool = True):
+
+def steam_client_pids(procs: dict[int, list[str]]) -> list[int]:
+    """The Steam client itself (ubuntu12_32/steam), not the `steam` wrapper script."""
+    return [p for p, argv in procs.items() if argv and argv[0].endswith("ubuntu12_32/steam")]
+
+
+def steam_helper_pids(procs: dict[int, list[str]]) -> list[int]:
+    """Everything Steam leaves behind when the client hangs on its way out."""
+    keys = ("steamwebhelper", "/ubuntu12_32/", "/ubuntu12_64/", "steam-runtime", "reaper SteamLaunch")
+    return [p for p, argv in procs.items() if argv and any(k in " ".join(argv[:3]) for k in keys)]
+
+
+def steam_game_pids(procs: dict[int, list[str]], appid: int) -> list[int]:
+    tag = f"AppId={appid}"
+    return [p for p, argv in procs.items() if tag in argv or any(a == tag for a in argv)]
+
+
+class App:
+    """One running thing: a game, Steam, the browser, a web app, a video."""
+
+    def __init__(self, entry: dict, proc, now: float, snapshot: set[str]):
+        self.entry, self.proc, self.started_at = entry, proc, now
+        self.appid = appid_for(entry)
+        self.windows: set[str] = set()      # X windows we tagged for it (still open)
+        self.had_windows = False
+        self.snapshot = snapshot             # windows that existed before it started
+        self.exited_at: float | None = None
+        self.game_seen = False               # Steam game: its process showed up once
+        self.client_seen = False             # Big Picture: the Steam client showed up once
+        self.stuck_since: float | None = None
+
+    @property
+    def id(self) -> str:
+        return self.entry["id"]
+
+    def proc_alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+
+class Session:
+    """One per shell process. launch -> started(); Home -> back_to_home(); resume(id); quit(id)."""
+
+    def __init__(self, runner: Runner = _run, env: dict | None = None, watch: bool = True,
+                 clock: Callable[[], float] = time.monotonic,
+                 procs: Callable[[], dict[int, list[str]]] = _proc_cmdlines,
+                 kill: Callable[[int, int], None] = os.kill):
         self._run = runner
         self._watch = watch
+        self._clock, self._procs, self._kill = clock, procs, kill
         self.env = os.environ if env is None else env
-        self.entry: dict | None = None
-        self.proc: subprocess.Popen | None = None
-        self.appid: int | None = None
-        self.in_game = False
+        self.apps: dict[str, App] = {}
+        self.order: list[str] = []          # most recently shown first
+        self.front: str | None = None       # the app on screen; None = the shell
+        self.shell_wid: str | None = None
+        self.overlay_wid: str | None = None
+        self._saved_layer: list[int] | None = None   # Steam's own focus list, restored on resume
+        self._overlays: dict[str, bool] = {}           # window -> is a STEAM_OVERLAY (cache)
+        self._lock = threading.RLock()
+        self._guard: threading.Thread | None = None
+
+    # ----- compatibility: the front app -----
+    @property
+    def in_game(self) -> bool:
+        return self.front is not None
+
+    @property
+    def entry(self) -> dict | None:
+        a = self._current()
+        return a.entry if a else None
+
+    @property
+    def proc(self):
+        a = self._current()
+        return a.proc if a else None
+
+    @property
+    def appid(self) -> int | None:
+        a = self._current()
+        return a.appid if a else None
+
+    def _current(self) -> App | None:
+        if self.front in self.apps:
+            return self.apps[self.front]
+        return self.apps[self.order[0]] if self.order else None
 
     # ----- gamescope plumbing -----
     def _x(self, argv: list[str]) -> subprocess.CompletedProcess:
@@ -64,13 +188,49 @@ class Session:
         self._x(["xprop", "-root", "-f", "GAMESCOPECTRL_BASELAYER_APPID", "32c", "-set",
                  "GAMESCOPECTRL_BASELAYER_APPID", ",".join(str(a) for a in appids)])
 
+    def focus_list(self) -> list[int]:
+        out = self._x(["xprop", "-root", "GAMESCOPECTRL_BASELAYER_APPID"]).stdout or ""
+        m = _PROP_RE.match(out.strip())
+        if not m:
+            return []
+        return [int(v) for v in re.findall(r"\d+", m.group(2))]
+
     def tag_window(self, window_id: str, appid: int) -> None:
         self._x(["xprop", "-id", window_id, "-f", "STEAM_GAME", "32c", "-set", "STEAM_GAME", str(appid)])
 
     def tag_shell(self, window_id: str) -> None:
         """Shell calls this once with its own X window id (hex or decimal)."""
+        self.shell_wid = window_id
         self.tag_window(window_id, SHELL_APPID)
         self.set_focus([SHELL_APPID])
+
+    def windows(self) -> list[tuple[str, int, int]]:
+        """Top-level windows: (id, width, height); size 0 when xwininfo didn't print one."""
+        out = self._x(["xwininfo", "-root", "-children"]).stdout or ""
+        res = []
+        for line in out.splitlines():
+            if not line.strip().startswith("0x"):
+                continue
+            m = _GEOM_RE.search(line)
+            wid = line.split()[0]
+            w, h = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+            res.append((wid, w, h))
+        return res
+
+    def props(self, wid: str, *names: str) -> dict[str, int | None]:
+        out = self._x(["xprop", "-id", wid, *names]).stdout or ""
+        vals: dict[str, int | None] = dict.fromkeys(names)
+        for line in out.splitlines():
+            m = _PROP_RE.match(line.strip())
+            if m and m.group(1) in vals:
+                try:
+                    vals[m.group(1)] = int(m.group(2).split(",")[0].strip(), 0)
+                except ValueError:
+                    pass
+        return vals
+
+    def _ours(self, wid: str) -> bool:
+        return wid in (self.shell_wid, self.overlay_wid)
 
     # ----- menus on top of the running app -----
     # The shell's second, transparent window is a gamescope overlay (STEAM_OVERLAY, like Steam's own
@@ -82,6 +242,7 @@ class Session:
         """Shell calls this once, before the overlay window is ever shown."""
         if not self.available():
             return
+        self.overlay_wid = window_id
         self._x(["xprop", "-id", window_id, "-f", "STEAM_OVERLAY", "32c", "-set", "STEAM_OVERLAY", "1"])
         self.show_overlay(window_id, False)
 
@@ -96,10 +257,40 @@ class Session:
         for name, value in (props if focus else props[::-1]):
             self._x(["xprop", "-id", window_id, "-f", name, "32c", "-set", name, str(value)])
 
+    def release_foreign_input(self) -> int:
+        """Gamescope gives the keyboard to any STEAM_OVERLAY window with STEAM_INPUT_FOCUS set, even an
+        invisible one. Steam leaves its overlay holding it (Guide on a pad opens Steam's menu), so after
+        Home the shell was on screen but the remote drove Steam. Take it back. Returns windows fixed."""
+        if not self.available():
+            return 0
+        fixed = 0
+        seen = set()
+        for wid, _w, _h in self.windows():
+            seen.add(wid)
+            if self._ours(wid):
+                continue
+            if wid not in self._overlays:
+                self._overlays[wid] = bool(self.props(wid, "STEAM_OVERLAY").get("STEAM_OVERLAY"))
+            if not self._overlays[wid]:
+                continue
+            if self.props(wid, "STEAM_INPUT_FOCUS").get("STEAM_INPUT_FOCUS"):
+                self._x(["xprop", "-id", wid, "-f", "STEAM_INPUT_FOCUS", "32c", "-set", "STEAM_INPUT_FOCUS", "0"])
+                log.info("took input focus back from overlay window %s", wid)
+                fixed += 1
+        for wid in list(self._overlays):
+            if wid not in seen:
+                del self._overlays[wid]
+        return fixed
+
     def in_front(self) -> bool:
         """An app/game is running and showing (not 'Back to Faction'), and gamescope can overlay it."""
-        return self.available() and self.in_game and self.running() is not None
+        if not self.available():
+            return False
+        with self._lock:
+            self.prune()
+            return self.front is not None
 
+    # ----- window tagging -----
     def _tree_pids(self, root: int) -> set[int]:
         pids, frontier = {root}, [root]
         while frontier:
@@ -114,101 +305,327 @@ class Session:
                     frontier.append(k)
         return pids
 
-    def tag_game_windows(self) -> int:
-        """Tag X windows of our launched process tree that Steam didn't tag. Returns count."""
-        if not self.proc or not self.available() or self.entry.get("source") == "steam":
+    def _app(self, key=None) -> App | None:
+        if isinstance(key, App):
+            return key
+        if key is None:
+            return self._current()
+        if isinstance(key, str):
+            return self.apps.get(key)
+        return next((a for a in self.apps.values() if a.proc is key), None)
+
+    def tag_game_windows(self, key=None) -> int:
+        """Tag X windows of an app that nobody tagged. Its own process tree's windows first; if the
+        launcher handed off to an already-running process and exited (a Chromium web app while the
+        browser is open), new untagged windows that appeared since it started. Returns count."""
+        app = self._app(key)
+        if app is None or not self.available() or app.entry.get("source") == "steam" or is_steam_client(app.entry):
             return 0
-        pids = self._tree_pids(self.proc.pid)
-        out = self._x(["xwininfo", "-root", "-children"]).stdout or ""
+        pids = self._tree_pids(app.proc.pid) if app.proc is not None else set()
+        handed_off = app.entry.get("kind") == "app" and not app.proc_alive()
+        # one browser process can own the windows of several open apps: never take another's
+        others = {a.appid for a in self.apps.values() if a is not app}
+        claimed = set().union(*(a.windows for a in self.apps.values() if a is not app))
         n = 0
-        for line in out.splitlines():
-            line = line.strip()
-            if not line.startswith("0x"):
+        for wid, w, h in self.windows():
+            if self._ours(wid) or wid in claimed:
                 continue
-            wid = line.split()[0]
-            pid_out = self._x(["xprop", "-id", wid, "_NET_WM_PID"]).stdout or ""
-            if "=" in pid_out:
-                try:
-                    if int(pid_out.split("=")[1].strip()) in pids:
-                        self.tag_window(wid, self.appid)
-                        n += 1
-                except ValueError:
-                    pass
+            p = self.props(wid, "STEAM_GAME", "_NET_WM_PID")
+            if p.get("STEAM_GAME") in others:
+                continue
+            mine = p.get("_NET_WM_PID") in pids
+            adopt = (handed_off and not mine and wid not in app.snapshot and p.get("STEAM_GAME") is None
+                     and (w == 0 or (w >= 320 and h >= 240)))
+            if mine or adopt:
+                if p.get("STEAM_GAME") != app.appid:
+                    self.tag_window(wid, app.appid)
+                app.windows.add(wid)
+                app.had_windows = True
+                n += 1
         return n
 
     # ----- lifecycle -----
-    def started(self, entry: dict, proc: subprocess.Popen) -> None:
-        self.entry, self.proc, self.appid, self.in_game = entry, proc, appid_for(entry), True
-        self.set_focus([self.appid, SHELL_APPID])
-        if self._watch and self.available() and entry.get("source") != "steam":
-            threading.Thread(target=self.watch_windows, args=(proc,), daemon=True).start()
+    def started(self, entry: dict, proc) -> None:
+        with self._lock:
+            snapshot = set()
+            if self.available() and entry.get("source") != "steam" and not is_steam_client(entry):
+                snapshot = {w for w, _a, _b in self.windows()}
+            app = App(entry, proc, self._clock(), snapshot)
+            self.apps[app.id] = app
+            self._show(app.id)
+        if self._watch and self.available() and entry.get("source") != "steam" and not is_steam_client(entry):
+            threading.Thread(target=self.watch_windows, args=(app,), daemon=True).start()
 
-    def watch_windows(self, proc, tries: int = 90, sleep: Callable[[float], None] = time.sleep) -> bool:
+    def watch_windows(self, key, tries: int = 90, sleep: Callable[[float], None] = time.sleep) -> bool:
         """New windows carry no STEAM_GAME tag, so gamescope keeps showing the shell and the app
         looks like it never opened. Tag them as they appear (slow apps take 10-30 s), then focus."""
+        app = self._app(key)
+        if app is None:
+            return False
         for _ in range(tries):
-            if self.proc is not proc or not self.in_game:
-                return False
-            if self.tag_game_windows():
-                self.set_focus([self.appid, SHELL_APPID])
-                return True
+            with self._lock:
+                if self.apps.get(app.id) is not app:
+                    return False
+                if self.tag_game_windows(app):
+                    if self.front == app.id:
+                        self.set_focus(self._stack())
+                    return True
             sleep(1.0)
         return False
 
+    def _stack(self) -> list[int]:
+        """Focus list: the front app (or the shell), then the shell, then the rest by recency."""
+        ids = []
+        if self.front in self.apps:
+            ids.append(self.apps[self.front].appid)
+        ids.append(SHELL_APPID)
+        ids += [self.apps[i].appid for i in self.order if i != self.front and i in self.apps]
+        out = []
+        for a in ids:
+            if a not in out:
+                out.append(a)
+        return out
+
+    def _show(self, app_id: str | None) -> None:
+        self.front = app_id
+        if app_id:
+            if app_id in self.order:
+                self.order.remove(app_id)
+            self.order.insert(0, app_id)
+        self.set_focus(self._stack())
+
+    def alive(self, app: App, procs: dict[int, list[str]] | None = None) -> bool:
+        now = self._clock()
+        src = app.entry.get("source")
+        if is_steam_client(app.entry):
+            procs = self._procs() if procs is None else procs
+            client = bool(steam_client_pids(procs))
+            app.client_seen = app.client_seen or client
+            if client:
+                app.stuck_since = None
+                return True
+            if app.proc_alive() and not app.client_seen:
+                return True               # still starting
+            if app.client_seen and steam_helper_pids(procs):
+                # client exited but its web helper is frozen on "Shutting down Steam"
+                app.stuck_since = app.stuck_since or now
+                if now - app.stuck_since < STEAM_STUCK_S:
+                    return True
+                log.warning("Steam hung while shutting down; killing what's left")
+                self._kill_pids(steam_helper_pids(procs), signal.SIGKILL)
+            self._killpg(app, signal.SIGKILL)
+            return False
+        if src == "steam":
+            procs = self._procs() if procs is None else procs
+            if steam_game_pids(procs, app.appid):
+                app.game_seen = True
+                return True
+            return not app.game_seen and now - app.started_at < STEAM_GAME_GRACE_S
+        if src in ("heroic", "lutris"):
+            return True                   # the launcher owns the game; it stays until quit
+        if app.proc_alive():
+            return True
+        if app.exited_at is None:
+            app.exited_at = now
+        if app.windows:
+            live = {w for w, _a, _b in self.windows()}
+            app.windows &= live
+            if app.windows:
+                return True
+        # handed off (Chromium): give its window a moment to appear before calling it closed
+        return app.entry.get("kind") == "app" and not app.had_windows and now - app.exited_at < HANDOFF_GRACE_S \
+            and self.available()
+
+    def prune(self) -> None:
+        """Forget apps that have closed. If the one on screen closed, the shell comes back."""
+        with self._lock:
+            if not self.apps:
+                return
+            needs_procs = any(a.entry.get("source") == "steam" or is_steam_client(a.entry)
+                              for a in self.apps.values())
+            procs = self._procs() if needs_procs else None
+            gone = [i for i, a in list(self.apps.items()) if not self.alive(a, procs)]
+            for i in gone:
+                self.apps.pop(i, None)
+                if i in self.order:
+                    self.order.remove(i)
+            if gone:
+                if self.front in gone:
+                    self.front = None
+                self.set_focus(self._stack())
+
     def running(self) -> dict | None:
-        if self.proc is None:
-            return None
-        # Launchers (steam://, heroic://) exit right away; the game then lives under them,
-        # so a finished launcher process alone doesn't end the session for those sources.
-        if self.proc.poll() is not None and self.entry.get("source") not in ("steam", "heroic", "lutris"):
-            self._clear()
-            return None
-        return self.entry
+        """The app on screen, else the most recent one still open, else None."""
+        with self._lock:
+            self.prune()
+            a = self._current()
+            return a.entry if a else None
+
+    def is_running(self, app_id: str) -> bool:
+        with self._lock:
+            self.prune()
+            return app_id in self.apps
+
+    def list_running(self) -> list[dict]:
+        """Recents: what is open, most recently shown first."""
+        with self._lock:
+            self.prune()
+            return [dict(self.apps[i].entry, front=(i == self.front)) for i in self.order if i in self.apps]
 
     def back_to_home(self) -> None:
-        """'Back to Faction': show the shell on top; the game keeps running (audio continues)."""
-        self.in_game = False
-        self.set_focus([SHELL_APPID] + ([self.appid] if self.appid else []))
+        """'Back to Faction': show the shell on top; apps keep running (audio continues)."""
+        with self._lock:
+            cur = self.apps.get(self.front) if self.front else None
+            if cur is not None and is_steam_client(cur.entry) and self.available():
+                # Steam may have a game of its own in front; remember Steam's list to restore it
+                layer = [a for a in self.focus_list() if a != SHELL_APPID]
+                self._saved_layer = layer or None
+            self.front = None
+            self.set_focus(self._stack())
+            self.release_foreign_input()
+        self._start_guard()
 
-    def resume(self) -> None:
-        if self.running():
-            self.in_game = True
-            self.tag_game_windows()
-            self.set_focus([self.appid, SHELL_APPID])
+    def resume(self, app_id: str | None = None) -> bool:
+        with self._lock:
+            self.prune()
+            if app_id is None:
+                app_id = self.order[0] if self.order else None
+            app = self.apps.get(app_id) if app_id else None
+            if app is None:
+                return False
+            self.tag_game_windows(app)
+            saved, self._saved_layer = self._saved_layer, None
+            self._show(app.id)
+            if is_steam_client(app.entry) and saved and STEAM_CLIENT_APPID in saved:
+                self.set_focus(saved + [SHELL_APPID])
+            return True
 
-    def quit(self, grace_s: float = 5.0) -> None:
-        """'Quit game': SIGTERM the process group, SIGKILL after grace period; Steam games via steam."""
-        if not self.entry:
+    # ----- guard while the shell is in front -----
+    def _start_guard(self) -> None:
+        if not self._watch or not self.available():
             return
-        if self.entry.get("source") == "steam" and self.entry.get("steam_appid"):
-            # Steam owns the game process; ask Steam to stop it, then fall back to killing by tree
-            self._run(["pkill", "-TERM", "-f", f"AppId={self.entry['steam_appid']}"])
-        if self.proc and self.proc.poll() is None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-            end = time.monotonic() + grace_s
-            while self.proc.poll() is None and time.monotonic() < end:
-                time.sleep(0.1)
-            if self.proc.poll() is None:
-                try:
-                    os.killpg(self.proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-        self._clear()
+        with self._lock:
+            if self._guard is not None and self._guard.is_alive():
+                return
+            self._guard = threading.Thread(target=self.guard, daemon=True)
+            self._guard.start()
 
-    def _clear(self) -> None:
-        self.entry = self.proc = self.appid = None
-        self.in_game = False
-        self.set_focus([SHELL_APPID])
+    def guard(self, sleep: Callable[[float], None] = time.sleep, max_ticks: int = 1 << 30) -> int:
+        """While the shell should be on screen and apps run behind it: keep it focused (Steam writes the
+        focus list itself) and keep Steam's overlays from holding the keys. Ends when an app comes to
+        the front or nothing is open. Returns ticks run."""
+        ticks = 0
+        while ticks < max_ticks:
+            with self._lock:
+                self.prune()
+                if self.front is not None or not self.apps:
+                    return ticks
+                layer = self.focus_list()
+                if layer and layer[0] != SHELL_APPID:
+                    log.info("focus list changed to %s while Faction is in front; taking it back", layer)
+                    if any(a.appid == layer[0] and is_steam_client(a.entry) for a in self.apps.values()) \
+                            or layer[0] not in {a.appid for a in self.apps.values()}:
+                        self._saved_layer = layer
+                    self.set_focus(self._stack())
+                self.release_foreign_input()
+            ticks += 1
+            sleep(GUARD_INTERVAL_S)
+        return ticks
+
+    # ----- quitting -----
+    def _killpg(self, app: App, sig: int) -> None:
+        if app.proc is None or not app.proc_alive():
+            return
+        try:
+            os.killpg(app.proc.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+    def _kill_pids(self, pids, sig: int) -> None:
+        for p in pids:
+            try:
+                self._kill(p, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+
+    def _wait(self, done: Callable[[], bool], grace_s: float) -> bool:
+        end = time.monotonic() + grace_s
+        while time.monotonic() < end:
+            if done():
+                return True
+            time.sleep(0.2)
+        return done()
+
+    def quit(self, app_id: str | None = None, grace_s: float = 5.0) -> None:
+        """Quit one app (default: the one on screen, else the most recent). Steam is asked to shut
+        down first (`steam -shutdown`) and only killed if it hasn't gone after STEAM_QUIT_GRACE_S."""
+        with self._lock:
+            app = self.apps.get(app_id) if app_id else self._current()
+            if app is None:
+                return
+        entry = app.entry
+        if is_steam_client(entry):
+            self._quit_steam(app)
+        elif entry.get("source") == "steam":
+            pids = steam_game_pids(self._procs(), app.appid)
+            self._kill_pids(pids, signal.SIGTERM)
+            if not self._wait(lambda: not steam_game_pids(self._procs(), app.appid), grace_s):
+                self._kill_pids(steam_game_pids(self._procs(), app.appid), signal.SIGKILL)
+        elif app.proc_alive():
+            self._killpg(app, signal.SIGTERM)
+            if not self._wait(lambda: not app.proc_alive(), grace_s):
+                self._killpg(app, signal.SIGKILL)
+        elif app.windows:
+            self._close_adopted(app)
+        with self._lock:
+            self.apps.pop(app.id, None)
+            if app.id in self.order:
+                self.order.remove(app.id)
+            if self.front == app.id:
+                self.front = None
+            if self.front is None and self._saved_layer and is_steam_client(entry):
+                self._saved_layer = None
+            self.set_focus(self._stack())
+            if self.front is None:
+                self.release_foreign_input()
+
+    def _quit_steam(self, app: App) -> None:
+        base = list(app.entry.get("exec") or ["steam"])
+        base = base[:3] if base[:2] == ["flatpak", "run"] else base[:1]
+        try:
+            subprocess.Popen(base + ["-shutdown"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+        if self._wait(lambda: not steam_client_pids(self._procs()), STEAM_QUIT_GRACE_S):
+            time.sleep(1.0)               # let the helpers follow it out
+        left = steam_client_pids(self._procs()) + steam_helper_pids(self._procs())
+        if left:
+            log.warning("Steam didn't shut down in %ss; killing %d processes", STEAM_QUIT_GRACE_S, len(left))
+            self._kill_pids(left, signal.SIGKILL)
+        self._killpg(app, signal.SIGKILL)
+
+    def _close_adopted(self, app: App) -> None:
+        """A window that lives in another app's process (a web app inside the open browser): kill that
+        process only if no other open app uses it; otherwise the window just leaves the recents."""
+        owners = {self.props(w, "_NET_WM_PID").get("_NET_WM_PID") for w in app.windows} - {None}
+        shared = set()
+        for other in self.apps.values():
+            if other is app:
+                continue
+            if other.proc_alive() and other.proc.pid in owners:
+                shared.add(other.proc.pid)
+            for w in other.windows:
+                shared.add(self.props(w, "_NET_WM_PID").get("_NET_WM_PID"))
+        self._kill_pids([p for p in owners if p not in shared], signal.SIGTERM)
 
     def overlay_actions(self) -> list[dict]:
         """What the in-game Guide overlay shows. Deliberately no 'Desktop' or window 'Close'."""
-        if not self.running():
+        e = self.running()
+        if not e:
             return []
         return [{"id": "home", "label": "Back to Faction"},
-                {"id": "quit", "label": f"Quit {self.entry.get('title', 'game')}"}]
+                {"id": "quit", "label": f"Quit {e.get('title', 'game')}"}]
 
 
 _session: Session | None = None

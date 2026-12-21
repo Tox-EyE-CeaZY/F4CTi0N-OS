@@ -252,6 +252,12 @@ def test_fetch_art_respects_offline_setting(home):
     assert art.fetch({"id": "x", "title": "X", "steam_appid": "1"}, lambda u, h: b"x") == []
 
 
+def _focus(cmds):
+    """The last focus list written to gamescope."""
+    sets = [c for c in cmds if "GAMESCOPECTRL_BASELAYER_APPID" in c and "-set" in c]
+    return sets[-1][sets[-1].index("-set") + 2] if sets else None
+
+
 def test_back_to_faction_flow(home):
     cmds = []
 
@@ -271,12 +277,12 @@ def test_back_to_faction_flow(home):
     assert cmds[-1][-3:] == [f"{aid},{running.SHELL_APPID}", "-display", ":1"]
     assert [a["label"] for a in s.overlay_actions()] == ["Back to Faction", "Quit SuperTux"]
     s.back_to_home()
-    assert not s.in_game and f"{running.SHELL_APPID},{aid}" in cmds[-1]
+    assert not s.in_game and _focus(cmds) == f"{running.SHELL_APPID},{aid}"
     s.resume()
     assert s.in_game
     p.rc = 0
     assert s.running() is None and s.overlay_actions() == []
-    assert str(running.SHELL_APPID) == cmds[-1][-3]
+    assert _focus(cmds) == str(running.SHELL_APPID)
     assert running.appid_for({"id": "steam:620", "steam_appid": "620"}) == 620
 
 
@@ -314,7 +320,7 @@ def test_new_app_windows_get_tagged_and_focused(home):
     assert len(polls) == 3
     assert ["xprop", "-id", "0x400001", "-f", "STEAM_GAME", "32c", "-set", "STEAM_GAME", str(aid),
             "-display", ":1"] in cmds
-    assert f"{aid},{running.SHELL_APPID}" in cmds[-1]
+    assert _focus(cmds) == f"{aid},{running.SHELL_APPID}"
 
 
 def test_menus_draw_over_the_running_app(home):
@@ -357,7 +363,7 @@ def test_menus_draw_over_the_running_app(home):
     cmds.clear()
     outside.tag_overlay("0x1")
     outside.show_overlay("0x1", True)
-    outside.in_game, outside.proc, outside.entry = True, P(), {"id": "x", "source": "custom"}
+    outside.started({"id": "x", "source": "custom"}, P())
     assert cmds == [] and not outside.in_front()
 
 

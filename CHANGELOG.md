@@ -4,6 +4,11 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- new: Double-tap Home to see what's open, like Apple TV. Pick one to jump back to it, or press Down to close it. Also in the quick menu as "Open apps".
+- fixed: Apps stay open in the background. Opening Browser or YouTube when it's already open brings it back right away instead of doing nothing or waiting for it to close, and starting a game no longer closes the other apps.
+- fixed: After leaving Steam, the remote moves around Faction again. Steam's own menu was quietly keeping the remote.
+- fixed: Closing Steam from the open-apps list asks Steam to shut down and, if it freezes on "Shutting down Steam", finishes the job. Faction also clears a Steam that froze while exiting by itself.
+- new: Hold Power for 3 seconds to restart. It works even if everything else has frozen; keep holding (or press it again) to force it. A tap still puts the TV to sleep.
 - new: Pluto TV with a live TV guide. Open Pluto TV from Home to browse hundreds of free channels by category and see what's on now and next; press OK to watch. While watching, Up/Down or the channel buttons change channel and Back returns to the guide. After you open it once, Home gets an "On now" row.
 - fixed: The Apple TV (Siri) Remote now works: buttons, swipes, and its touch surface as a pointer in the browser.
 - fixed: Coming back from Desktop mode no longer leaves the remote dead, the screen flashing or the controller dropping. Leaving the desktop now closes everything it started (like Steam) before TV mode opens.
