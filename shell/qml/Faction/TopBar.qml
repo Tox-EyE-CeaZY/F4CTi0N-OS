@@ -134,9 +134,9 @@ FocusScope {
                 id: clock
                 anchors.verticalCenter: parent.verticalCenter
                 color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.body; font.weight: Font.Medium
-                text: Qt.formatTime(new Date(), Locale.ShortFormat)
+                text: Clock.text()
                 Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true
-                        onTriggered: clock.text = Qt.formatTime(new Date(), Qt.locale().timeFormat(Locale.ShortFormat)) }
+                        onTriggered: clock.text = Clock.text() }
             }
             TvButton { id: qrBtn; compact: true; icon: "phone"; focus: true; onClicked: bar.openQr()
                        KeyNavigation.right: avatarBtn
