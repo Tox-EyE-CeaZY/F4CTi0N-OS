@@ -383,6 +383,19 @@ def test_power_idle_timeout(qapp, tmp_path, monkeypatch):
     assert spin(qapp, until=lambda: sh.power_.screenOff)
 
 
+def test_power_idle_never_while_playing(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    clk.t += 31 * 60
+    sh.modes._current = "tv"
+    monkeypatch.setattr(type(sh.player), "playing", property(lambda s: True))
+    sh.power_.checkIdle(); spin(qapp)
+    assert not sh.power_.screenOff
+    monkeypatch.setattr(type(sh.player), "playing", property(lambda s: False))
+    clk.t += 31 * 60
+    sh.power_.checkIdle()
+    assert spin(qapp, until=lambda: sh.power_.screenOff)
+
+
 def test_inhibitor_detection():
     from faction_shell.backend import inhibited
     assert inhibited([[["idle:sleep", "mpv", "Playing video", "block", 1000, 42]]])

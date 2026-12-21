@@ -1393,6 +1393,12 @@ class Power(QObject):
             return
         if self.shell.modes._current != "tv":
             return
+        # Nothing registers a logind idle inhibitor under gamescope (mpv, Chromium and VacuumTube use
+        # screensaver APIs nobody serves), so our own view of playback is the real guard.
+        player = getattr(self.shell, "player", None)
+        if player is not None and player.playing:
+            self._last_input = self._clock()
+            return
         self._busy = True
 
         def done(result, err):
@@ -1400,6 +1406,8 @@ class Power(QObject):
             if self._off or self._clock() - self._last_input < mins * 60:
                 return
             if not err and inhibited(result):
+                return
+            if getattr(self.shell, "player", None) is not None and self.shell.player.playing:
                 return
             self.enterScreenOff()
         if self.shell._mock and not self.shell.bus.has_system():

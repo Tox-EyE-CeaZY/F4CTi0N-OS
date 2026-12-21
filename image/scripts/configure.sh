@@ -46,7 +46,7 @@ fi
 # Silent boot
 mkdir -p /usr/lib/bootc/kargs.d
 cat > /usr/lib/bootc/kargs.d/10-faction.toml <<'K'
-kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "vt.global_cursor_default=0", "systemd.show_status=auto"]
+kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "vt.global_cursor_default=0", "systemd.show_status=auto", "consoleblank=0"]
 K
 plymouth-set-default-theme faction
 rm -f /usr/share/plymouth/themes/faction/preview-final.png
