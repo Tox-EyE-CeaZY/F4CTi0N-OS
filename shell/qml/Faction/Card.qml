@@ -8,6 +8,8 @@ FocusScope {
     property string style: "app"            // app | wide | poster | square
     property string badgeText: item && item.running ? "RUNNING" : ""
     property bool centerCaption: false
+    property bool showCaptionTitle: true
+    property bool indeterminateProgress: false
     property bool showTitle: style !== "app"
     signal activated(var item)
     signal menuRequested(var item)
@@ -86,13 +88,23 @@ FocusScope {
             text: (c.item && (c.item.name || c.item.title)) || ""
             color: "white"; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold
         }
-        // progress (continue watching)
         Rectangle {
-            visible: c.item && c.item.progress > 0
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+            visible: c.indeterminateProgress || (c.item && c.item.progress > 0)
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
             height: 6; radius: 3
             color: Qt.rgba(1, 1, 1, 0.3)
-            Rectangle { width: parent.width * Math.min(1, (c.item && c.item.progress) || 0); height: parent.height; radius: 3; color: "white" }
+            Rectangle {
+                id: progressFill
+                width: parent.width * (c.indeterminateProgress ? 0.28 : Math.min(1, (c.item && c.item.progress) || 0))
+                height: parent.height; radius: 3; color: "white"
+                SequentialAnimation on x {
+                    running: progressFill.visible && c.indeterminateProgress && !Theme.reduceMotion
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 0; to: progressFill.parent.width - progressFill.width; duration: 950; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 0; duration: 950; easing.type: Easing.InOutSine }
+                    onRunningChanged: if (!running) progressFill.x = 0
+                }
+            }
         }
         // specular sheen sweeping across on focus (tvOS)
         Item {
@@ -146,6 +158,7 @@ FocusScope {
         opacity: c.focused ? 1 : 0.0
         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         Text { width: parent.width; horizontalAlignment: c.centerCaption ? Text.AlignHCenter : Text.AlignLeft
+               visible: c.showCaptionTitle
                text: (c.item && (c.item.title || c.item.name)) || ""; elide: Text.ElideRight
                color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold }
         Text { width: parent.width; horizontalAlignment: c.centerCaption ? Text.AlignHCenter : Text.AlignLeft
