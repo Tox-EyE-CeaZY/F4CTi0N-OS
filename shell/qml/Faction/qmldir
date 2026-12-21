@@ -40,6 +40,7 @@ ModeSwitcher 1.0 ModeSwitcher.qml
 RemapScreen 1.0 RemapScreen.qml
 AppOverlayWindow 1.0 AppOverlayWindow.qml
 Recents 1.0 Recents.qml
+LiveGuide 1.0 LiveGuide.qml
 NowPlaying 1.0 NowPlaying.qml
 MediaButton 1.0 MediaButton.qml
 EqBars 1.0 EqBars.qml
