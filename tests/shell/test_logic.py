@@ -731,3 +731,18 @@ def test_player_ignores_volume_keys(tmp_path, monkeypatch):
     conf.write_text("VOLUME_UP ignore\n")
     argv = Media.player_argv("/x.mp4")
     assert f"--input-conf={conf}" in argv and argv[-2:] == ["--", "/x.mp4"]
+
+
+def test_jellyfin_tile_and_ctl(qapp):
+    from faction_shell.backend import BUILTINS
+    from faction_shell.jellyfin_ctl import JellyfinCtl, _norm_address
+    assert any(b["id"] == "faction.jellyfin" for b in BUILTINS)
+    assert _norm_address("192.168.1.10:8096/") == "http://192.168.1.10:8096"
+    assert _norm_address("https://jf.example") == "https://jf.example"
+    ctl = JellyfinCtl(use_mock=True)
+    ctl.refresh()
+    assert ctl.account["user_name"] == "demo"
+    toasts = []
+    ctl.toast.connect(lambda *a: toasts.append(a))
+    ctl.signInQuickConnect("")
+    assert toasts and toasts[0][2] == "warning"

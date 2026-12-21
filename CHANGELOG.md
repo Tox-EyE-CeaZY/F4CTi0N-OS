@@ -9,6 +9,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 - fixed: After leaving Steam, the remote moves around Faction again. Steam's own menu was quietly keeping the remote.
 - fixed: Closing Steam from the open-apps list asks Steam to shut down and, if it freezes on "Shutting down Steam", finishes the job. Faction also clears a Steam that froze while exiting by itself.
 - new: Hold Power for 3 seconds to restart. It works even if everything else has frozen; keep holding (or press it again) to force it. A tap still puts the TV to sleep.
+- new: A Jellyfin app in Apps (pinned to Home) and Settings › Jellyfin. Find servers on your network or type an address, then sign in with a Quick Connect code (no typing) or a user name and password. Sign out or switch servers any time; once signed in the app takes you to your library on Home.
 - new: Pluto TV with a live TV guide. Open Pluto TV from Home to browse hundreds of free channels by category and see what's on now and next; press OK to watch. While watching, Up/Down or the channel buttons change channel and Back returns to the guide. After you open it once, Home gets an "On now" row.
 - fixed: The Apple TV (Siri) Remote now works: buttons, swipes, and its touch surface as a pointer in the browser.
 - fixed: Coming back from Desktop mode no longer leaves the remote dead, the screen flashing or the controller dropping. Leaving the desktop now closes everything it started (like Steam) before TV mode opens.

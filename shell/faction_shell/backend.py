@@ -114,6 +114,8 @@ BUILTINS = [
      "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
+    {"id": "faction.jellyfin", "name": "Jellyfin", "icon": "jellyfin", "color": "#14273d",
+     "action": {"type": "builtin", "id": "jellyfin"}},
     {"id": "faction.steam", "name": "Steam", "icon": "steam", "color": "#1b2838", "tier": "full",
      "action": {"type": "builtin", "id": "steam"}},
     {"id": "faction.android", "name": "Android Apps", "icon": "android", "color": "#1f2a24", "tier": "full",
@@ -121,7 +123,7 @@ BUILTINS = [
     {"id": "faction.settings", "name": "Settings", "icon": "settings", "color": "#6b7280",
      "action": {"type": "navigate", "page": "settings"}},
 ]
-DEFAULT_PINS = ["faction.youtube", "faction.pluto", "faction.browser", "faction.media", "faction.steam"]
+DEFAULT_PINS = ["faction.youtube", "faction.pluto", "faction.browser", "faction.media", "faction.jellyfin", "faction.steam"]
 
 
 class Apps(QObject):
@@ -1532,9 +1534,12 @@ class Shell(QObject):
         self.volume.changed.connect(self._volume_read)
         from .network import Network
         self.network = Network(bus, use_mock, self)
+        from .jellyfin_ctl import JellyfinCtl
+        self.jellyfin = JellyfinCtl(use_mock, self)
+        self.jellyfin.signedIn.connect(self.refreshLibraries)
         self.livetv = LiveTv(self, self)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
-                  self.player, self.livetv, self.clock):
+                  self.player, self.livetv, self.clock, self.jellyfin):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
@@ -1841,6 +1846,11 @@ class Shell(QObject):
                           "Couldn't open", name or app_id, "warning"))
 
     def _builtin(self, bid, item):
+        if bid == "jellyfin":
+            # Signed in: the library lives on Home (Continue Watching, Latest). Not yet: set it up.
+            self.jellyfin.refresh()
+            self.navigate.emit("home" if self.jellyfin.account else "jellyfin")
+            return
         browser = ["faction-browser"] if shutil.which("faction-browser") else ["chromium-browser"]
         cmds = {
             "browser": [browser],

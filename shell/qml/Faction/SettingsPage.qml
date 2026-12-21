@@ -8,6 +8,7 @@ FocusScope {
         {id: "network", label: "Network", icon: "wifi"},
         {id: "remotes", label: "Remotes & Controllers", icon: "remote"},
         {id: "phone", label: "Phone Remote", icon: "phone"},
+        {id: "jellyfin", label: "Jellyfin", icon: "jellyfin"},
         {id: "profile", label: "Profiles", icon: "user"},
         {id: "display", label: "Display & Sound", icon: "tv"},
         {id: "power", label: "Power", icon: "power"},
@@ -54,7 +55,7 @@ FocusScope {
             id: panelLoader
             anchors.fill: parent; anchors.margins: 36
             focus: true
-            sourceComponent: ({ network: netPanel, remotes: remotesPanel, phone: phonePanel, profile: profilePanel,
+            sourceComponent: ({ network: netPanel, remotes: remotesPanel, phone: phonePanel, jellyfin: jellyfinPanel, profile: profilePanel,
                                 display: displayPanel, power: powerPanel, updates: updatesPanel, system: systemPanel })[page.cat]
             Keys.onLeftPressed: catList.forceActiveFocus()
             Keys.onUpPressed: catList.forceActiveFocus()
@@ -269,6 +270,59 @@ FocusScope {
                          checked: Power.restoreEnabled
                          detail: "Mac only. Starts by itself when power returns (smart plugs)."
                          onClicked: Power.setRestore(!checked) }
+        }
+    }
+
+    // ---------------- Jellyfin ----------------
+    Component {
+        id: jellyfinPanel
+        Panel {
+            id: jp
+            property bool signedIn: !!Jellyfin.account.address
+            Component.onCompleted: Jellyfin.refresh()
+            Heading { text: "Jellyfin" }
+            SettingRow {
+                label: jp.signedIn ? (Jellyfin.account.name || "Jellyfin") : "Not signed in"
+                detail: jp.signedIn ? (Jellyfin.account.user_name || "") + " · " + Jellyfin.account.address : "Connect a server to see your library on Home"
+                icon: "jellyfin"; activeFocusOnTab: false
+            }
+            Row {
+                spacing: 16
+                TvButton { visible: jp.signedIn; text: "Open library"; icon: "home"; primary: true; activeFocusOnTab: true
+                           onClicked: Shell.navigate("home") }
+                TvButton { visible: jp.signedIn; text: "Sign out"; icon: "close"; activeFocusOnTab: true; onClicked: Jellyfin.signOut() }
+            }
+            Heading { text: jp.signedIn ? "Use a different server" : "Connect a server" }
+            TvButton { text: Jellyfin.busy === "finding" ? "Searching…" : "Find servers on my network"; icon: "search"; activeFocusOnTab: true
+                       onClicked: Jellyfin.discover() }
+            Repeater {
+                model: Jellyfin.servers
+                SettingRow {
+                    label: modelData.name; detail: modelData.address; icon: "tv"
+                    onClicked: addr.text = modelData.address
+                }
+            }
+            Note { visible: Jellyfin.busy === "" && Jellyfin.servers.length === 0; text: "Or type the address, like 192.168.1.10:8096" }
+            TvField { id: addr; hint: "Server address"; mode: "url"; activeFocusOnTab: true }
+            Heading { text: "Quick Connect (no typing)" }
+            Note { text: "Choose Quick Connect, then in Jellyfin on your phone or computer open your profile, Quick Connect, and enter the code shown here." }
+            Row {
+                spacing: 16
+                TvButton { text: "Show Quick Connect code"; icon: "qr"; primary: true; activeFocusOnTab: true
+                           onClicked: Jellyfin.signInQuickConnect(addr.text) }
+                TvButton { visible: Jellyfin.busy === "signing"; text: "Cancel"; icon: "close"; activeFocusOnTab: true; onClicked: Jellyfin.cancel() }
+            }
+            Text {
+                visible: Jellyfin.code !== ""
+                text: Jellyfin.code; color: Theme.accent
+                font.family: Theme.font; font.pixelSize: 96; font.weight: Font.Bold; font.letterSpacing: 12
+            }
+            Note { visible: Jellyfin.code !== ""; text: "Waiting for approval…" }
+            Heading { text: "User name and password" }
+            TvField { id: usr; hint: "User name"; activeFocusOnTab: true }
+            TvField { id: pwd; hint: "Password"; mode: "password"; activeFocusOnTab: true }
+            TvButton { text: Jellyfin.busy === "signing" && Jellyfin.code === "" ? "Signing in…" : "Sign in"; icon: "check"; activeFocusOnTab: true
+                       onClicked: Jellyfin.signInPassword(addr.text, usr.text, pwd.text) }
         }
     }
 
