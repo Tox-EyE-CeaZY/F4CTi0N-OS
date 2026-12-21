@@ -1,4 +1,4 @@
-"""Jellyfin account control for the shell (Settings > Jellyfin, the Jellyfin app tile).
+"""Jellyfin account control for the shell (Settings > Apps > Jellyfin, the Jellyfin app tile).
 
 Everything that talks to the network runs on a plain thread; results come back through a signal.
 `faction.jellyfin` is optional at runtime (--mock shows a fake server).
