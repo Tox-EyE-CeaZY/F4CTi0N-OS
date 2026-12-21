@@ -1,7 +1,6 @@
 "use strict";
 // Name-only tiles (no third-party logos). Colours are just mood.
 const WATCH = [
-  { n: "YouTube", s: "TV interface", u: "https://www.youtube.com/tv", c: ["#5a1f24", "#1d0c10"] },
   { n: "Netflix", s: "netflix.com", u: "https://www.netflix.com/", c: ["#4a1416", "#140708"] },
   { n: "Prime Video", s: "primevideo.com", u: "https://www.primevideo.com/", c: ["#163a5a", "#08131f"] },
   { n: "Disney+", s: "disneyplus.com", u: "https://www.disneyplus.com/", c: ["#1a2a6a", "#0a0f26"] },

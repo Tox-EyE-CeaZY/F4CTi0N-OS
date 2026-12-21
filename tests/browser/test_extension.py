@@ -137,3 +137,27 @@ def test_launcher_loads_a_writable_copy(tmp_path):
     (src / "background.js").write_text((src / "background.js").read_text() + "\n// update\n")
     assert launch() == dest and not (dest / "_metadata").exists()
     assert (dest / "background.js").read_text().endswith("// update\n")
+
+
+def _launch_args(tmp_path, *argv):
+    fake = tmp_path / "chromium-browser"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "FACTION_TIER": "full",
+           "XDG_RUNTIME_DIR": str(tmp_path), "FACTION_BROWSER_SCALE": "1"}
+    return subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser"), "--engine", "chromium", *argv],
+                          env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+
+
+def test_launcher_is_a_tv_browser(tmp_path):
+    # Kiosk: no Chromium toolbar, even when the remote's search key (BrowserSearch) is pressed.
+    args = _launch_args(tmp_path)
+    assert "--kiosk" in args and "--start-fullscreen" not in args
+    ext_id = extension_id(manifest()["key"])
+    assert args[-1] == f"chrome-extension://{ext_id}/newtab/index.html"
+    # Chromium's D-Bus notifications stall ~60 s in the TV session (plasma_waitforname).
+    feats = next(a for a in args if a.startswith("--disable-features=")).split("=", 1)[1].split(",")
+    assert "NativeNotifications" in feats
+    # A URL given by the caller is opened instead of the start page.
+    assert _launch_args(tmp_path, "https://example.com/")[-1] == "https://example.com/"
+    assert "--app=https://example.com/" in _launch_args(tmp_path, "--app", "https://example.com/")

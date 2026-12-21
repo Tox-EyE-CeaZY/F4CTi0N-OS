@@ -104,7 +104,8 @@ flags=(
   --check-for-update-interval=31536000
   --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL
 )
-disable_features=(DisableLoadExtensionCommandLineSwitch)
+# NativeNotifications: see faction-browser (D-Bus activation of plasma_waitforname stalls ~60 s).
+disable_features=(DisableLoadExtensionCommandLineSwitch NativeNotifications)
 if [ "${tier:-full}" = lite ]; then
   flags+=(--disable-smooth-scrolling)
 fi
