@@ -1,7 +1,7 @@
 name: Build installer ISOs
+# Manual only: Actions -> Build installer ISOs -> Run (or via the Release workflow).
+# Never runs on push, PR or release events.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag: { description: "Release tag to attach the ISOs to (optional)", required: false, default: "" }
@@ -74,9 +74,9 @@ jobs:
           sha256sum "$ISO".part[0-9][0-9] > "$ISO.parts.sha256"
           ls -lh "$ISO".part[0-9][0-9]
       - name: Attach to release
-        if: github.event_name == 'release' || inputs.tag != ''
+        if: inputs.tag != ''
         env:
           GH_TOKEN: "${{ github.token }}"
-          TAG: "${{ inputs.tag || github.event.release.tag_name }}"
+          TAG: "${{ inputs.tag }}"
         run: |
           gh release upload "$TAG" "$ISO".part[0-9][0-9] "$ISO.sha256" "$ISO.parts.sha256" --clobber -R "${{ github.repository }}"
