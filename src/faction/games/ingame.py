@@ -290,6 +290,14 @@ class Session:
             self.prune()
             return self.front is not None
 
+    def front_id(self) -> str | None:
+        """Id of the app on screen (e.g. "builtin:browser"), or None when the shell is in front."""
+        if not self.available():
+            return None
+        with self._lock:
+            self.prune()
+            return self.front
+
     # ----- window tagging -----
     def _tree_pids(self, root: int) -> set[int]:
         pids, frontier = {root}, [root]

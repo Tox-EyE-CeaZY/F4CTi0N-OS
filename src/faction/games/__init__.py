@@ -86,3 +86,7 @@ def show_overlay(window_id: str, shown: bool, focus: bool | None = None):
 
 def in_front() -> bool:
     return _running.session().in_front()
+
+
+def front_id() -> str | None:
+    return _running.session().front_id()

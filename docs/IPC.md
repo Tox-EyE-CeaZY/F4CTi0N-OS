@@ -18,6 +18,7 @@ Methods
 - `CancelLearn()`
 - `ResetDevice(device_id: s)` — drop custom bindings.
 - `SetProfile(profile: s)` — `dpad|pointer|gamepad|keyboard|passthrough` (shell sets this on app focus).
+- `SetTouchPointer(on: b)` / `TouchPointer() -> b` — touch surfaces (Siri Remote) move the mouse instead of stepping arrows; other devices keep their mode. The shell turns it on while the browser is in front.
 - `InjectAction(action: s)` / `InjectText(text: s)` / `InjectPointer(dx: i, dy: i)` — used by phone remote & OSK.
 Signals
 - `Action(action: s, device_id: s)` — every normalized action (shell can use these, but primarily reads uinput keys).

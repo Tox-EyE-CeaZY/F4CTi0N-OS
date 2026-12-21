@@ -18,6 +18,10 @@ PRESS_T, RELEASE_T = 0.6, 0.4          # stick hysteresis
 TRIG_PRESS, TRIG_RELEASE = 0.6, 0.3
 DEADZONE = 0.15
 POINTER_HZ = 60.0
+TOUCH_SETTLE_FRAMES = 2     # landing frames are noisy: the gesture origin starts after them
+TOUCH_LIFT_FRAMES = 2       # ... and so are the frames before the lift: the end point is older
+TAP_MAX_S, TAP_MAX_MOVE = 0.30, 0.04      # a tap: short touch, barely moved (fractions of the pad)
+DEFAULT_STEP, DEFAULT_FLICK, DEFAULT_EDGE = 0.10, 0.05, 0.5
 OPP = {"left": "right", "right": "left", "up": "down", "down": "up"}
 PAD_BUTTONS = {"BTN_SOUTH": "a", "BTN_EAST": "b", "BTN_WEST": "x", "BTN_NORTH": "y",
                "BTN_TL": "lb", "BTN_TR": "rb", "BTN_MODE": "guide", "BTN_START": "start",
@@ -55,6 +59,11 @@ class Mapper:
         self._t_start: list[int] | None = None
         self._t_last: list[int] | None = None
         self._t_time = 0.0
+        self._t_n = 0                                      # frames since the finger landed
+        self._t_hist: list[list[int]] = []                 # recent positions (lift guard)
+        self._t_steps = 0                                  # d-pad steps emitted during this touch
+        self._t_clicked = False                            # the surface was clicked during it
+        self.touch_pointer = False                         # shell: the app in front wants a mouse
 
     # ---------------------------------------------------------------- config
     @property
@@ -109,6 +118,10 @@ class Mapper:
             learn = Learnable(f"scan:{hex(scan)}" if scan is not None and not ev.code.startswith("BTN_")
                               else ev.code, ev.code)
             action = self._lookup(ev.code, scan)
+            if action == "select" and self._is_touch():
+                self._t_clicked = True
+                if not self._pointer_on():
+                    action = self._zone() or action        # click on an edge = that arrow
             self._down[ev.code] = action
             rule = self._button_hold(ev.code, scan)
             if action or rule:
@@ -149,8 +162,12 @@ class Mapper:
             return [] if h[3] or not h[0] else self._out_tap(h[0])
         return self._out(action, 0) if action else []
 
+    def _pointer_on(self) -> bool:
+        """Pointer behaviour: the whole mode, or just this touch surface (browser in front)."""
+        return self.mode == "pointer" or (self.touch_pointer and self._is_touch())
+
     def _out(self, action: str, value: int) -> list:
-        if self.mode == "pointer" and action == "select":
+        if self._pointer_on() and action == "select":
             return [Click("left", value)]
         return [Key(action, value)]
 
@@ -216,52 +233,102 @@ class Mapper:
     def _is_touch(self) -> bool:
         return "BTN_TOUCH" in self.info.keys and "ABS_X" in self.info.abs and self.kind != "mouse"
 
-    def _touch_state(self, down: bool, now: float) -> list:
-        out: list = []
-        if down and not self._touching:
-            self._touching, self._t_origin, self._t_start, self._t_last = True, None, None, None
-            self._t_time = now
-        elif not down and self._touching:
-            self._touching = False
-            if self._t_start and self._t_last and now - self._t_time < 0.45 and self.mode != "pointer":
-                dx = self._t_last[0] - self._t_start[0]
-                dy = self._t_last[1] - self._t_start[1]
-                rx, ry = self._t_ranges()
-                if max(abs(dx) / rx, abs(dy) / ry) > 0.3:
-                    if abs(dx) / rx > abs(dy) / ry:
-                        out.append(Swipe("right" if dx > 0 else "left"))
-                    else:
-                        out.append(Swipe("down" if dy > 0 else "up"))
-            self._t_xy = [None, None]
-        return out
+    def _touch_cfg(self, key: str, default: float) -> float:
+        try:
+            return float((self.profile.get("touch") or {}).get(key, default))
+        except (TypeError, ValueError):
+            return default
 
     def _t_ranges(self) -> tuple[float, float]:
         rx = self.info.abs["ABS_X"]
         ry = self.info.abs.get("ABS_Y", rx)
         return float((rx.max - rx.min) or 1), float((ry.max - ry.min) or 1)
 
+    def _zone(self, xy=None) -> str | None:
+        """Where on the surface: "select" for the middle, else the nearest edge as an arrow.
+        None when the position isn't known or edge zones are off (touch.edge = 0)."""
+        xy = xy or (self._t_xy if None not in self._t_xy else self._t_last)
+        edge = self._touch_cfg("edge", DEFAULT_EDGE)
+        if not xy or edge <= 0:
+            return None
+        rx, ry = self._t_ranges()
+        ax, ay = self.info.abs["ABS_X"], self.info.abs.get("ABS_Y", self.info.abs["ABS_X"])
+        nx = (xy[0] - (ax.min + ax.max) / 2) / (rx / 2)
+        ny = (xy[1] - (ay.min + ay.max) / 2) / (ry / 2)
+        if max(abs(nx), abs(ny)) < edge:
+            return "select"
+        if abs(nx) >= abs(ny):
+            return "right" if nx > 0 else "left"
+        return "down" if ny > 0 else "up"
+
+    def _touch_state(self, down: bool, now: float) -> list:
+        out: list = []
+        if down and not self._touching:
+            self._touching, self._t_origin, self._t_start, self._t_last = True, None, None, None
+            self._t_time, self._t_n, self._t_hist = now, 0, []
+            self._t_steps, self._t_clicked = 0, False
+        elif not down and self._touching:
+            self._touching = False
+            out += self._touch_end(now)
+            self._t_xy, self._t_last = [None, None], None
+        return out
+
+    def _touch_end(self, now: float) -> list:
+        """Finger lifted: a short drag that was too small for a step still counts as a flick, and
+        a short light touch is a tap (an edge = one arrow press, a mouse click in pointer mode)."""
+        if self._t_start is None or not self._t_hist:
+            return []
+        # the last frames before the lift are noisy: end the gesture where the finger was before them
+        end = self._t_hist[max(0, len(self._t_hist) - 1 - TOUCH_LIFT_FRAMES)]
+        rx, ry = self._t_ranges()
+        dx, dy = end[0] - self._t_start[0], end[1] - self._t_start[1]
+        fx, fy = abs(dx) / rx, abs(dy) / ry
+        quick = now - self._t_time < 0.6
+        out: list = []
+        if self._pointer_on():
+            if (now - self._t_time < TAP_MAX_S and max(fx, fy) < TAP_MAX_MOVE
+                    and not self._t_clicked and self._touch_cfg("tap_to_click", 1)):
+                out += [Click("left", 1), Click("left", 0)]
+            return out
+        if quick and max(fx, fy) > self._touch_cfg("flick", DEFAULT_FLICK):
+            direction = ("right" if dx > 0 else "left") if fx >= fy else ("down" if dy > 0 else "up")
+            if max(fx, fy) > 0.3:
+                out.append(Swipe(direction))
+            if not self._t_steps:
+                out += self._out_tap(direction)
+        elif (now - self._t_time < TAP_MAX_S and max(fx, fy) < TAP_MAX_MOVE
+              and not self._t_clicked and not self._t_steps):
+            zone = self._zone(self._t_start)
+            if zone and zone != "select":
+                out += self._out_tap(zone)
+        return out
+
     def _touch_frame(self, now: float) -> list:
         if not self._touching or None in self._t_xy:
             return []
         xy = [int(self._t_xy[0]), int(self._t_xy[1])]  # type: ignore[arg-type]
+        self._t_n += 1
+        self._t_hist = (self._t_hist + [xy])[-(TOUCH_LIFT_FRAMES + 1):]
+        if self._t_n <= TOUCH_SETTLE_FRAMES:
+            return []
         if self._t_origin is None:
             self._t_origin, self._t_start, self._t_last = list(xy), list(xy), list(xy)
             return []
         rx, ry = self._t_ranges()
         out: list = []
-        if self.mode == "pointer":
-            scale = 1920 * 1.4 / rx
+        if self._pointer_on():
+            scale = 1920 * 1.4 / rx * (self.pointer_speed / 1400.0)
             out.append(Pointer(round((xy[0] - self._t_last[0]) * scale),
                                round((xy[1] - self._t_last[1]) * scale)))
         else:
-            step = float((self.profile.get("touch") or {}).get("step", 0.25))
+            step = self._touch_cfg("step", DEFAULT_STEP)
             dx, dy = xy[0] - self._t_origin[0], xy[1] - self._t_origin[1]
             if abs(dx) / rx >= step and abs(dx) / rx >= abs(dy) / ry:
                 out += self._out_tap("right" if dx > 0 else "left")
-                self._t_origin = list(xy)
+                self._t_origin, self._t_steps = list(xy), self._t_steps + 1
             elif abs(dy) / ry >= step:
                 out += self._out_tap("down" if dy > 0 else "up")
-                self._t_origin = list(xy)
+                self._t_origin, self._t_steps = list(xy), self._t_steps + 1
         self._t_last = xy
         return out
 

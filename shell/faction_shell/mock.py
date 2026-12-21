@@ -106,6 +106,9 @@ class Input(MockService):
     def SetProfile(self, profile):
         return None
 
+    def SetTouchPointer(self, on):
+        return None
+
     def InjectAction(self, a):
         return None
 
