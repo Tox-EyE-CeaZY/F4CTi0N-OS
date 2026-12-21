@@ -78,6 +78,7 @@ def test_launcher_runs_its_own_tv_instance(tmp_path):
     assert (Path(ext) / "manifest.json").is_file()
     disabled = [a for a in args if a.startswith("--disable-features=")]
     assert len(disabled) == 1 and "DisableLoadExtensionCommandLineSwitch" in disabled[0]
+    assert "NativeNotifications" in disabled[0]
 
 
 def test_user_agent_setting_overrides(tmp_path):

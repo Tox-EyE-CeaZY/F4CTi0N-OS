@@ -13,7 +13,7 @@ Nothing about Chromium is cut down: tabs, downloads, sign-ins and extensions all
 | `extension/background.js` | Download sorting, install prompts, tabs/zoom/window commands, OSK relay, phone keyboard socket |
 | `extension/newtab/` | TV new-tab page: clock, search, "Watch" tiles, frequently visited |
 | `native-host/faction-browser-host` | Native messaging host `org.faction.browser` → D-Bus `org.faction.Packages` / `org.faction.Shell` |
-| `bin/faction-browser` | Launcher (`faction-browser [URL]`, `faction-browser --app URL` for web apps) |
+| `bin/faction-browser` | Launcher (`faction-browser [URL]`, `faction-browser --app URL` for web apps). Always `--kiosk` (no Chromium toolbar); with no URL it opens the F4CTi0N start page |
 | `bin/faction-browser-chrome-setup` | Optional Google Chrome Flatpak for Widevine DRM sites |
 | `policies/faction.json` | Chromium managed policy (no download prompt, Downloads folder, autoplay) |
 | `install.sh` | Puts all of the above into an image root |

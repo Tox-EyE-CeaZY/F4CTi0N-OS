@@ -84,3 +84,14 @@ async def test_local_api(aiohttp_client, hub, backend):
     assert (await r.json())["token"] == "x"
     assert (await c.get("/pairing.json", headers={"Origin": "https://x.example"})).status == 404
     assert (await c.get("/qr.png")).status == 503
+
+
+async def test_access_log_leaves_out_the_key(aiohttp_server, aiohttp_client, hub, store, caplog):
+    from faction.remote.service import PathOnlyAccessLogger
+    srv = await aiohttp_server(make_phone_app(hub, store), access_log_class=PathOnlyAccessLogger)
+    c = await aiohttp_client(srv)
+    with caplog.at_level("INFO", logger="aiohttp.access"):
+        await c.get("/?key=SECRETKEY123")
+        await c.close()                 # the access line is written as the connection finishes
+    lines = [r.getMessage() for r in caplog.records if r.name == "aiohttp.access"]
+    assert lines and all("SECRETKEY123" not in l for l in lines)

@@ -91,7 +91,11 @@ flags=(
 # Chromium reads only the last --disable-features, so every feature goes into this one list.
 # DisableLoadExtensionCommandLineSwitch: newer Chromium ignores --load-extension unless this is
 # off, and without it the TV overlay (remote navigation, Back, on-screen keyboard) never loads.
-disable_features=(DisableLoadExtensionCommandLineSwitch)
+#
+# NativeNotifications: Chromium's Linux notifications go over D-Bus to org.freedesktop.Notifications.
+# In the TV session nothing owns that name, so D-Bus activates KDE's plasma_waitforname, which waits
+# ~60 s for a Plasma that never starts (seen on the MBP for every launch). Use Chromium's own.
+disable_features=(DisableLoadExtensionCommandLineSwitch NativeNotifications)
 if [ "$FACTION_TIER" = lite ]; then
   # 2010 Mac mini class GPUs: keep scrolling and video cheap.
   flags+=(--disable-smooth-scrolling)
@@ -103,10 +107,16 @@ flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
 # Set FACTION_BROWSER_INCOGNITO=1 to force it anyway.
 [ "${FACTION_BROWSER_INCOGNITO:-0}" = 1 ] && flags+=(--incognito)
 
+# --kiosk: no Chromium toolbar, ever. The TV menu replaces it, and without kiosk Chromium's own
+# shortcuts (the remote's search/mic key = BrowserSearch focuses the address bar) bring the top bar
+# back over a full-screen page.
+START_PAGE="chrome-extension://mokjfccjecogefgboilnhdkgbcpimamh/newtab/index.html"
 if [ -n "$app_url" ]; then
-  flags+=(--app="$app_url" --start-fullscreen)
+  flags+=(--app="$app_url" --kiosk)
 else
-  flags+=(--start-fullscreen)
+  flags+=(--kiosk)
+  # No URL: open the F4CTi0N start page itself rather than relying on Chromium's new-tab override.
+  if [ ${#args[@]} -eq 0 ] && [ "$engine" != chrome ]; then args=("$START_PAGE"); fi
 fi
 
 case "$engine" in

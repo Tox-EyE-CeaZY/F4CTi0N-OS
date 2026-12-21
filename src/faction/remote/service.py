@@ -12,6 +12,7 @@ import signal
 from pathlib import Path
 
 from aiohttp import web
+from aiohttp.abc import AbstractAccessLogger
 
 from faction.common import bus as lbus
 from faction.common import paths, settings
@@ -27,6 +28,15 @@ from .tls import cert_covers, ensure_cert, local_ip, server_context
 from .tokens import PairingStore
 
 log = logging.getLogger("faction.remote")
+
+
+class PathOnlyAccessLogger(AbstractAccessLogger):
+    """Access log without query strings: the phone connects to /ws?key=<access key>, and the
+    default log line would write that key into the system journal."""
+
+    def log(self, request, response, time):
+        self.logger.info("%s %s %s %s %.3fs", request.remote, request.method, request.path,
+                         response.status, time)
 
 REMOTE_DIR = Path(os.environ.get("FACTION_REMOTE_DIR", paths.STATE / "remote"))
 _tasks: set = set()
@@ -172,7 +182,8 @@ async def run(phone_port: int, local_port: int, use_dbus: bool = True) -> None:
         return default_origin_check(origin) or origin in installed_web_origins(paths.APPS_DB)
 
     runners = []
-    local = web.AppRunner(make_local_app(hub, origin_ok, ctl.pairing_info))
+    local = web.AppRunner(make_local_app(hub, origin_ok, ctl.pairing_info),
+                          access_log_class=PathOnlyAccessLogger)
     await local.setup()
     await web.TCPSite(local, "127.0.0.1", local_port).start()
     runners.append(local)
@@ -194,7 +205,7 @@ async def run(phone_port: int, local_port: int, use_dbus: bool = True) -> None:
                 tls.load_cert_chain(cert, key)
 
         ctl.on_ip = refresh_cert
-        phone = web.AppRunner(make_phone_app(hub, store))
+        phone = web.AppRunner(make_phone_app(hub, store), access_log_class=PathOnlyAccessLogger)
         await phone.setup()
         await web.TCPSite(phone, None, phone_port, ssl_context=tls).start()
         runners.append(phone)

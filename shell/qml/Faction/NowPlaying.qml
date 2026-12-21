@@ -7,7 +7,7 @@ Overlay {
     id: np
     z: 70
     dim: false
-    readonly property bool isVideo: Player.kind === "video"
+    readonly property bool isVideo: Player.kind === "video" || Player.kind === "web"
     onOpenChanged: if (open) Qt.callLater(function () { playBtn.forceActiveFocus() })
     // nothing left to show (stopped / the video closed): get out of the way
     Timer { interval: 300; running: np.open && !Player.active; onTriggered: np.hide() }

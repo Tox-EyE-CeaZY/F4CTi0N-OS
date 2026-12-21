@@ -27,6 +27,8 @@ from PySide6.QtNetwork import QLocalSocket
 
 log = logging.getLogger("faction.player")
 
+WEB_SEEK_MIN_S = 0.5
+
 ART_NAMES = ("cover", "folder", "front", "album", "albumart", "albumartsmall")
 ART_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 DEBOUNCE_S = 0.35            # the remote's key and its D-Bus action arrive together: act once
@@ -225,6 +227,13 @@ class Player(QObject):
         self._artFound.connect(self._set_art)
         self._tick = QTimer(self, interval=500)
         self._tick.timeout.connect(self._mock_tick)
+        self._ext: dict | None = None    # something else playing on the session bus (browser, YouTube)
+        self._mpris = None
+        if not mock and os.environ.get("FACTION_NO_MPRIS") != "1":
+            from .mpris import MprisWatcher
+            self._mpris = MprisWatcher(self)
+            self._mpris.changed.connect(self._ext_changed)
+            self._mpris.start()
         self._pos_dirty = False
         self._pos_t = QTimer(self, interval=250)
         self._pos_t.timeout.connect(self._flush_pos)
@@ -236,24 +245,32 @@ class Player(QObject):
             return self._queue[self._order[self._pos_in_order]]
         return {}
 
+    def _web(self) -> dict | None:
+        """The browser's media, while nothing of ours is loaded (our own player always wins)."""
+        return None if (self._video or self._cur()) else self._ext
+
     @Property(bool, notify=changed)
     def active(self):
-        return bool(self._video) or bool(self._cur())
+        return bool(self._video) or bool(self._cur()) or bool(self._ext)
 
     @Property(str, notify=changed)
     def kind(self):
-        return "video" if self._video else ("audio" if self._cur() else "")
+        return "video" if self._video else ("audio" if self._cur() else ("web" if self._ext else ""))
 
     @Property(bool, notify=changed)
     def playing(self):
         if self._video:
             return not self._vstate["pause"]
+        if self._web():
+            return self._ext["status"] == "Playing"
         return bool(self._cur()) and not self._paused
 
     @Property(str, notify=changed)
     def title(self):
         if self._video:
             return self._vstate["title"] or self._video.get("title", "")
+        if self._web():
+            return self._ext["title"] or "Browser"
         m = self._meta
         return m.get("title") or self._cur().get("title") or Path(self._cur().get("path", "")).stem
 
@@ -261,27 +278,37 @@ class Player(QObject):
     def artist(self):
         if self._video:
             return "Video"
+        if self._web():
+            return self._ext["artist"]
         m = self._meta
         return m.get("artist") or m.get("album_artist") or ""
 
     @Property(str, notify=changed)
     def album(self):
+        if self._web():
+            return self._ext["album"]
         return "" if self._video else (self._meta.get("album") or "")
 
     @Property(str, notify=changed)
     def art(self):
         if self._video:
             return self._video.get("thumb", "")
+        if self._web():
+            return self._ext["art"] if self._ext["art"].startswith(("http://", "https://", "file://", "data:")) else ""
         return self._art
 
     @Property(float, notify=positionChanged)
     def position(self):
+        if self._web():
+            return self._ext["position"]
         return self._vstate["time"] if self._video else self._time
 
     @Property(float, notify=positionChanged)
     def duration(self):
         if self._video:
             return self._vstate["dur"]
+        if self._web():
+            return self._ext["length"]
         return self._dur or float(self._cur().get("duration") or 0)
 
     @Property("QVariantList", notify=queueChanged)
@@ -302,12 +329,29 @@ class Player(QObject):
 
     @Property(bool, notify=queueChanged)
     def hasNext(self):
+        if self._web():
+            return self._ext["can_next"]
         return not self._video and (self._pos_in_order < len(self._order) - 1 or
                                     (self._repeat == "all" and len(self._order) > 0))
 
     @Property(bool, notify=queueChanged)
     def hasPrev(self):
+        if self._web():
+            return self._ext["can_prev"]
         return not self._video and bool(self._cur())
+
+    # ---- web media (MPRIS) ----
+    def _ext_changed(self, state):
+        old, self._ext = self._ext, state
+        shown = lambda s: s and {k: v for k, v in s.items() if k != "position"}
+        if shown(old) != shown(state):
+            self.changed.emit()
+            self.queueChanged.emit()
+        self.positionChanged.emit()
+
+    def _web_control(self, method, *args):
+        if self._mpris:
+            self._mpris.control(method, *args)
 
     # ---- control ----
     def _debounced(self, what: str) -> bool:
@@ -349,6 +393,11 @@ class Player(QObject):
 
     @Slot(bool)
     def setPaused(self, paused):
+        if self._web():
+            self._ext["status"] = "Paused" if paused else "Playing"
+            self._web_control("Pause" if paused else "Play")
+            self.changed.emit()
+            return
         if self._video:
             if self._vconn:
                 self._vconn.send("set_property", "pause", bool(paused))
@@ -373,11 +422,21 @@ class Player(QObject):
     def next(self):
         if self._debounced("next") or self._video:
             return
+        if self._web():
+            if self._ext["can_next"]:
+                self._web_control("Next")
+            return
         self._advance(user=True)
 
     @Slot()
     def prev(self):
-        if self._debounced("prev") or self._video or not self._cur():
+        if self._debounced("prev") or self._video:
+            return
+        if self._web():
+            if self._ext["can_prev"]:
+                self._web_control("Previous")
+            return
+        if not self._cur():
             return
         if self.position > 4 or self._pos_in_order == 0:
             self.seekTo(0)
@@ -393,6 +452,12 @@ class Player(QObject):
     @Slot(float)
     def seekTo(self, t):
         t = max(0.0, float(t))
+        if self._web():
+            if self._ext["can_seek"] and abs(t - self._ext["position"]) >= WEB_SEEK_MIN_S:
+                self._web_control("Seek", int((t - self._ext["position"]) * 1_000_000))
+                self._ext["position"] = t
+                self.positionChanged.emit()
+            return
         if self.duration:
             t = min(t, max(0.0, self.duration - 0.5))
         conn = self._vconn if self._video else self._audio
@@ -407,6 +472,9 @@ class Player(QObject):
     @Slot()
     def stop(self):
         """Stop and forget the queue (the top-bar status goes away). A video's mpv is closed."""
+        if self._web():
+            self._web_control("Pause")     # the page stays; pausing is all a browser lets us do
+            return
         if self._video and self._vconn:
             self._vconn.send("quit")
             return
@@ -649,6 +717,8 @@ class Player(QObject):
 
     @Slot()
     def shutdown(self):
+        if self._mpris:
+            self._mpris.stop()
         proc = self._proc
         if proc and proc.state() != QProcess.NotRunning:
             proc.finished.disconnect(self._audio_died)
