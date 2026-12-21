@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: Pluto TV no longer shows a second volume bar (mpv's own "Volume: 110%" text and bar) next to Faction's when you change the volume.
 - new: Double-tap Home to see what's open, like Apple TV. Pick one to jump back to it, or press Down to close it. Also in the quick menu as "Open apps".
 - fixed: Apps stay open in the background. Opening Browser or YouTube when it's already open brings it back right away instead of doing nothing or waiting for it to close, and starting a game no longer closes the other apps.
 - fixed: After leaving Steam, the remote moves around Faction again. Steam's own menu was quietly keeping the remote.

@@ -151,7 +151,11 @@ def home_rows(c: PlutoClient | None = None, now: float | None = None) -> list[di
 
 
 INPUT_CONF = """\
-# F4CTi0N live TV: the remote's channel keys and Up/Down change channel
+# F4CTi0N live TV: the remote's channel keys and Up/Down change channel.
+# Volume keys belong to the system (shell Volume HUD), never mpv's own volume and OSD bar.
+VOLUME_UP ignore
+VOLUME_DOWN ignore
+MUTE ignore
 UP playlist-prev
 DOWN playlist-next
 PGUP playlist-prev
@@ -192,7 +196,7 @@ def player_argv(channel_id: str, channel_ids: list[str] | None = None, c: PlutoC
     remember(channel_id)
     return ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes", f"--input-conf={conf}",
             "--title=F4CTi0N Live TV", "--keep-open=no", "--osd-playing-msg=${media-title}",
-            "--osd-duration=3000", "--cache=yes", "--demuxer-max-bytes=64MiB",
+            "--osd-duration=3000", "--osd-bar=no", "--cache=yes", "--demuxer-max-bytes=64MiB",
             "--referrer=https://pluto.tv/", f"--playlist-start={ids.index(channel_id)}", f"--playlist={pl}"]
 
 
