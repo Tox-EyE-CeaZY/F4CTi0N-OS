@@ -172,6 +172,8 @@ Window {
                     e.accepted = true
                 } else if (Theme.isBack(e.key) && !e.isAutoRepeat) {
                     keys.backDown = true; checkSafe()
+                    // the keyboard lost focus to something else: Back still closes it (Backspace there is a delete)
+                    if (Osk.open && e.key !== Qt.Key_Backspace) { Osk.hide(); e.accepted = true }
                 } else if (e.key === Qt.Key_Search) {
                     Nav.go("qr"); e.accepted = true
                 } else if (!e.isAutoRepeat && Player.active && root.mediaKey(e.key)) {

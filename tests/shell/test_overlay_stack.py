@@ -28,13 +28,14 @@ Window {
                   FocusScope { objectName: "quickList"; focus: true; width: 10; height: 10 } }
         Overlay { id: remap; objectName: "remap"; z: 70
                   FocusScope { id: remapList; objectName: "remapList"; focus: true; width: 10; height: 10 } }
-        Overlay { id: osk; objectName: "osk"; z: 90
+        Overlay { id: osk; objectName: "osk"; z: 90; property bool modalKeys: true
                   FocusScope { objectName: "oskKeys"; focus: true; width: 10; height: 10 } }
     }
     function ov(n) { return n === "quick" ? quick : n === "remap" ? remap : osk }
     function open(n) { ov(n).show() }
     function close(n) { ov(n).hide() }
     function zOf(n) { return ov(n).z }
+    function grabPage() { page.forceActiveFocus() }
     function grabRemap() { remapList.forceActiveFocus() }
     function focusName() { return win.activeFocusItem ? (win.activeFocusItem.objectName || "") : "" }
     function topName() { return Nav.top() ? Nav.top().objectName : "" }
@@ -126,3 +127,12 @@ def test_lifted_z_stays_under_toasts_and_resets(qapp, scene):
     hide(qapp, scene, "osk")
     show(qapp, scene, "quick")
     assert z(scene, "quick") == 60
+
+
+def test_keyboard_takes_the_remote_back_from_plain_items(qapp, scene):
+    """Back must reach the on-screen keyboard even if a non-overlay item grabs focus."""
+    show(qapp, scene, "osk")
+    assert call(scene, "focusName") == "oskKeys"
+    call(scene, "grabPage")
+    spin(qapp, 50)
+    assert call(scene, "focusName") == "oskKeys"
