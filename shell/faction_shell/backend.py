@@ -1801,7 +1801,7 @@ class Shell(QObject):
                 if tick <= getattr(self, "_last_pad_reply", 0):
                     return
                 self._last_pad_reply = tick
-                self._pads.update(aid is not None, self._overlay_shown)
+                self._pads.update(aid, self._overlay_shown)
                 self._pads.update_touch(aid, self._overlay_shown)
 
             self.providers.front_app_id(route)

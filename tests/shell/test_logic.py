@@ -796,8 +796,8 @@ def test_pad_routing_rejects_old_reply(qapp, tmp_path):
     sh._route_pads()
     sh._route_pads()
     requests[1]("builtin:browser")
-    requests[0](None)
-    assert len(profiles) == 1 and touch == [True]
+    requests[0]("steam:620")
+    assert profiles == ["dpad"] and touch == [False]
 
 
 def test_store_failure_survives_reopening_until_retry(qapp, tmp_path):
