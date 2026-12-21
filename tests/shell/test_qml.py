@@ -11,7 +11,10 @@ SHELL = Path(__file__).resolve().parents[2] / "shell"
 
 @pytest.mark.parametrize("args", [
     ["--page", "home"], ["--page", "settings:remotes"], ["--page", "media"], ["--page", "pairing"],
-    ["--page", "osk"], ["--page", "unsafe"], ["--greeter"], ["--setup"], ["--tier", "lite", "--page", "apps"], ["--page", "switcher"], ["--page", "overapp"], ["--page", "remap"], ["--page", "sweep"], ["--page", "screenoff"], ["--page", "settings:power"], ["--page", "livetv"], ["--tier", "lite", "--page", "livetv"],
+    ["--page", "osk"], ["--page", "unsafe"], ["--greeter"], ["--setup"], ["--tier", "lite", "--page", "apps"], ["--page", "switcher"], ["--page", "overapp"], ["--page", "remap"], ["--page", "sweep"], ["--page", "screenoff"], ["--page", "settings:power"], ["--page", "profileLook"],
+    ["--page", "volume"], ["--page", "volumeoverapp"], ["--page", "quickoverapp"],
+    ["--page", "nowplaying"], ["--page", "playing"], ["--page", "quickplaying"],
+    ["--page", "livetv"], ["--tier", "lite", "--page", "livetv"],
 ], ids=lambda a: "-".join(x.strip("-") for x in a))
 def test_screen_loads_clean(tmp_path, args):
     pytest.importorskip("PySide6.QtQuick")

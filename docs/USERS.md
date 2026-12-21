@@ -59,6 +59,7 @@ Per-profile (session bus, run inside the TV session): `org.faction.Shell`, Jelly
 ## 5. org.faction.Accounts (system bus)
 - `ListProfiles() -> s` JSON `[{user, name, avatar, accent, has_pin, guest, linked_devices:[id]}]`
 - `CreateProfile(json: s) -> s` user · `UpdateProfile(user: s, json: s)` · `DeleteProfile(user: s)` (asks shell to confirm)
+- `SetAvatarImage(user: s, path: s) -> s` copies a picture from the profile's home or a USB drive to `/var/lib/faction/profiles/avatars/` (512 px PNG) and returns the new `avatar` (a `file://` URL)
 - `SetPin(user: s, pin: s)` / `ClearPin(user: s)`
 - `LinkDevice(user: s, device_id: s)` / `UnlinkDevice(...)`
 - `RequestSwitch(user: s)` — "" = show picker

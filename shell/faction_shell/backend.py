@@ -106,7 +106,7 @@ class Settings(QObject):
 
 # --------------------------------------------------------------------------- Apps
 BUILTINS = [
-    {"id": "faction.browser", "name": "Browser", "icon": "browser", "color": "#3d7bff",
+    {"id": "faction.browser", "name": "Browser", "icon": "chromium", "color": "#2a3140",
      "action": {"type": "builtin", "id": "browser"}},
     {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
@@ -114,9 +114,9 @@ BUILTINS = [
      "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
-    {"id": "faction.steam", "name": "Steam", "icon": "gamepad", "color": "#1b2838", "tier": "full",
+    {"id": "faction.steam", "name": "Steam", "icon": "steam", "color": "#1b2838", "tier": "full",
      "action": {"type": "builtin", "id": "steam"}},
-    {"id": "faction.android", "name": "Android Apps", "icon": "android", "color": "#3ddc84", "tier": "full",
+    {"id": "faction.android", "name": "Android Apps", "icon": "android", "color": "#1f2a24", "tier": "full",
      "action": {"type": "builtin", "id": "waydroid"}},
     {"id": "faction.settings", "name": "Settings", "icon": "settings", "color": "#6b7280",
      "action": {"type": "navigate", "page": "settings"}},
@@ -347,22 +347,27 @@ class Media(QObject):
             self.refresh()
         self.bus.call("Media", "Eject", volume_id, cb=done)
 
-    @Slot("QVariantMap", result=str)
     @staticmethod
-    def player_argv(path: str) -> list[str]:
-        # --force-window: music gets a window too, so gamescope has something to show and focus.
-        return ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes",
-                "--title=F4CTi0N Player", "--", path]
+    def player_argv(path: str, ipc: str = "", input_conf: str = "") -> list[str]:
+        """Full-screen mpv for videos (music plays in Faction's own player). input_conf: Player's
+        video bindings (include the volume-key ignores); else the shipped volume-only conf."""
+        argv = ["mpv", "--fs", "--force-window=yes", "--input-default-bindings=yes", "--title=F4CTi0N Player"]
+        if ipc:
+            argv.append(f"--input-ipc-server={ipc}")
+        conf = input_conf or (paths.MPV_INPUT_CONF if paths else None)
+        if conf and (input_conf or conf.is_file()):
+            argv.append(f"--input-conf={conf}")   # volume buttons: system volume only (shell Volume)
+        return argv + ["--", path]
 
-    def open(self, item):
-        """Play video/audio in mpv. Returns 'image' when QML should show its viewer."""
-        kind = item.get("kind")
-        if kind == "image":
-            return "image"
-        path = item.get("path", "")
-        if not _run(self.player_argv(path)):
-            self.toast.emit("Can't play", "mpv is not installed", "warning")
-        return "player"
+    def audio_queue(self, item) -> tuple[list, int]:
+        """Songs to play after this one: the list it was picked from (Media page, else Home's row)."""
+        path = item.get("path")
+        for src in (self._items, self._recent):
+            songs = [i for i in src if i.get("kind") == "audio"]
+            idx = next((n for n, i in enumerate(songs) if i.get("path") == path), -1)
+            if idx >= 0:
+                return songs, idx
+        return [item], 0
 
     def _on_signal(self, comp, member, args):
         if comp == "Downloads" and member == "DownloadSorted":
@@ -1332,6 +1337,112 @@ def inhibited(result):
     return any("idle" in str(r[0]) and str(r[3]) == "block" for r in walk(result))
 
 
+VOLUME_STEP = 5          # percent per press
+_SINK = "@DEFAULT_AUDIO_SINK@"
+
+
+def parse_wpctl_volume(out: str):
+    """'Volume: 0.45 [MUTED]' -> (45, True); None if it can't be read."""
+    parts = (out or "").split()
+    if len(parts) < 2 or parts[0] != "Volume:":
+        return None
+    try:
+        level = round(float(parts[1]) * 100)
+    except ValueError:
+        return None
+    return max(0, min(100, level)), "[MUTED]" in parts
+
+
+class Volume(QObject):
+    """System (PipeWire) output volume, driven by the remote's volume buttons from anywhere.
+
+    Why this exists: inputd turns the remote's volume buttons into KEY_VOLUMEUP/DOWN/MUTE on its
+    virtual keyboard. On the Desktop, Plasma owns those keys and changes the system volume. In the TV
+    session nothing did: gamescope and the shell ignored them, so only an app that handles them itself
+    (mpv, its own player volume) reacted. The shell now listens to inputd's Action signal on the system
+    bus, which arrives whatever app is focused, and sets the default sink with wpctl."""
+    changed = Signal()
+    toast = Signal(str, str, str)
+    _result = Signal(object)
+
+    def __init__(self, mock: bool = False, runner=None, parent=None):
+        super().__init__(parent)
+        from concurrent.futures import ThreadPoolExecutor
+        self._mock = mock
+        self._runner = runner or self._wpctl
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="faction-volume")   # presses stay in order
+        self._level, self._muted = 50, False
+        self._known = mock              # read the real level at least once before showing a number
+        self._ok = True
+        self._result.connect(self._apply)
+
+    level = _prop(int, "_level", changed)
+    muted = _prop(bool, "_muted", changed)
+    known = _prop(bool, "_known", changed)
+
+    @staticmethod
+    def _wpctl(args):
+        import subprocess
+        exe = shutil.which("wpctl")
+        if not exe:
+            raise FileNotFoundError("wpctl")
+        return subprocess.run([exe, *args], capture_output=True, text=True, timeout=3).stdout
+
+    def _submit(self, cmds):
+        if self._mock:
+            return
+        def work():
+            try:
+                for c in cmds:
+                    self._runner(c)
+                return parse_wpctl_volume(self._runner(["get-volume", _SINK]))
+            except Exception as e:      # no wpctl / no PipeWire in this session (greeter user)
+                log.info("volume: %s", e)
+                return None
+        fut = self._pool.submit(work)
+        fut.add_done_callback(lambda f: self._result.emit(f.result()))
+
+    @Slot(object)
+    def _apply(self, res):
+        if res is None:
+            if self._ok:
+                self._ok = False
+                log.warning("volume: couldn't read the system volume (wpctl)")
+            return
+        self._ok, self._known = True, True
+        self._level, self._muted = res
+        self.changed.emit()
+
+    def refresh(self):
+        self._submit([])
+
+    def press(self, action: str) -> bool:
+        """vol_up / vol_down / mute. Updates the level at once (the HUD follows the button without
+        waiting for wpctl), then corrects it from PipeWire. Returns False for other actions."""
+        if action == "vol_up":
+            self._level, self._muted = min(100, self._level + VOLUME_STEP), False
+            cmds = [["set-mute", _SINK, "0"], ["set-volume", "-l", "1.0", _SINK, f"{VOLUME_STEP}%+"]]
+        elif action == "vol_down":
+            self._level = max(0, self._level - VOLUME_STEP)
+            cmds = [["set-volume", _SINK, f"{VOLUME_STEP}%-"]]
+        elif action == "mute":
+            self._muted = not self._muted
+            cmds = [["set-mute", _SINK, "toggle"]]
+        else:
+            return False
+        self.changed.emit()
+        self._submit(cmds)
+        return True
+
+    @Slot(int)
+    def setLevel(self, pct):
+        """Settings slider / phone remote: jump straight to a level."""
+        pct = max(0, min(100, int(pct)))
+        self._level, self._muted = pct, False
+        self.changed.emit()
+        self._submit([["set-mute", _SINK, "0"], ["set-volume", _SINK, f"{pct / 100:.2f}"]])
+
+
 class Shell(QObject):
     toast = Signal(str, str, str)
     navigate = Signal(str)
@@ -1342,6 +1453,7 @@ class Shell(QObject):
     quitRequested = Signal()
     button = Signal(str, str)            # raw gamepad button (passkeys): a b x y lb rb up down left right guide...
     remoteAction = Signal(str, str)      # org.faction.Input.Action passthrough (swipe:*, etc.)
+    volumeHud = Signal(bool)             # show the volume HUD; True = over a running app (overlay window)
 
     def __init__(self, bus, tier: str, use_mock: bool, providers, pins_file=None, greeter=False,
                  safe_mode=False, parent=None):
@@ -1352,6 +1464,8 @@ class Shell(QObject):
         self._overlay_wid = 0                    # X id of the window drawn over running apps
         self._overlay_shown = False
         self._launches = Launches()
+        self._pads = None
+        self._pad_timer = None
         self.settings = Settings(self)
         self.apps = Apps(bus, tier, pins_file if pins_file is not None else (paths.PINS if paths else None), self)
         self.media = Media(bus, self)
@@ -1362,11 +1476,16 @@ class Shell(QObject):
         self.osk = Osk(bus, self)
         self.modes = Modes(self, self)
         self.power_ = Power(self, parent=self)
+        from .player import Player
+        self.player = Player(use_mock, self)
+        self.volume = Volume(mock=use_mock, parent=self)
+        self._volume_pending = False
+        self.volume.changed.connect(self._volume_read)
         from .network import Network
         self.network = Network(bus, use_mock, self)
         self.livetv = LiveTv(self, self)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
-                  self.livetv):
+                  self.player, self.livetv):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
@@ -1391,6 +1510,30 @@ class Shell(QObject):
         self._failed_at = {}
         if hasattr(bus, "callFailed"):
             bus.callFailed.connect(self._call_failed)
+        if tier == "full" and not use_mock and not greeter:
+            self._start_pad_routing()
+
+    def _start_pad_routing(self):
+        """Gamepads go to the app/game on screen, and back to the TV UI when it is in front
+        (faction.games.padroute). Polled: a game can end or come forward without telling us."""
+        try:
+            from faction.games.padroute import PadRouter
+        except Exception as e:
+            log.info("pad routing unavailable: %s", e)
+            return
+        self._pads = PadRouter(lambda mode: self.bus.call(
+            "Input", "SetProfile", mode,
+            cb=lambda _r, err: err and log.warning("Input.SetProfile(%s) failed: %s", mode, err)))
+        self._pad_timer = QTimer(self)
+        self._pad_timer.setInterval(700)
+        self._pad_timer.timeout.connect(self._route_pads)
+        self._pad_timer.start()
+        self._route_pads()
+
+    def _route_pads(self):
+        if self._pads is not None:
+            self.providers.app_in_front(
+                lambda front: self._pads.update(bool(front), self._overlay_shown))
 
     def _call_failed(self, what, err):
         now = time.monotonic()
@@ -1415,6 +1558,10 @@ class Shell(QObject):
             if member == "Action" and args[0] == "power":
                 self.power_.sleep()
                 return
+            if member == "Action" and args[0] in ("vol_up", "vol_down", "mute"):
+                self.volume.press(args[0])
+                self._show_volume()
+                return
         if member == "Action" and args[0] == "home" and not self._greeter:
             if self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
@@ -1429,7 +1576,18 @@ class Shell(QObject):
                 return
             if a.startswith("launch:") and not self._greeter:
                 self.launchApp(a.split(":", 1)[1])
+            if a in ("play_pause", "next", "prev") and not self._greeter and self._media_keys_ours():
+                self.player.remote(a)
             self.remoteAction.emit(a, args[1])
+
+    def _media_keys_ours(self) -> bool:
+        """Remote play/pause drives our player when our video is up (its mpv ignores the key) or
+        Faction itself is in front. With another app in front (YouTube, a game) the key is theirs;
+        music playing behind it is paused from the quick menu (hold Home) or the top bar."""
+        if self.player.kind == "video":
+            return True
+        from PySide6.QtGui import QGuiApplication
+        return QGuiApplication.focusWindow() is not None
 
     tier = Property(str, lambda s: s._tier, constant=True)
     lite = Property(bool, lambda s: s._tier == "lite", constant=True)
@@ -1447,6 +1605,7 @@ class Shell(QObject):
         self.profiles.refresh()
         self.devices.refresh()
         self.power_.start()
+        self.volume.refresh()
         if self._greeter:
             return
         self.apps.refresh()
@@ -1537,8 +1696,9 @@ class Shell(QObject):
         return False
 
     def playMedia(self, item):
-        """Videos and music open in mpv, launched like an app: under gamescope an untagged mpv
-        window stays hidden behind the shell, so OK looked like it did nothing."""
+        """Music plays inside Faction (Player + Now Playing). Videos open in a full-screen mpv,
+        launched like an app (under gamescope an untagged window stays hidden behind the shell),
+        with an IPC socket so Player can pause/seek it and show it in the top bar."""
         if item.get("kind") == "image":
             self.showImage.emit(item)
             return
@@ -1549,16 +1709,24 @@ class Shell(QObject):
             self.toast.emit("Can't play", "This profile can't read the file. Unplug the drive "
                             "and plug it back in.", "warning")
             return
-        argv = Media.player_argv(path)
+        if item.get("kind") == "audio":
+            queue, start = self.media.audio_queue(item)
+            self.player.playQueue(queue, start)
+            return
+        from .player import video_ipc_path, video_input_conf
+        sock = video_ipc_path()
+        argv = Media.player_argv(path, ipc=sock, input_conf=video_input_conf())
         key = f"media:{path}"
         if self._opening(key, name):
             return
         if self._via_gamescope(key, name, argv):
+            self.player.attachVideo(sock, item)
             return
         pid = _start(argv)
         if pid:
             self._launches.started(key, pid)
             self.launching.emit(name)
+            self.player.attachVideo(sock, item)
             return
         self.toast.emit("Can't play", "mpv is not installed", "warning")
 
@@ -1608,8 +1776,10 @@ class Shell(QObject):
         browser = ["faction-browser"] if shutil.which("faction-browser") else ["chromium-browser"]
         cmds = {
             "browser": [browser],
-            "youtube": [browser + ["--app=https://www.youtube.com/tv"]],
             "pluto-web": [browser + ["--app=" + LiveTv.WEB_URL]],
+            # Dedicated app (browser/youtube): own Chromium instance with a TV identity, so
+            # youtube.com/tv serves its TV interface instead of "get the YouTube app".
+            "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
             "steam": [["steam", "-gamepadui"]],
             "waydroid": [["waydroid", "show-full-ui"]],
         }.get(bid, [])
@@ -1688,6 +1858,29 @@ class Shell(QObject):
         self._overlay_shown = bool(shown)
         if self._overlay_wid:
             self.providers.show_overlay(self._overlay_wid, bool(shown))
+        self._route_pads()           # the menu over the game takes the pad while it is open
+
+    @Slot(bool, bool)
+    def setAppOverlay(self, shown, focus):
+        """Overlay window on screen (shown) and whether it takes the remote (focus). The volume HUD
+        shows it without focus, so the app under it keeps its keys."""
+        self._overlay_shown = bool(shown and focus)
+        if self._overlay_wid:
+            self.providers.show_overlay(self._overlay_wid, bool(shown), bool(focus))
+
+    def _show_volume(self):
+        if not self.volume._known:
+            self._volume_pending = True   # first read still running: show once PipeWire answers
+            return
+        if not self.appOverlayReady:
+            self.volumeHud.emit(False)
+            return
+        self.providers.app_in_front(lambda front: self.volumeHud.emit(bool(front)))
+
+    def _volume_read(self):
+        if self._volume_pending and self.volume._known:
+            self._volume_pending = False
+            self._show_volume()
 
     @Slot()
     def raiseShell(self):

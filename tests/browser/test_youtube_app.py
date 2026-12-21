@@ -1,0 +1,178 @@
+"""The YouTube app (browser/youtube): launcher flags, extension package, and in a real Chromium
+that the page and every request describe the same TV device (youtube.com/tv turns others away)."""
+import functools
+import http.server
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "browser/youtube"
+EXT = APP / "extension"
+LAUNCHER = APP / "bin/faction-youtube"
+
+
+def manifest():
+    return json.loads((EXT / "manifest.json").read_text())
+
+
+def test_manifest_files_exist():
+    m = manifest()
+    files = [m["background"]["service_worker"], *m["icons"].values()]
+    for cs in m["content_scripts"]:
+        files += cs["js"]
+    files += [r["path"] for r in m["declarative_net_request"]["rule_resources"]]
+    for f in files:
+        assert (EXT / f).is_file(), f
+    assert m["manifest_version"] == 3
+    identity = next(cs for cs in m["content_scripts"] if "content/tv-identity.js" in cs["js"])
+    assert identity["world"] == "MAIN" and identity["run_at"] == "document_start" and identity["all_frames"]
+
+
+def test_client_hint_rule_covers_navigations():
+    # Without an explicit resourceTypes list DNR skips main_frame, and the page load itself
+    # would still say "Chromium / Linux".
+    rules = json.loads((EXT / "rules/client-hints.json").read_text())
+    cond = rules[0]["condition"]
+    assert "main_frame" in cond["resourceTypes"] and "youtube.com" in cond["requestDomains"]
+    headers = {h["header"]: h for h in rules[0]["action"]["requestHeaders"]}
+    assert headers["sec-ch-ua-platform"]["value"] == '"Starboard"'
+
+
+def test_scripts_parse():
+    subprocess.run(["bash", "-n", str(LAUNCHER)], check=True)
+    subprocess.run(["bash", "-n", str(ROOT / "browser/install.sh")], check=True)
+    if shutil.which("node"):
+        for f in EXT.rglob("*.js"):
+            r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+            assert r.returncode == 0, f"{f}: {r.stderr}"
+
+
+def run_launcher(tmp_path, extra_env=None):
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    fake = bindir / "chromium-browser"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(tmp_path),
+           "FACTION_TIER": "full", "FACTION_YOUTUBE_EXT": str(EXT), "FACTION_YOUTUBE_ENGINE": "builtin",
+           **(extra_env or {})}
+    return subprocess.run(["bash", str(LAUNCHER)], env=env, capture_output=True, text=True,
+                          check=True).stdout.splitlines()
+
+
+def test_launcher_runs_its_own_tv_instance(tmp_path):
+    args = run_launcher(tmp_path)
+    home = tmp_path / "home"
+    # Own instance: an open browser window would otherwise take the launch and ignore --user-agent.
+    assert f"--user-data-dir={home}/.local/share/faction/youtube" in args
+    assert "--app=https://www.youtube.com/tv" in args and "--kiosk" in args
+    ua = next(a for a in args if a.startswith("--user-agent=")).split("=", 1)[1]
+    assert "Cobalt/27" in ua and "Starboard/" in ua and "F4CTi0N_DESKTOP_" in ua
+    ext = next(a for a in args if a.startswith("--load-extension=")).split("=", 1)[1]
+    assert ext == f"{home}/.local/share/faction/youtube-extension"
+    assert (Path(ext) / "manifest.json").is_file()
+    disabled = [a for a in args if a.startswith("--disable-features=")]
+    assert len(disabled) == 1 and "DisableLoadExtensionCommandLineSwitch" in disabled[0]
+
+
+def test_user_agent_setting_overrides(tmp_path):
+    cfg = tmp_path / "cfg/faction"
+    cfg.mkdir(parents=True)
+    (cfg / "settings.json").write_text(json.dumps({"youtube.user_agent": "Mozilla/5.0 (PS4; Leanback Shell) Cobalt/25.lts"}))
+    args = run_launcher(tmp_path, {"XDG_CONFIG_HOME": str(tmp_path / "cfg")})
+    assert "--user-agent=Mozilla/5.0 (PS4; Leanback Shell) Cobalt/25.lts" in args
+
+
+def test_shell_prefers_the_youtube_app():
+    src = (ROOT / "shell/faction_shell/backend.py").read_text()
+    assert '"youtube": [["faction-youtube"],' in src
+    install = (ROOT / "browser/install.sh").read_text()
+    assert "youtube/bin/faction-youtube" in install and "youtube/extension" in install
+
+
+# ---------------------------------------------------------------- real Chromium
+
+UA = ("Mozilla/5.0 (X11; Linux x86_64) Cobalt/27.lts.3.1040976-gold (unlike Gecko) v8/13.8.258.54-jit gles "
+      "Starboard/18, F4CTi0N_DESKTOP_x8664_2026/1.0 (F4CTi0N, Linux) org.faction.youtube/1.0")
+
+
+@pytest.fixture
+def header_server():
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Accept-CH", "Sec-CH-UA-Platform-Version, Sec-CH-UA-Full-Version-List, Sec-CH-UA-Model")
+            self.end_headers()
+            self.wfile.write(b"<!doctype html><title>tv</title><p>tv</p>")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", seen
+    srv.shutdown()
+
+
+def local_copy(tmp_path):
+    """The extension, aimed at 127.0.0.1 instead of YouTube's hosts."""
+    ext = tmp_path / "ext"
+    shutil.copytree(EXT, ext)
+    m = json.loads((ext / "manifest.json").read_text())
+    for cs in m["content_scripts"]:
+        cs["matches"] = ["http://127.0.0.1/*"]
+    m["host_permissions"] = ["http://127.0.0.1/*"]
+    (ext / "manifest.json").write_text(json.dumps(m))
+    rules = json.loads((ext / "rules/client-hints.json").read_text())
+    rules[0]["condition"]["requestDomains"] = ["127.0.0.1"]
+    (ext / "rules/client-hints.json").write_text(json.dumps(rules))
+    return ext
+
+
+def test_page_and_requests_say_tv(tmp_path, header_server):
+    sync = pytest.importorskip("playwright.sync_api")
+    base, seen = header_server
+    ext = local_copy(tmp_path)
+    with sync.sync_playwright() as p:
+        try:
+            ctx = p.chromium.launch_persistent_context(
+                str(tmp_path / "profile"), channel="chromium", headless=True,
+                args=[f"--user-agent={UA}", f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+        except Exception as e:  # browser binary missing
+            pytest.skip(f"chromium unavailable: {e}")
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.wait_for_timeout(1000)          # let the rules index
+            page.goto(base + "/tv")
+            page.goto(base + "/tv#/watch")
+            page.goto(base + "/tv2")             # second navigation carries the Accept-CH hints
+            js = page.evaluate("""async () => ({
+                brands: navigator.userAgentData.brands, platform: navigator.userAgentData.platform,
+                high: await navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'model']),
+                ua: navigator.userAgent })""")
+            assert js["brands"] == [{"brand": "F4CTi0N", "version": "27"}]
+            assert js["platform"] == "Starboard" and js["ua"] == UA
+            assert js["high"]["fullVersionList"] == [{"brand": "F4CTi0N", "version": "27.lts.3"}]
+
+            navs = [h for path, h in seen if path.startswith("/tv")]
+            assert navs, seen
+            for h in navs:
+                assert h["user-agent"] == UA
+                assert h.get("sec-ch-ua") == '"F4CTi0N";v="27"', h
+                assert h.get("sec-ch-ua-platform") == '"Starboard"', h
+                assert "sec-ch-ua-full-version-list" not in h and "sec-ch-ua-model" not in h, h
+
+            # YouTube's Exit (window.close) closes the app window.
+            with page.expect_event("close", timeout=5000):
+                page.evaluate("window.close()")
+        finally:
+            ctx.close()

@@ -161,11 +161,14 @@ class Providers(QObject):
                 g.tag_overlay(hex(wid))
         _overlay_pool.submit(work)
 
-    def show_overlay(self, wid: int, shown: bool):
+    def show_overlay(self, wid: int, shown: bool, focus: bool | None = None):
         def work():
             g = _module("faction.games")
             if g is not None and hasattr(g, "show_overlay"):
-                g.show_overlay(hex(wid), shown)
+                if focus is None:
+                    g.show_overlay(hex(wid), shown)
+                else:
+                    g.show_overlay(hex(wid), shown, focus)
         _overlay_pool.submit(work)
 
     def game_action(self, action_id):

@@ -53,3 +53,40 @@ def test_flag_cleared_every_boot():
     line = next(l for l in (FILES / "usr/lib/tmpfiles.d/faction.conf").read_text().splitlines()
                 if "next-session" in l and not l.startswith("#"))
     assert line.split()[0] == "F"   # F truncates at boot; f would keep a stale "desktop"
+
+
+def _stub(bindir, name, body="exit 0"):
+    f = bindir / name
+    f.write_text(f"#!/bin/sh\n{body}\n")
+    f.chmod(0o755)
+
+
+def test_leaving_desktop_signs_the_profile_out_completely(tmp_path):
+    """Plasma's leftovers (autostarted Steam, kded, its DISPLAY/WAYLAND_DISPLAY) must not reach
+    the TV session that signs the same user straight back in."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "log"
+    _stub(bindir, "systemctl", f'echo "systemctl $*" >> {log}')
+    _stub(bindir, "xdg-user-dir", f"echo {tmp_path}/Desktop")
+    _stub(bindir, "install")
+    _stub(bindir, "python3", "echo fakedesk")
+    _stub(bindir, "fakedesk", f'echo "desktop ran" >> {log}')
+    _stub(bindir, "loginctl", f'echo "loginctl $*" >> {log}')
+    script = (FILES / "usr/bin/faction-session-desktop").read_text().replace('"/usr/bin/$cmd"', '"$cmd"')
+    s = tmp_path / "faction-session-desktop"
+    s.write_text(script)
+    env = dict(os.environ, PATH=f"{bindir}:/usr/bin:/bin")
+    subprocess.run(["bash", str(s)], env=env, capture_output=True, text=True, timeout=10)
+    lines = log.read_text().splitlines()
+    assert lines[0] == "desktop ran"
+    assert any("stop graphical-session.target" in l for l in lines)
+    assert lines[-1].startswith("loginctl terminate-user ")
+
+
+def test_tv_session_drops_desktop_environment():
+    tv = (FILES / "usr/bin/faction-session-tv").read_text()
+    head = tv[:tv.index("systemctl --user import-environment")]
+    for var in ("DISPLAY", "WAYLAND_DISPLAY", "KDE_FULL_SESSION", "FACTION_DESKTOP"):
+        assert f" {var}" in head
+    assert "plasma-workspace.target" in head
