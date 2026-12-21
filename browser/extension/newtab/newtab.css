@@ -6,15 +6,13 @@ html, body { margin: 0; height: 100%; background: #07080d; color: #fff; overflow
   background: radial-gradient(40% 50% at 20% 25%, rgba(90,160,255,.35), transparent 70%),
               radial-gradient(35% 45% at 80% 70%, rgba(170,90,255,.28), transparent 70%),
               radial-gradient(30% 40% at 60% 10%, rgba(40,220,200,.18), transparent 70%);
-  animation: drift 40s ease-in-out infinite alternate; }
-@keyframes drift { to { transform: translate(4%, -3%) rotate(6deg); } }
-@media (prefers-reduced-motion: reduce) { .bg { animation: none; } }
+}
 main { max-width: 70em; margin: 0 auto; padding: 3em 2.5em; display: flex; flex-direction: column; gap: 2em; }
 header { display: flex; align-items: baseline; gap: 1em; }
 .clock { font-size: 3.2em; font-weight: 300; letter-spacing: -.02em; }
 .date { opacity: .7; }
 #q { width: 100%; font: inherit; font-size: 1.2em; color: #fff; padding: .8em 1.2em; border-radius: 1.2em; outline: none;
-  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); backdrop-filter: blur(24px);
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.2); }
 #q:focus { box-shadow: 0 0 0 3px var(--accent), 0 0 30px rgba(90,160,255,.4); }
 h2 { margin: 0 0 .6em; font-size: .85em; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; opacity: .65; }

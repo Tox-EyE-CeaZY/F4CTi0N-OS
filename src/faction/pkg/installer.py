@@ -12,7 +12,9 @@ import configparser
 import os
 import shutil
 import stat
+import hashlib
 import tempfile
+from urllib.parse import urlsplit, urlunsplit
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -172,6 +174,29 @@ def install_file(path: Path, progress: Progress | None = None, opts: Opts | None
                 shutil.copyfileobj(s, d)
             sub = Opts(**{**opts.__dict__, "choice": None})
             return install_file(inner, progress, sub)
+
+
+def install_website(url: str, title: str) -> dict:
+    """Register an explicitly selected site as a Faction app window."""
+    try:
+        parts = urlsplit(url)
+        if (len(url) > 4096 or parts.scheme not in ("http", "https") or not parts.hostname
+                or parts.username or parts.password or any(ord(c) < 33 for c in url)
+                or "\\" in url or (parts.port is not None and parts.port == 0)):
+            raise ValueError
+    except ValueError as exc:
+        raise InstallError("Choose an HTTP or HTTPS web page") from exc
+    # Drop fragments from the identity but preserve the full selected launch URL.
+    identity = urlunsplit(parts._replace(fragment=""))
+    app_id = "web.site." + hashlib.sha256(identity.encode()).hexdigest()[:24]
+    name = " ".join(title.split())[:100] or parts.hostname
+    entry = {"id": app_id, "name": name, "type": "web", "kind": "website", "addon_kind": "app",
+             "entry": url, "version": "web", "input": ["dpad"], "category": "other"}
+    previous = registry.get(app_id)
+    if previous and previous.get("installed_at"):
+        entry["installed_at"] = previous["installed_at"]
+    registry.put(entry)
+    return {"id": app_id, "name": name}
 
 
 def remove(app_id: str, keep_data: bool = False) -> bool:

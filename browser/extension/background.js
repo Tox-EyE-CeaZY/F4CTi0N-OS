@@ -191,6 +191,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       else for (const w of await chrome.windows.getAll()) await chrome.windows.remove(w.id);
       return true;
     },
+    "website:install": async () => {
+      // Use the browser's tab metadata, never a URL supplied by the page.
+      if (sender.frameId !== 0 || tabId == null) return { ok: false };
+      const tab = await chrome.tabs.get(tabId);
+      if (!/^https?:\/\//i.test(tab.url || "")) return { ok: false };
+      return native({ t: "install-website", url: tab.url, title: tab.title || "" });
+    },
     "downloads:recent": async () => {
       const items = await chrome.downloads.search({ orderBy: ["-startTime"], limit: 8, state: "complete" });
       return items.map((d) => ({ id: d.id, path: d.filename, name: C.basename(d.filename),
@@ -258,14 +265,6 @@ chrome.runtime.onInstalled.addListener(async () => {
   const fill = {};
   for (const [key, v] of Object.entries(DEFAULT_SETTINGS)) if (!(key in cur)) fill[key] = v;
   await chrome.storage.local.set(fill);
-});
-
-// Upgrade the packaged start page only when this worker is actually running.
-// Without the extension, the local page still has its own keyboard and navigation.
-chrome.tabs.onUpdated.addListener((id, change) => {
-  if (change.url === "file:///usr/share/faction/browser/extension/newtab/index.html") {
-    chrome.tabs.update(id, { url: chrome.runtime.getURL("newtab/index.html") }).catch(() => {});
-  }
 });
 
 // Chromium doesn't run content scripts on its internal error pages. Offer a

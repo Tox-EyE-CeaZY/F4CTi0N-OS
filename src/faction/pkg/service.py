@@ -142,6 +142,10 @@ class Packages(ServiceInterface):
             return json.dumps({"error": str(e)})
 
     @method()
+    def InstallWebsite(self, url: "s", title: "s") -> "s":
+        return self._job(lambda _progress: installer.install_website(url, title))
+
+    @method()
     def StoreInstall(self, app_id: "s", name: "s") -> "s":  # noqa: N802
         """Install a Flatpak app for every profile; returns a job id (JobProgress/JobFinished)."""
         remote = self._store_remotes.get(app_id, "")

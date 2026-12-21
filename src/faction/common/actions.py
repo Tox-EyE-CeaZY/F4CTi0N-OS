@@ -15,4 +15,4 @@ ACTION_TO_KEY = {
     "keyboard": "KEY_KEYBOARD",
 }
 
-PROFILES = ("dpad", "pointer", "gamepad", "keyboard", "passthrough")
+PROFILES = ("dpad", "browser", "pointer", "gamepad", "keyboard", "passthrough")

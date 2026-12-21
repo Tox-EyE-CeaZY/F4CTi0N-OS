@@ -182,7 +182,7 @@ class Apps(QObject):
         for a in self._installed:
             apps.append({"id": a["id"], "name": a.get("name", a["id"]), "icon": a.get("icon", ""),
                          "banner": a.get("banner", ""), "color": mock.color_for(a["id"]),
-                         "type": a.get("type", ""), "version": a.get("version", ""), "builtin": False,
+                         "type": a.get("type", ""), "kind": a.get("kind", ""), "version": a.get("version", ""), "builtin": False,
                          "action": {"type": "app", "id": a["id"]}})
         self._apps = apps
         self.appsChanged.emit()
@@ -1801,7 +1801,14 @@ class Shell(QObject):
                 if tick <= getattr(self, "_last_pad_reply", 0):
                     return
                 self._last_pad_reply = tick
-                self._pads.update(aid, self._overlay_shown)
+                browser_app = any(a.get("kind") == "website" and aid == "app:" + a["id"]
+                                  for a in self.apps.apps) if aid and aid.startswith("app:") else False
+                self._pads.update("builtin:browser" if browser_app else aid, self._overlay_shown)
+                browser_active = (browser_app or aid == "builtin:browser") and not self._overlay_shown
+                if self.bus.is_live("Remote") and (browser_active != getattr(self, "_phone_browser_active", None)
+                                                   or tick % 40 == 0):
+                    self._phone_browser_active = browser_active
+                    self.bus.call("Remote", "SetBrowserActive", browser_active)
                 self._pads.update_touch(aid, self._overlay_shown)
 
             self.providers.front_app_id(route)

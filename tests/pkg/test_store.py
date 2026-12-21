@@ -203,3 +203,16 @@ def test_store_preserves_permission_error():
     message = str(store._flatpak_error("Kodi", result))
     assert message.startswith("Kodi: error: Cannot deploy Kodi")
     assert "Operation not permitted" in message
+
+
+def test_saved_website_uses_faction_browser(env, runner):
+    from faction.pkg import launch
+
+    runner.tools.add("faction-browser")
+    url = "https://example.org/watch"
+    saved = installer.install_website(url, "Example")
+    entry = registry.get(saved["id"])
+    assert launch.command_for(entry) == (["faction-browser", "--app", url], None)
+    assert installer.install_website(url + "#watch", "Example")["id"] == saved["id"]
+    with pytest.raises(installer.InstallError):
+        installer.install_website("file:///etc/passwd", "Local file")

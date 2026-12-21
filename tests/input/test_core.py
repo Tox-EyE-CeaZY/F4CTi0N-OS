@@ -334,3 +334,19 @@ def test_touch_pointer_reaches_touch_devices_only(store):
     assert core.mode == "dpad"                      # the global mode is untouched
     core.set_touch_pointer(False)
     assert not s.mapper.touch_pointer and not o.mapper.touch_pointer
+
+
+def test_browser_controller_operates_native_pointer(store):
+    core, emitter, _ = mk(store)
+    core.set_mode("browser")
+    core.inject_action("back")
+    assert emitter.keys_pressed() == ["KEY_BACK"]
+    core.inject_action("menu")
+    core.inject_action("right")
+    core.inject_action("select")
+    core.inject_action("search")
+    assert ("rel", 5, 0, 0, 0) in emitter.log
+    assert emitter.keys_pressed()[-2:] == ["BTN_LEFT", "KEY_F11"]
+    core.inject_action("back")
+    core.inject_action("right")
+    assert emitter.keys_pressed()[-1] == "KEY_RIGHT"

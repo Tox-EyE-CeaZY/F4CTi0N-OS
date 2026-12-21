@@ -53,6 +53,7 @@ class Hub:
         self.clients: set[Client] = set()
         self.osk = {"open": False, "value": "", "hint": "", "mode": "text"}
         self._osk_owner: Client | None = None
+        self.browser_active = False
 
     # ---- lifecycle -----------------------------------------------------
     async def attach(self, client: Client) -> None:
@@ -61,6 +62,8 @@ class Hub:
         if self.osk["open"] and client.kind == "phone":
             await self._safe_send(client, {"t": "osk", **self.osk})
         if client.kind == "phone":
+            if self.browser_active:
+                await self._safe_send(client, {"t": "browser", "active": True})
             await self._safe_send(client, await self.accounts.snapshot())
         if self.on_clients:
             self.on_clients("connected", client)
@@ -104,6 +107,11 @@ class Hub:
                 await self.backend.text(s)
         elif t == "key":
             k = msg.get("k")
+            if k in ("BrowserAddress", "F11"):
+                if client.kind != "phone" or not self.browser_active:
+                    return _err("browser controls require an open browser")
+                await self.backend.key(k)
+                return None
             if k not in KEYS:
                 return _err(f"unknown key {k!r}")
             if not await self._to_owner(client, {"t": "key", "k": k}):
@@ -162,6 +170,11 @@ class Hub:
         elif owner is None or owner is self._osk_owner:
             self._osk_owner = None
         await self._broadcast(self.phones(), {"t": "osk", **self.osk})
+
+    async def set_browser_active(self, active: bool) -> None:
+        if self.browser_active != active:
+            self.browser_active = active
+            await self._broadcast(self.phones(), {"t": "browser", "active": active})
 
     async def refresh_profiles(self) -> None:
         """Accounts.ActiveChanged / ProfilesChanged -> push the new list to phones."""

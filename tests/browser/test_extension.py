@@ -150,9 +150,9 @@ def _launch_args(tmp_path, *argv):
 
 
 def test_launcher_is_a_tv_browser(tmp_path):
-    # Kiosk: no Chromium toolbar, even when the remote's search key (BrowserSearch) is pressed.
+    # Fullscreen can be exited for Chromium’s native controls.
     args = _launch_args(tmp_path)
-    assert "--kiosk" in args and "--start-fullscreen" not in args
+    assert "--start-fullscreen" in args and "--kiosk" not in args
     assert args[-1] == "file:///usr/share/faction/browser/extension/newtab/index.html"
     # Chromium's D-Bus notifications stall ~60 s in the TV session (plasma_waitforname).
     feats = next(a for a in args if a.startswith("--disable-features=")).split("=", 1)[1].split(",")

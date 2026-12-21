@@ -11,6 +11,7 @@ FocusScope {
         {id: "jellyfin", label: "Jellyfin", icon: "jellyfin"},
         {id: "profile", label: "Profiles", icon: "user"},
         {id: "display", label: "Display & Sound", icon: "tv"},
+        {id: "browser", label: "Browser", icon: "chromium"},
         {id: "power", label: "Power", icon: "power"},
         {id: "updates", label: "Updates", icon: "download"},
         {id: "system", label: "System", icon: "settings"}
@@ -56,7 +57,7 @@ FocusScope {
             anchors.fill: parent; anchors.margins: 36
             focus: true
             sourceComponent: ({ network: netPanel, remotes: remotesPanel, phone: phonePanel, jellyfin: jellyfinPanel, profile: profilePanel,
-                                display: displayPanel, power: powerPanel, updates: updatesPanel, system: systemPanel })[page.cat]
+                                display: displayPanel, browser: browserPanel, power: powerPanel, updates: updatesPanel, system: systemPanel })[page.cat]
             Keys.onLeftPressed: catList.forceActiveFocus()
             Keys.onUpPressed: catList.forceActiveFocus()
             onLoaded: if (activeFocus) item.forceActiveFocus()
@@ -252,6 +253,33 @@ FocusScope {
                          onClicked: Settings.set("youtube.gpu", checked ? "off" : "on") }
             SettingRow { label: "Graphics mode"; value: Shell.lite ? "Lite (no live blur)" : "Full"; activeFocusOnTab: true
                          detail: "Chosen automatically at boot from your GPU" }
+        }
+    }
+
+    Component {
+        id: browserPanel
+        Panel {
+            Heading { text: "Browser" }
+            SettingRow {
+                label: "Browser engine"
+                value: ({auto: "Automatic", chromium: "Chromium", chrome: "Google Chrome"})[Settings.values["browser.engine"] || "auto"]
+                detail: "Select to cycle. For Paramount+ and other protected video, try Google Chrome with Widevine."
+                chevron: true
+                onClicked: {
+                    const engines = ["auto", "chromium", "chrome"]
+                    Settings.set("browser.engine", engines[(engines.indexOf(Settings.values["browser.engine"] || "auto") + 1) % engines.length])
+                }
+            }
+            SettingRow {
+                label: "Find Google Chrome in the Store"; icon: "store"
+                onClicked: Nav.go("store", "com.google.Chrome")
+            }
+            SettingRow {
+                label: "Hardware video decoding"; toggle: true
+                checked: Settings.values["browser.hardware_decode"] !== "off"
+                onClicked: Settings.set("browser.hardware_decode", checked ? "off" : "on")
+            }
+            Note { text: "Close the browser and reopen it after changing a setting. Press Menu to control the native pointer with arrows and OK. Press Back to return to page navigation. In pointer mode, Search toggles the toolbar." }
         }
     }
 

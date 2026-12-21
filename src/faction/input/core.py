@@ -55,6 +55,8 @@ LEARN_TIMEOUT = 20.0
 HOLD_LEARN_S = 0.8      # in learn mode, holding a button this long binds it as a long press
 HOLD_MS = 700           # the long-press time stored for such a binding
 PASSTHROUGH_MODES = ("gamepad", "passthrough")
+BROWSER_DIRECTIONS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
+BROWSER_POINTER_INTERVAL = 1 / 60
 
 
 class Handle(Protocol):
@@ -94,6 +96,8 @@ class InputCore:
         self.settings = settings or {}
         self.devices: dict[str, Dev] = {}
         self.mode = "dpad"
+        self.browser_pointer = False
+        self._browser_held: dict[tuple[str, str], tuple[float, float]] = {}
         self.touch_pointer = False       # touch surfaces act as a mouse (browser in front)
         self.learning: tuple[str, str, float] | None = None   # action, device_id ("" any), deadline
         self.skip_codes: set[str] = set()                       # a tap on one of these skips (sweep)
@@ -112,7 +116,7 @@ class InputCore:
         mapper = Mapper(info, kind, self.store.resolve(info, kind),
                         pointer_speed=float(self.settings.get("input.pointer_speed", 1400)),
                         scroll_speed=float(self.settings.get("input.scroll_speed", 12)))
-        mapper.mode = self.mode
+        mapper.mode = "pointer" if self.browser_pointer else self.mode
         mapper.touch_pointer = self.touch_pointer
         dev = Dev(info, kind, mapper, handle)
         if dev.id in self.devices and self.devices[dev.id].info.path != info.path:
@@ -187,6 +191,8 @@ class InputCore:
             return True
         for dev in self.devices.values():
             self._dispatch(dev, dev.mapper.release_all())
+        self.browser_pointer = False
+        self._browser_held.clear()
         self.mode = mode
         for dev in self.devices.values():
             dev.mapper.mode = mode
@@ -235,6 +241,14 @@ class InputCore:
             deadlines.append(self.learning[2])
         if self._learn_press:
             deadlines.append(self._learn_press[4] + HOLD_LEARN_S)
+        for (device_id, direction), (started, due) in list(self._browser_held.items()):
+            if now >= due:
+                step = int(4 + 16 * min(1, now - started))
+                dx, dy = BROWSER_DIRECTIONS[direction]
+                self.emitter.rel(dx * step, dy * step)
+                due = now + BROWSER_POINTER_INTERVAL
+            self._browser_held[(device_id, direction)] = started, due
+            deadlines.append(due)
         return min(deadlines) if deadlines else None
 
     def _emits(self, dev: Dev, action: str | None = None) -> bool:
@@ -274,7 +288,7 @@ class InputCore:
                 if signal_only(o.action):
                     continue
                 if self._emits(dev, o.action):
-                    self.emitter.action(o.action, o.value)
+                    self._emit_action(o.action, o.value, dev.id)
             elif isinstance(o, Button):
                 self.signal("Button", o.name, dev.id)
             elif isinstance(o, Swipe):
@@ -287,6 +301,42 @@ class InputCore:
                 self.emitter.rel(0, 0, wheel=o.dy, hwheel=o.dx)
             elif isinstance(o, Click):
                 self.emitter.key("BTN_LEFT" if o.button == "left" else "BTN_RIGHT", o.value)
+
+    def _emit_action(self, action: str, value: int, device_id: str) -> None:
+        if self.mode != "browser":
+            self.emitter.action(action, value)
+            return
+        if action == "menu" or (self.browser_pointer and action == "back"):
+            if value == 1:
+                enable = not self.browser_pointer
+                for dev in self.devices.values():
+                    self._dispatch(dev, dev.mapper.release_all())
+                self.browser_pointer = enable
+                self._browser_held.clear()
+                for dev in self.devices.values():
+                    dev.mapper.mode = "pointer" if enable else "browser"
+                if enable:
+                    self.emitter.rel(1, 0)  # Show the native cursor immediately.
+            return
+        if self.browser_pointer and action in BROWSER_DIRECTIONS:
+            key = (device_id, action)
+            if value == 0:
+                self._browser_held.pop(key, None)
+            elif key not in self._browser_held:
+                dx, dy = BROWSER_DIRECTIONS[action]
+                self.emitter.rel(dx * 5, dy * 5)
+                self._browser_held[key] = self._now, self._now + BROWSER_POINTER_INTERVAL
+            return
+        if self.browser_pointer and action == "select":
+            self.emitter.key("BTN_LEFT", value)
+            return
+        if self.browser_pointer and action == "search":
+            self.emitter.key("KEY_F11", value)
+            return
+        if action == "back":
+            self.emitter.key("KEY_BACK", value)
+            return
+        self.emitter.action(action, value)
 
     def _text_vt(self) -> bool:
         try:
@@ -349,14 +399,23 @@ class InputCore:
             return False
         self.signal("Action", action, source)
         if not signal_only(action):
-            self.emitter.action(action, 1)
-            self.emitter.action(action, 0)
+            self._emit_action(action, 1, source)
+            self._emit_action(action, 0, source)
         return True
 
     def inject_text(self, text: str) -> int:
         return self.emitter.text(text)
 
     def inject_key(self, name: str) -> bool:
+        if name == "BrowserAddress":
+            if self.mode != "browser":
+                return False
+            self.emitter.key("KEY_LEFTCTRL", 1)
+            try:
+                self.emitter.tap_key("KEY_L")
+            finally:
+                self.emitter.key("KEY_LEFTCTRL", 0)
+            return True
         k = NAMED_KEYS.get(name) or (name if name.startswith("KEY_") else None)
         if not k:
             return False
