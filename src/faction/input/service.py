@@ -63,6 +63,15 @@ class InputInterface(ServiceInterface):
         self.core.set_mode(profile)
 
     @method()
+    def SetTouchPointer(self, on: "b"):
+        """The app in front wants a mouse: touch surfaces (Siri Remote) move the pointer."""
+        self.core.set_touch_pointer(on)
+
+    @method()
+    def TouchPointer(self) -> "b":
+        return self.core.touch_pointer
+
+    @method()
     def Mode(self) -> "s":
         return self.core.mode
 

@@ -1727,9 +1727,13 @@ class Shell(QObject):
         except Exception as e:
             log.info("pad routing unavailable: %s", e)
             return
-        self._pads = PadRouter(lambda mode: self.bus.call(
-            "Input", "SetProfile", mode,
-            cb=lambda _r, err: err and log.warning("Input.SetProfile(%s) failed: %s", mode, err)))
+        self._pads = PadRouter(
+            lambda mode: self.bus.call(
+                "Input", "SetProfile", mode,
+                cb=lambda _r, err: err and log.warning("Input.SetProfile(%s) failed: %s", mode, err)),
+            lambda on: self.bus.call(
+                "Input", "SetTouchPointer", bool(on),
+                cb=lambda _r, err: err and log.warning("Input.SetTouchPointer(%s) failed: %s", on, err)))
         self._pad_timer = QTimer(self)
         self._pad_timer.setInterval(700)
         self._pad_timer.timeout.connect(self._route_pads)
@@ -1738,8 +1742,13 @@ class Shell(QObject):
 
     def _route_pads(self):
         if self._pads is not None:
+            self._pad_ticks = getattr(self, "_pad_ticks", 0) + 1
+            if self._pad_ticks % 40 == 0:
+                self._pads.resync()
             self.providers.app_in_front(
                 lambda front: self._pads.update(bool(front), self._overlay_shown))
+            self.providers.front_app_id(
+                lambda aid: self._pads.update_touch(aid, self._overlay_shown))
 
     def _call_failed(self, what, err):
         now = time.monotonic()

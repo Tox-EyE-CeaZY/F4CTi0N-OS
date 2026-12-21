@@ -320,3 +320,17 @@ def test_learn_hold_unbind_with_none(store):
     core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 1)); t[0] = 2.0; core.poll()
     core.handle(onn.id, Ev("EV_KEY", "KEY_PROG1", 0))
     assert "KEY_PROG1" not in (core.bindings(onn.id)["hold"] or {})
+
+
+def test_touch_pointer_reaches_touch_devices_only(store):
+    from faction.input import siri
+    core, em, sigs = mk(store)
+    s = core.add_device(siri.device_info("aa:bb:cc:dd:ee:ff"))
+    o = core.add_device(fakes.onn())
+    core.set_touch_pointer(True)
+    assert s.mapper.touch_pointer and core.touch_pointer
+    late = core.add_device(fakes.xbox())
+    assert late.mapper.touch_pointer                # devices that connect later follow the flag
+    assert core.mode == "dpad"                      # the global mode is untouched
+    core.set_touch_pointer(False)
+    assert not s.mapper.touch_pointer and not o.mapper.touch_pointer

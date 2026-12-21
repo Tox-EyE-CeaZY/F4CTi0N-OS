@@ -157,6 +157,13 @@ class Providers(QObject):
             return bool(g is not None and hasattr(g, "in_front") and g.in_front())
         self.run(work, lambda r: cb(bool(r)))
 
+    def front_app_id(self, cb):
+        """cb(id) of the app showing under gamescope (e.g. "builtin:browser"), None for the shell."""
+        def work():
+            g = _module("faction.games")
+            return g.front_id() if g is not None and hasattr(g, "front_id") else None
+        self.run(work, lambda r: cb(r))
+
     def tag_overlay(self, wid: int):
         def work():
             g = _module("faction.games")

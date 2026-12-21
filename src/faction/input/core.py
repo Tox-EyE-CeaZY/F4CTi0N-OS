@@ -94,6 +94,7 @@ class InputCore:
         self.settings = settings or {}
         self.devices: dict[str, Dev] = {}
         self.mode = "dpad"
+        self.touch_pointer = False       # touch surfaces act as a mouse (browser in front)
         self.learning: tuple[str, str, float] | None = None   # action, device_id ("" any), deadline
         self.skip_codes: set[str] = set()                       # a tap on one of these skips (sweep)
         # learn press waiting for release (tap) or HOLD_LEARN_S (long press):
@@ -112,6 +113,7 @@ class InputCore:
                         pointer_speed=float(self.settings.get("input.pointer_speed", 1400)),
                         scroll_speed=float(self.settings.get("input.scroll_speed", 12)))
         mapper.mode = self.mode
+        mapper.touch_pointer = self.touch_pointer
         dev = Dev(info, kind, mapper, handle)
         if dev.id in self.devices and self.devices[dev.id].info.path != info.path:
             dev.id = f"{dev.id}-{len(self.devices)}"     # two identical pads without serials
@@ -190,6 +192,18 @@ class InputCore:
             dev.mapper.mode = mode
             self._apply_grab(dev)
         return True
+
+    def set_touch_pointer(self, on: bool) -> None:
+        """Touch surfaces (Siri Remote) become a mouse, everything else keeps its mode: the
+        browser needs a pointer, but the same remote's neighbours still navigate by arrows."""
+        on = bool(on)
+        if on == self.touch_pointer:
+            return
+        for dev in self.devices.values():
+            self._dispatch(dev, dev.mapper.release_all())
+        self.touch_pointer = on
+        for dev in self.devices.values():
+            dev.mapper.touch_pointer = on
 
     # ------------------------------------------------------------ events
     def handle(self, dev_id: str, ev: Ev, now: float | None = None) -> None:

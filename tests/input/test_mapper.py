@@ -117,10 +117,8 @@ def test_siri_touch_swipes_become_dpad_steps(store):
     out = run(m, dec.feed(siri_touch(-200, 0, state=7)), 0.2)   # lift frame
     assert Swipe("right") in out
     assert not dec.touching
-    # buttons, in buttons-only reports and inside touch reports
+    # buttons, in buttons-only reports
     fc = siri.REPORT_ID
-    assert run(m, dec.feed(bytes([fc, 0, 0x80])))[0] == Key("select", 1)
-    assert run(m, dec.feed(bytes([fc, 0, 0x00]))) == [Key("select", 0)]
     assert run(m, dec.feed(bytes([fc, 0, 0x10]))) == [Key("search", 1)]
     assert dec.feed(bytes([0xFB, 0, 0x01])) == []          # other report ids are ignored
 
@@ -139,3 +137,116 @@ def test_release_all(store):
     run(m, fakes.absv("ABS_HAT0X", 1))
     rel = m.release_all()
     assert Key("select", 0) in rel and Key("right", 0) in rel
+
+
+# ---- Siri Remote touch feel: easy swipes, edge clicks and taps, pointer mode -----------------
+# Points below are in screen coordinates (+y down), the way the mapper sees them.
+
+def st(x, y, state=4, buttons=0):
+    b = bytearray(siri_touch(x, -y, state))
+    b[2] = buttons
+    return bytes(b)
+
+
+def siri_mapper(store, touch_pointer=False):
+    m = mk(store, siri.device_info("aa:bb:cc:dd:ee:ff"))
+    m.touch_pointer = touch_pointer
+    return m, siri.SiriDecoder()
+
+
+def drag(m, dec, pts, t0=0.0, dt=0.01, release=True):
+    """Feed touch frames at pts, then the lift frame. Returns (outputs, time after the last)."""
+    out, t = [], t0
+    for x, y in pts:
+        out += run(m, dec.feed(st(x, y)), t)
+        t += dt
+    if release:
+        out += run(m, dec.feed(st(pts[-1][0], pts[-1][1], state=7)), t)
+    return out, t
+
+
+def line(x0, y0, x1, y1, n=16):
+    return [(x0 + (x1 - x0) * i // (n - 1), y0 + (y1 - y0) * i // (n - 1)) for i in range(n)]
+
+
+def arrows(out):
+    return [o for o in out if isinstance(o, Key) and o.action in ("left", "right", "up", "down")]
+
+
+def test_siri_short_swipe_moves_focus_once(store):
+    m, dec = siri_mapper(store)
+    # about 12% of the pad width in 0.15 s: used to need about 30%
+    out, _ = drag(m, dec, line(-1100, 200, -900, 200))
+    assert out.count(Key("right", 1)) == 1
+    out, _ = drag(m, dec, line(-900, 200, -1100, 200), t0=2.0)
+    assert out.count(Key("left", 1)) == 1
+    out, _ = drag(m, dec, line(-1000, 0, -1000, 200), t0=4.0)
+    assert out.count(Key("down", 1)) == 1
+    out, _ = drag(m, dec, line(-1000, 200, -1000, 0), t0=6.0)
+    assert out.count(Key("up", 1)) == 1
+
+
+def test_siri_tiny_flick_still_counts(store):
+    m, dec = siri_mapper(store)
+    out, _ = drag(m, dec, line(-1000, 200, -850, 200, n=16))        # about 7% of the pad after the noisy ends
+    assert out.count(Key("right", 1)) == 1
+
+
+def test_siri_landing_noise_is_not_a_swipe(store):
+    m, dec = siri_mapper(store)
+    pts = [(-1300, 200), (-1100, 200)] + [(-1000, 200)] * 12        # jumpy landing, then still
+    out, _ = drag(m, dec, pts)
+    assert not arrows(out)
+
+
+def test_siri_long_drag_keeps_stepping(store):
+    m, dec = siri_mapper(store)
+    out, _ = drag(m, dec, line(-1700, 200, -300, 200, n=40))
+    assert out.count(Key("right", 1)) >= 6
+
+
+def test_siri_click_edges_are_arrows_center_is_select(store):
+    cases = [((-1000, 225), "select"), ((-1000, -480), "up"), ((-1000, 950), "down"),
+             ((-1750, 225), "left"), ((-250, 225), "right")]
+    for (x, y), want in cases:
+        m, dec = siri_mapper(store)
+        _, t = drag(m, dec, [(x, y)] * 6, release=False)
+        out = run(m, dec.feed(st(x, y, buttons=0x80)), t)            # click
+        assert Key(want, 1) in out, (x, y, want, out)
+        out = run(m, dec.feed(st(x, y)), t + 0.1)                    # click released
+        assert Key(want, 0) in out
+        out = run(m, dec.feed(st(x, y, state=7)), t + 0.2)           # lift after a click: no tap
+        assert not arrows(out)
+
+
+def test_siri_tap_on_edge_is_one_arrow_center_tap_does_nothing(store):
+    m, dec = siri_mapper(store)
+    out, _ = drag(m, dec, [(-250, 225)] * 8)                         # 80 ms tap on the right edge
+    assert out.count(Key("right", 1)) == 1
+    m, dec = siri_mapper(store)
+    out, _ = drag(m, dec, [(-1000, 225)] * 8)
+    assert not [o for o in out if isinstance(o, Key)]
+
+
+def test_siri_pointer_mode_moves_mouse_and_taps_click(store):
+    m, dec = siri_mapper(store, touch_pointer=True)
+    out, _ = drag(m, dec, line(-1200, 200, -800, 200))
+    moves = [o for o in out if isinstance(o, Pointer)]
+    assert moves and sum(p.dx for p in moves) > 300
+    assert not [o for o in out if isinstance(o, Key)]
+    out, _ = drag(m, dec, [(-1000, 225)] * 8, t0=3.0)                # light tap
+    assert Click("left", 1) in out and Click("left", 0) in out
+    # a physical click is a left click wherever on the surface it lands, and no tap on top of it
+    m, dec = siri_mapper(store, touch_pointer=True)
+    _, t = drag(m, dec, [(-250, 225)] * 6, release=False)
+    out = run(m, dec.feed(st(-250, 225, buttons=0x80)), t)
+    assert Click("left", 1) in out and not [o for o in out if isinstance(o, Key)]
+    run(m, dec.feed(st(-250, 225)), t + 0.1)
+    out = run(m, dec.feed(st(-250, 225, state=7)), t + 0.15)
+    assert Click("left", 1) not in out
+
+
+def test_touch_pointer_only_affects_the_touch_remote(store):
+    m = mk(store, fakes.onn())
+    m.touch_pointer = True
+    assert run(m, fakes.key("KEY_SELECT", 1))[0] == Key("select", 1)  # Enter stays Enter

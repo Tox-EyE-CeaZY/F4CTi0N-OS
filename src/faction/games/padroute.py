@@ -12,18 +12,39 @@ from typing import Callable
 
 UI = "dpad"
 APP = "gamepad"
+# Apps that are navigated with a mouse: the Siri Remote's touch surface becomes a trackpad in them.
+POINTER_APPS = frozenset({"builtin:browser", "builtin:pluto-web"})
 
 
 def wanted(app_in_front: bool, overlay_shown: bool) -> str:
     return APP if app_in_front and not overlay_shown else UI
 
 
+def wants_touch_pointer(front_id: str | None, overlay_shown: bool) -> bool:
+    return front_id in POINTER_APPS and not overlay_shown
+
+
 class PadRouter:
     """Call update() whenever either input may have changed (cheap, deduplicated)."""
 
-    def __init__(self, set_profile: Callable[[str], None]):
+    def __init__(self, set_profile: Callable[[str], None],
+                 set_touch_pointer: Callable[[bool], None] | None = None):
         self._set = set_profile
+        self._set_touch = set_touch_pointer
         self.mode: str | None = None     # unknown at start: the first update always sends
+        self.touch: bool | None = None
+
+    def resync(self) -> None:
+        """inputd may have restarted and forgotten both: send the next update again."""
+        self.mode = self.touch = None
+
+    def update_touch(self, front_id: str | None, overlay_shown: bool) -> bool:
+        t = wants_touch_pointer(front_id, overlay_shown)
+        if t != self.touch:
+            self.touch = t
+            if self._set_touch:
+                self._set_touch(t)
+        return t
 
     def update(self, app_in_front: bool, overlay_shown: bool) -> str:
         m = wanted(app_in_front, overlay_shown)
