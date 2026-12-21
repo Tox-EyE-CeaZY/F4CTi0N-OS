@@ -118,9 +118,7 @@ def test_scrolls_when_nothing_below(page):
 def test_long_press_cursor_mode_click(page):
     press(page, "ArrowDown", 2)          # ring on b1
     page.keyboard.down("Enter")
-    for _ in range(8):                   # key repeat while held
-        page.wait_for_timeout(90)
-        page.keyboard.down("Enter")
+    page.wait_for_timeout(650)          # no key repeats from the remote
     page.keyboard.up("Enter")
     assert page.evaluate("window.clicked") is None, "long press must not click"
     # cursor starts on b1; move right ~ one button

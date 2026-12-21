@@ -4,7 +4,8 @@ faction-inputd grabs every gamepad (EVIOCGRAB) in its default "dpad" mode so the
 can drive the TV UI. A grabbed pad is invisible to everything else, so Steam and games never saw
 the Xbox controller. While an app or game is showing, inputd must run in "gamepad" mode: the pad
 is ungrabbed and passed straight through, and only its Guide button still reaches F4CTi0N.
-A menu drawn over the app (Guide sidebar, Input switcher) takes the pad back while it is open.
+The TV browser uses the same d-pad events as the shell. A menu drawn over an app
+(Guide sidebar, Input switcher) also takes the pad back while it is open.
 """
 from __future__ import annotations
 
@@ -13,11 +14,13 @@ from typing import Callable
 UI = "dpad"
 APP = "gamepad"
 # Apps that are navigated with a mouse: the Siri Remote's touch surface becomes a trackpad in them.
-POINTER_APPS = frozenset({"builtin:browser", "builtin:pluto-web"})
+POINTER_APPS = frozenset({"builtin:pluto-web"})
 
 
-def wanted(app_in_front: bool, overlay_shown: bool) -> str:
-    return APP if app_in_front and not overlay_shown else UI
+def wanted(front_id: str | None, overlay_shown: bool) -> str:
+    if front_id is None or overlay_shown or front_id == "builtin:browser":
+        return UI
+    return APP
 
 
 def wants_touch_pointer(front_id: str | None, overlay_shown: bool) -> bool:
@@ -46,8 +49,8 @@ class PadRouter:
                 self._set_touch(t)
         return t
 
-    def update(self, app_in_front: bool, overlay_shown: bool) -> str:
-        m = wanted(app_in_front, overlay_shown)
+    def update(self, front_id: str | None, overlay_shown: bool) -> str:
+        m = wanted(front_id, overlay_shown)
         if m != self.mode:
             self.mode = m
             self._set(m)

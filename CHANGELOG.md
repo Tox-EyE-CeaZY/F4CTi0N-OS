@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: Browser navigation keeps remote swipes, arrows and OK in directional mode. Hold OK to switch to the on-screen cursor.
 - fixed: In Updates, press Right from Check now to reach Restart to update. Down skips to Update apps.
 - new: Double-tap Home to see the last captured view of each open app. Artwork appears when a preview is unavailable.
 - fixed: Chromium starts from a local TV page even if the extension has not loaded. On supported connection errors, press OK to reload.

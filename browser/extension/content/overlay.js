@@ -61,7 +61,7 @@
     current: null,        // element the ring is on
     editing: false,       // a text field is being edited directly
     pointerActive: false, // a real mouse is in use: hide the ring
-    selectDown: 0, selectLong: false,
+    selectTimer: null,
   };
   const layers = [];      // modal UI stack: {root, onBack, focusables(), onKey?}
 
@@ -558,12 +558,20 @@
       }
       drawCursor();
       toast("Cursor mode · Back returns to normal");
-    } else showRing();
+    } else {
+      cur.held.clear();
+      showRing();
+    }
   }
   function drawCursor() { ui.cursor.style.left = cur.x + "px"; ui.cursor.style.top = cur.y + "px"; }
   function cursorHold(dir, down) {
-    if (down) { if (!cur.held.has(dir)) cur.held.set(dir, performance.now()); }
-    else cur.held.delete(dir);
+    if (down && !cur.held.has(dir)) {
+      cur.held.set(dir, performance.now());
+      // A swipe from inputd may send press and release before the next frame.
+      const step = 14 * (settings.cursorSpeed || 1);
+      cursorMoveBy(dir === "right" ? step : dir === "left" ? -step : 0,
+                   dir === "down" ? step : dir === "up" ? -step : 0);
+    } else if (!down) cur.held.delete(dir);
     if (cur.held.size && !cur.raf) { cur.last = performance.now(); cur.raf = requestAnimationFrame(cursorTick); }
   }
   function cursorMoveBy(dx, dy) {
@@ -655,10 +663,12 @@
     state.pointerActive = false;
     if (["up", "down", "left", "right"].includes(act)) { navigate(act); return true; }
     if (act === "select") {
-      if (!repeat) { state.selectDown = performance.now(); state.selectLong = false; }
-      else if (!state.selectLong && performance.now() - state.selectDown > LONG_PRESS_MS) {
-        state.selectLong = true;
-        setMode("cursor");
+      if (!repeat && state.selectTimer === null) {
+        state.selectTimer = setTimeout(() => {
+          state.selectTimer = null;
+          if (document.hasFocus() && state.mode === "nav" && !layers.length && !osk && !oskRemote)
+            setMode("cursor");
+        }, LONG_PRESS_MS);
       }
       return true;
     }
@@ -666,7 +676,10 @@
     return false;
   }
   function selectUp() {
-    if (state.selectLong) { state.selectLong = false; return true; }
+    if (state.selectTimer === null) return false;
+    clearTimeout(state.selectTimer);
+    state.selectTimer = null;
+    if (layers.length || osk || oskRemote) return true;
     const t = state.current && state.current.isConnected ? state.current : deepActive();
     if (t && t !== document.body) activate(t);
     else navigate("down");
@@ -708,16 +721,11 @@
       if (osk && TOP && e.key === "Backspace") { e.preventDefault(); oskKey("backspace"); }
       return;
     }
+    // Cursor mode also owns movement over inputs and native widgets.
     // While the OSK or a layer is up we own every mapped key.
     const owned = (osk && TOP) || (oskRemote && !TOP) || layers.length;
-    const route = owned ? "overlay" : Keys.route(act, info, { editing: state.editing, passthrough: passthrough(), fullscreenMedia: fullscreenMedia() });
+    const route = owned || state.mode === "cursor" ? "overlay" : Keys.route(act, info, { editing: state.editing, passthrough: passthrough(), fullscreenMedia: fullscreenMedia() });
     if (route !== "overlay") return;
-    // Text field not being edited: Select opens the OSK, arrows leave the field.
-    if (!owned && info.kind === "text" && act === "select" && state.mode === "nav") {
-      e.preventDefault(); e.stopImmediatePropagation();
-      if (!e.repeat) openOSKFor(active);
-      return;
-    }
     if (act === "back" && !owned && state.mode === "nav" && !(state.editing || info.kind === "text")) return; // page first
     if (doAction(act, "down", e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); }
   }
@@ -727,12 +735,7 @@
     if (!act) return;
     if (state.mode === "cursor" && ["up", "down", "left", "right"].includes(act)) { cursorHold(act, false); e.preventDefault(); return; }
     if (act === "select" && state.mode === "nav" && !layers.length && !osk && !oskRemote) {
-      const info = Keys.describe(deepActive());
-      if (Keys.route(act, info, { editing: state.editing, passthrough: passthrough(), fullscreenMedia: fullscreenMedia() }) === "overlay"
-          && info.kind !== "text") {
-        e.preventDefault(); e.stopImmediatePropagation();
-        selectUp();
-      }
+      if (selectUp()) { e.preventDefault(); e.stopImmediatePropagation(); }
     }
   }
   // Escape the page did not handle → our Back.
@@ -744,6 +747,11 @@
   }
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("blur", () => {
+    clearTimeout(state.selectTimer);
+    state.selectTimer = null;
+    cur.held.clear();
+  });
   window.addEventListener("keydown", onKeyDownBubble, false);
 
   // Real mouse/pointer (inputd pointer profile, touchpad): hide the ring until the next d-pad press.
