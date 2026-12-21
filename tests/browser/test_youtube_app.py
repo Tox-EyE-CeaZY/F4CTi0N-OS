@@ -60,6 +60,7 @@ def run_launcher(tmp_path, extra_env=None):
     fake.chmod(0o755)
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(tmp_path),
            "FACTION_TIER": "full", "FACTION_YOUTUBE_EXT": str(EXT), "FACTION_YOUTUBE_ENGINE": "builtin",
+           "FACTION_YOUTUBE_EXTENSION": "on",
            **(extra_env or {})}
     return subprocess.run(["bash", str(LAUNCHER)], env=env, capture_output=True, text=True,
                           check=True).stdout.splitlines()
@@ -79,6 +80,12 @@ def test_launcher_runs_its_own_tv_instance(tmp_path):
     disabled = [a for a in args if a.startswith("--disable-features=")]
     assert len(disabled) == 1 and "DisableLoadExtensionCommandLineSwitch" in disabled[0]
     assert "NativeNotifications" in disabled[0]
+
+
+def test_extension_is_off_by_default(tmp_path):
+    args = run_launcher(tmp_path, {"FACTION_YOUTUBE_EXTENSION": ""})
+    assert not any(a.startswith("--load-extension=") for a in args)
+    assert "--app=https://www.youtube.com/tv" in args
 
 
 def test_user_agent_setting_overrides(tmp_path):

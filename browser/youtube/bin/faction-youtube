@@ -112,4 +112,11 @@ fi
 flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
 
 bin="$(chromium_bin)" || { echo "faction-youtube: Chromium is not installed" >&2; exit 127; }
-exec "$bin" --load-extension="$(writable_extension "$EXT_DIR")" "${flags[@]}"
+# The extension is off by default: on the MacBook test machine (2026-12, Chromium under gamescope),
+# loading it left every network page flat gray. Without it youtube.com/tv loads with the TV user agent.
+# Setting youtube.extension = on brings it back (client hints, and Exit closes the app).
+ext_flags=()
+if [ "${FACTION_YOUTUBE_EXTENSION:-$(setting youtube.extension off)}" = on ]; then
+  ext_flags=(--load-extension="$(writable_extension "$EXT_DIR")")
+fi
+exec "$bin" "${ext_flags[@]}" "${flags[@]}"

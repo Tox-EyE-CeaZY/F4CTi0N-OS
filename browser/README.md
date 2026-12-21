@@ -52,6 +52,8 @@ The remote drives it the way YouTube on a TV is driven: arrows, OK, Back (= Esca
   including navigations), a MAIN-world script for `navigator.userAgentData`, and Exit → close window.
 - **VacuumTube** (`flatpak install flathub rocks.shy.VacuumTube`, MIT, open source): used automatically when installed.
   It keeps its TV identity up to date and skips ads/sponsors.
+- The extension is **off by default** (`youtube.extension` = `on` enables it): on the MacBook test machine it left
+  pages flat gray. Without it, YouTube's Exit doesn't close the app; use Home.
 - Settings: `youtube.engine` = `auto|builtin|vacuumtube`; `youtube.user_agent` overrides the UA if YouTube stops
   accepting the default (e.g. `Mozilla/5.0 (PS4; Leanback Shell) Cobalt/25.lts.40.1035033; compatible;`).
 - Sign-in: YouTube shows a code; enter it at youtube.com/activate on a phone.
