@@ -42,10 +42,9 @@
     ui = { layer, ring: layer.querySelector(".ring"), cursor: layer.querySelector(".cursor"), toasts: layer.querySelector(".toasts") };
     (document.body || document.documentElement).appendChild(host);
     applyHostClasses();
-    // Keep our host last so it stays on top of late-added page content.
+    // Restore a removed host. Reordering siblings can loop with another observer.
     new MutationObserver(() => {
-      if (host.parentNode && host.nextSibling) host.parentNode.appendChild(host);
-      else if (!host.isConnected) (document.body || document.documentElement).appendChild(host);
+      if (!host.isConnected) (document.body || document.documentElement).appendChild(host);
     }).observe(document.body || document.documentElement, { childList: true });
   }
   function applyHostClasses() {

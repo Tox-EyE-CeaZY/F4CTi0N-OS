@@ -8,18 +8,41 @@ FocusScope {
         {id: "network", label: "Network", icon: "wifi"},
         {id: "remotes", label: "Remotes & Controllers", icon: "remote"},
         {id: "phone", label: "Phone Remote", icon: "phone"},
-        {id: "jellyfin", label: "Jellyfin", icon: "jellyfin"},
         {id: "profile", label: "Profiles", icon: "user"},
         {id: "display", label: "Display & Sound", icon: "tv"},
-        {id: "browser", label: "Browser", icon: "chromium"},
+        {id: "apps", label: "Apps", icon: "apps"},
         {id: "power", label: "Power", icon: "power"},
         {id: "updates", label: "Updates", icon: "download"},
         {id: "system", label: "System", icon: "settings"}
     ]
     property string cat: cats[catList.currentIndex].id
+    readonly property var appSettings: [
+        {id: "browser", label: "Browser", icon: "chromium", panel: browserPanel},
+        {id: "jellyfin", label: "Jellyfin", icon: "jellyfin", panel: jellyfinPanel},
+        {id: "youtube", label: "YouTube", icon: "youtube", panel: youtubePanel}
+    ]
+    property var selectedApp: null
+    onCatChanged: selectedApp = null
+
     function openCategory(id) {
-        for (var i = 0; i < cats.length; i++) if (cats[i].id === id) catList.currentIndex = i
+        // Keep existing shortcuts, including Jellyfin's sign-in route.
+        const app = appSettings.find(entry => entry.id === id)
+        const category = cats.findIndex(entry => entry.id === (app ? "apps" : id))
+        if (category < 0) return
+        catList.currentIndex = category
+        selectedApp = app || null
         Qt.callLater(function () { panelLoader.forceActiveFocus() })
+    }
+
+    function closeAppSettings() {
+        if (!selectedApp) return false
+        const index = appSettings.findIndex(entry => entry.id === selectedApp.id)
+        selectedApp = null
+        Qt.callLater(function () {
+            if (page.cat === "apps" && !selectedApp)
+                panelLoader.item.restoreSelection(index)
+        })
+        return true
     }
 
     Text { x: Theme.margin; y: 150; text: "Settings"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h1; font.weight: Font.Bold }
@@ -56,9 +79,14 @@ FocusScope {
             id: panelLoader
             anchors.fill: parent; anchors.margins: 36
             focus: true
-            sourceComponent: ({ network: netPanel, remotes: remotesPanel, phone: phonePanel, jellyfin: jellyfinPanel, profile: profilePanel,
-                                display: displayPanel, browser: browserPanel, power: powerPanel, updates: updatesPanel, system: systemPanel })[page.cat]
-            Keys.onLeftPressed: catList.forceActiveFocus()
+            sourceComponent: page.cat === "apps" && page.selectedApp ? page.selectedApp.panel
+                : ({network: netPanel, remotes: remotesPanel, phone: phonePanel, profile: profilePanel,
+                    display: displayPanel, apps: appsPanel, power: powerPanel, updates: updatesPanel,
+                    system: systemPanel})[page.cat]
+            Keys.onLeftPressed: if (!page.closeAppSettings()) catList.forceActiveFocus()
+            Keys.onPressed: (event) => {
+                if (Theme.isBack(event.key) && page.closeAppSettings()) event.accepted = true
+            }
             Keys.onUpPressed: catList.forceActiveFocus()
             onLoaded: if (activeFocus) item.forceActiveFocus()
             onActiveFocusChanged: if (activeFocus && item) item.forceActiveFocus()
@@ -247,12 +275,39 @@ FocusScope {
                          checked: !!Settings.values["ui.reduce_motion"]; onClicked: Settings.set("ui.reduce_motion", !checked) }
             SettingRow { label: "Navigation sounds"; toggle: true; checked: Settings.values["ui.sounds"] !== false
                          onClicked: Settings.set("ui.sounds", !checked) }
-            SettingRow { label: "Built-in YouTube hardware acceleration"; toggle: true
+            SettingRow { label: "Graphics mode"; value: Shell.lite ? "Lite (no live blur)" : "Full"; activeFocusOnTab: true
+                         detail: "Chosen automatically at boot from your GPU" }
+        }
+    }
+
+    Component {
+        id: appsPanel
+        Panel {
+            function restoreSelection(index) {
+                const row = appRows.itemAt(index)
+                if (row) row.forceActiveFocus()
+            }
+            Heading { text: "Apps" }
+            Repeater {
+                id: appRows
+                model: page.appSettings
+                delegate: SettingRow {
+                    required property var modelData
+                    label: modelData.label; icon: modelData.icon; chevron: true
+                    onClicked: page.selectedApp = modelData
+                }
+            }
+        }
+    }
+
+    Component {
+        id: youtubePanel
+        Panel {
+            Heading { text: "YouTube" }
+            SettingRow { label: "Hardware acceleration"; toggle: true
                          detail: "For a gray screen, turn this off, close YouTube and reopen it."
                          checked: Settings.values["youtube.gpu"] !== "off"
                          onClicked: Settings.set("youtube.gpu", checked ? "off" : "on") }
-            SettingRow { label: "Graphics mode"; value: Shell.lite ? "Lite (no live blur)" : "Full"; activeFocusOnTab: true
-                         detail: "Chosen automatically at boot from your GPU" }
         }
     }
 

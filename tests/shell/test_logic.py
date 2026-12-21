@@ -861,3 +861,45 @@ def test_update_button_directions(qapp, tmp_path):
         assert view.activeFocusItem().property("text") == "Check now"
     finally:
         view.close()
+
+
+def test_app_settings_navigation(qapp, tmp_path):
+    from pathlib import Path
+    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtQuick import QQuickView
+    from PySide6.QtTest import QTest
+
+    sh = make_shell(tmp_path)
+    view = QQuickView()
+    qml = Path(__file__).resolve().parents[2] / "shell/qml"
+    view.engine().addImportPath(str(qml))
+    for name, obj in {"Settings": sh.settings, "Net": sh.network, "Jellyfin": sh.jellyfin,
+                      "Shell": sh, "Osk": sh.osk}.items():
+        view.rootContext().setContextProperty(name, obj)
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.resize(1920, 1080)
+    view.setSource(QUrl.fromLocalFile(str(qml / "Faction/SettingsPage.qml")))
+    view.show()
+    page = view.rootObject()
+    try:
+        page.openCategory("apps")
+        spin(qapp)
+        assert view.activeFocusItem().property("label") == "Browser"
+        QTest.keyClick(view, Qt.Key_Return)
+        assert view.activeFocusItem().property("label") == "Browser engine"
+        QTest.keyClick(view, Qt.Key_Escape)
+        spin(qapp)
+        assert view.activeFocusItem().property("label") == "Browser"
+        QTest.keyClick(view, Qt.Key_Down)
+        QTest.keyClick(view, Qt.Key_Down)
+        QTest.keyClick(view, Qt.Key_Return)
+        assert view.activeFocusItem().property("label") == "Hardware acceleration"
+        QTest.keyClick(view, Qt.Key_Left)
+        spin(qapp)
+        assert view.activeFocusItem().property("label") == "YouTube"
+        page.openCategory("jellyfin")
+        spin(qapp)
+        assert page.property("cat") == "apps"
+        assert view.activeFocusItem().property("text") == "Open library"
+    finally:
+        view.close()

@@ -84,7 +84,7 @@ and incognito would switch the overlay off. `FACTION_BROWSER_INCOGNITO=1` forces
 ## Streaming and TV browser controls
 
 - For protected video, install **Google Chrome** from the Faction Store, select it in
-  **Settings → Browser**, then close and reopen Browser. Check `chrome://components`
+  **Settings → Apps → Browser**, then close and reopen Browser. Check `chrome://components`
   for Widevine Content Decryption Module and `chrome://media-internals` for the failed
   playback session. Paramount+ error 3304 alone does not identify the failing component.
 - Press **Menu** (Start on a generic gamepad) to turn on the native pointer in the
