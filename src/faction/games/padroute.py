@@ -18,8 +18,10 @@ POINTER_APPS = frozenset({"builtin:pluto-web"})
 
 
 def wanted(front_id: str | None, overlay_shown: bool) -> str:
-    if front_id is None or overlay_shown or front_id == "builtin:browser":
+    if front_id is None or overlay_shown:
         return UI
+    if front_id == "builtin:browser":
+        return "browser"
     return APP
 
 

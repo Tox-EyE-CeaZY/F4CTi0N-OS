@@ -17,6 +17,13 @@ Overlay {
         Qt.callLater(function () { grid.forceActiveFocus() })
     }
 
+    function openSearch(query) {
+        show()
+        if (Store.mode !== "discover") Store.setMode("discover")
+        search.text = query
+        Store.browse(query)
+    }
+
     function desc(app) { return app.kind === "flatpak" || app.kind === "addons" ? app.url : (app.summary || "") }
     function status(app) {
         if (s.sources) return app.builtin ? "Built in" : "Remove"

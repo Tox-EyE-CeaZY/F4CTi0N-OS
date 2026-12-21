@@ -4,6 +4,10 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- new: In Browser, Menu switches the remote to a native pointer for site permission prompts. Search toggles the toolbar in pointer mode. Back returns to directional navigation.
+- new: Browser settings offer Google Chrome for protected playback. The phone remote shows browser controls while Browser is open.
+- new: Add a website to Faction Apps from the browser controls.
+- fixed: The browser start page uses less GPU work, and Back leaves the page instead of blurring an idle search field.
 - fixed: Browser navigation keeps remote swipes, arrows and OK in directional mode. Hold OK to switch to the on-screen cursor.
 - fixed: In Updates, press Right from Check now to reach Restart to update. Down skips to Update apps.
 - new: Double-tap Home to see the last captured view of each open app. Artwork appears when a preview is unavailable.

@@ -138,6 +138,12 @@ class Host:
                 return emit(await self.prompt(msg.get("path"), msg.get("manifest") or {}))
             if t == "install":
                 return await self.install(msg.get("path"), emit)
+            if t == "install-website":
+                pk = await self.iface("Packages")
+                async def start():
+                    return await pk.call_install_website(msg.get("url"), msg.get("title"))
+                await self.wait_for_install(pk, start, lambda reply: emit(reply) if reply["t"] == "done" else None)
+                return
             emit({"ok": False, "error": f"unknown request {t!r}"})
         except Exception as e:  # report every failure to the extension, never crash silently
             emit({"t": "done" if t == "install" else t, "ok": False, "error": str(e), "message": str(e)})
@@ -179,6 +185,11 @@ class Host:
     async def install(self, path: str, emit) -> None:
         p = safe_path(path)
         pk = await self.iface("Packages")
+        async def start():
+            return await pk.call_install(str(p))
+        await self.wait_for_install(pk, start, emit)
+
+    async def wait_for_install(self, pk, start, emit):
         done = asyncio.get_running_loop().create_future()
         job_id: dict[str, str | None] = {"id": None}
         early: list[tuple] = []  # signals that arrive before Install() returns the id
@@ -198,7 +209,7 @@ class Host:
         pk.on_job_progress(on_progress)
         pk.on_job_finished(on_finished)
         try:
-            job_id["id"] = await pk.call_install(str(p))
+            job_id["id"] = await start()
             for ev in early:
                 (on_progress if ev[0] == "p" else on_finished)(*ev[1:])
             emit({"t": "progress", "job": job_id["id"], "percent": 0, "message": "Installing"})

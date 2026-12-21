@@ -484,8 +484,19 @@
       btn("Close tab", () => send({ t: "tabs:close" })),
       btn("Exit browser", () => send({ t: "browser:exit" })),
     );
+    if (/^https?:$/.test(location.protocol)) {
+      r2.append(btn("Add to Apps", async () => {
+        popLayer(layer);
+        const result = await send({ t: "website:install" });
+        toast(result?.ok ? "Added to Faction Apps" : (result?.error || result?.message || "Couldn’t add this site"));
+      }));
+    }
     updZoom();
     panel.append(r1, r2);
+
+    layer.initial = focusUrl ? url : r1.firstChild;
+    pushLayer(layer);
+    if (focusUrl) url.click();
 
     const tabs = (await send({ t: "tabs:list" })) || [];
     if (Array.isArray(tabs) && tabs.length) {
@@ -511,9 +522,6 @@
       }
       panel.append(r4);
     }
-    layer.initial = focusUrl ? url : r1.firstChild;
-    pushLayer(layer);
-    if (focusUrl) url.click();
   }
 
   // ------------------------------------------------------------------ toasts and install prompt
@@ -649,7 +657,7 @@
     if (phase === "up") return act === "select" && state.mode === "nav" ? selectUp() : true;
     // 3. global
     if (act === "menu") { openMenu(false); return true; }
-    if (act === "search") { openMenu(true); return true; }
+    if (act === "search") { openMenu(false); return true; }
     if (act === "toggle_cursor") { setMode(state.mode === "cursor" ? "nav" : "cursor"); return true; }
     // 4. cursor mode
     if (state.mode === "cursor") {
@@ -687,7 +695,7 @@
   }
   function backAction() {
     const a = deepActive();
-    if (state.editing || (a && Keys.describe(a).kind === "text")) {
+    if (state.editing) {
       state.editing = false;
       a?.blur?.();
       state.current = a;
@@ -706,6 +714,7 @@
     // browser when it's the last one).
     if (history.length > 1) history.back();
     else send({ t: "browser:back-out" });
+    return true;
   }
 
   // ------------------------------------------------------------------ keyboard wiring
@@ -726,7 +735,7 @@
     const owned = (osk && TOP) || (oskRemote && !TOP) || layers.length;
     const route = owned || state.mode === "cursor" ? "overlay" : Keys.route(act, info, { editing: state.editing, passthrough: passthrough(), fullscreenMedia: fullscreenMedia() });
     if (route !== "overlay") return;
-    if (act === "back" && !owned && state.mode === "nav" && !(state.editing || info.kind === "text")) return; // page first
+    if (act === "back" && !owned && state.mode === "nav" && !state.editing) return; // page first
     if (doAction(act, "down", e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); }
   }
   function onKeyUp(e) {
@@ -743,7 +752,7 @@
     if (!e.isTrusted || Keys.action(e) !== "back" || e.defaultPrevented) return;
     if (osk || oskRemote || layers.length || state.mode === "cursor" || passthrough()) return;
     if (fullscreenMedia()) return;
-    pageBack();
+    if (pageBack()) e.preventDefault();
   }
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);

@@ -13,7 +13,7 @@ Nothing about Chromium is cut down: tabs, downloads, sign-ins and extensions all
 | `extension/background.js` | Download sorting, install prompts, tabs/zoom/window commands, OSK relay, phone keyboard socket |
 | `extension/newtab/` | TV new-tab page: clock, search, "Watch" tiles, frequently visited |
 | `native-host/faction-browser-host` | Native messaging host `org.faction.browser` → D-Bus `org.faction.Packages` / `org.faction.Shell` |
-| `bin/faction-browser` | Launcher (`faction-browser [URL]`, `faction-browser --app URL` for web apps). Always `--kiosk` (no Chromium toolbar); with no URL it opens the F4CTi0N start page |
+| `bin/faction-browser` | Launcher (`faction-browser [URL]`, `faction-browser --app URL` for web apps). Starts in fullscreen with access to the native toolbar |
 | `bin/faction-browser-chrome-setup` | Optional Google Chrome Flatpak for Widevine DRM sites |
 | `policies/faction.json` | Chromium managed policy (no download prompt, Downloads folder, autoplay) |
 | `install.sh` | Puts all of the above into an image root |
@@ -80,6 +80,26 @@ The remote drives it the way YouTube on a TV is driven: arrows, OK, Back (= Esca
 Profiles: each F4CTi0N profile is a Linux user, so the launcher uses the default `~/.config/chromium` and never a
 shared `--user-data-dir`. Guest runs in normal mode because its home is wiped at sign-out
 and incognito would switch the overlay off. `FACTION_BROWSER_INCOGNITO=1` forces incognito.
+
+## Streaming and TV browser controls
+
+- For protected video, install **Google Chrome** from the Faction Store, select it in
+  **Settings → Browser**, then close and reopen Browser. Check `chrome://components`
+  for Widevine Content Decryption Module and `chrome://media-internals` for the failed
+  playback session. Paramount+ error 3304 alone does not identify the failing component.
+- Press **Menu** (Start on a generic gamepad) to turn on the native pointer in the
+  gamescope TV session. Move with arrows, a stick or the Siri touchpad and press **OK**
+  to click, including on browser permission prompts. With the pointer on, **Search**
+  switches between fullscreen and the native toolbar. **Back** returns to directional
+  navigation.
+- In directional mode, **Search** opens the browser controls when the overlay is loaded.
+  Choose **Add to Apps** on a web page to save a Faction shortcut. If a site exposes a
+  PWA install action, it is available through the native browser toolbar. A Faction
+  shortcut uses the browser engine selected in Settings and keeps the website’s
+  usual browser identity and permissions.
+- The paired phone remote shows **Address**, **Toolbar** and **Next control** while
+  Browser is in front. Address focuses the browser’s native address field and opens
+  the phone keyboard.
 
 ## Tests
 

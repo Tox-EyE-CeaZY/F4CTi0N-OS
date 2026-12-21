@@ -22,7 +22,7 @@ def test_router_sends_only_changes():
 
 def test_browser_uses_directional_input_and_pluto_keeps_touch_pointer():
     from faction.games.padroute import wants_touch_pointer
-    assert wanted("builtin:browser", False) == "dpad"
+    assert wanted("builtin:browser", False) == "browser"
     assert not wants_touch_pointer("builtin:browser", False)
     assert wants_touch_pointer("builtin:pluto-web", False)
     assert not wants_touch_pointer("builtin:browser", True)     # a menu over it navigates by arrows

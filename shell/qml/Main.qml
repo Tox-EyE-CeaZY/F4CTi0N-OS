@@ -265,7 +265,7 @@ Window {
             case "pairing": pairing.reason = "user"; pairing.show(); break
             case "quick": quick.show(); break
             case "livetv": liveGuide.show(); break
-            case "store": storePage.show(); break
+            case "store": storePage.openSearch(arg || ""); break
             case "settings": if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory(arg || "network") } break
             case "addProfile": wizardOverlay.start("add"); break
             case "editProfile": wizardOverlay.start("edit"); break

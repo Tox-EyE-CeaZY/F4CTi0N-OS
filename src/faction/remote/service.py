@@ -99,6 +99,10 @@ def _dbus_interface(ctl: RemoteController):
             return ctl.store.forget(client_id)
 
         @method()
+        def SetBrowserActive(self, active: 'b'):
+            _spawn(ctl.hub.set_browser_active(active))
+
+        @method()
         def SetOSK(self, open_: 'b', value: 's', hint: 's', mode: 's'):
             """Shell/greeter/browser: a TV keyboard opened/changed/closed. mode: text|search|url|
             email|number|password|pin (secret modes never echo the value to phones)."""

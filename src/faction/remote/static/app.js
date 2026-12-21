@@ -38,6 +38,7 @@
     ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onMessage(m, !!key); };
     ws.onclose = (e) => {
       $("dot").classList.remove("on");
+      $("browserActions").hidden = true;
       if (e.code === 4401) return;            // handled in onMessage
       $("tvname").textContent = "Reconnecting…";
       setTimeout(connect, Math.min(8000, 500 * 2 ** retry++));
@@ -50,6 +51,7 @@
       case "hello":
         paired = true; overlay(null);
         $("tvname").textContent = m.tv; $("dot").classList.add("on"); break;
+      case "browser": $("browserActions").hidden = !m.active; break;
       case "osk": onOsk(m); break;
       case "profiles": onProfiles(m); break;
       case "switch_profile":
@@ -84,6 +86,12 @@
   function showKb(show) { $("kbPanel").hidden = !show; if (show) setTimeout(() => kb.focus(), 0); }
   $("kbBtn").addEventListener("click", () => { manualKb = $("kbPanel").hidden; showKb(manualKb); });
   $("oskTap").addEventListener("click", () => showKb(true));
+  $("browserAddress").addEventListener("click", () => {
+    send({ t: "key", k: "BrowserAddress" });
+    kb.value = ""; prev = "";
+    manualKb = true;
+    showKb(true);
+  });
 
   const MODES = {   // TV field kind -> phone keyboard
     text: ["text", "text"], search: ["search", "search"], url: ["url", "url"], email: ["email", "email"],

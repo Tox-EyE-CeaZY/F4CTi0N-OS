@@ -54,6 +54,8 @@ def command_for(e: dict) -> tuple[list[str], str | None]:
     if t == "web":
         entry = e["entry"]
         url = entry if entry.startswith(("https://", "http://")) else Path(app_dir, entry).as_uri()
+        if e.get("kind") == "website" and system.runner.which("faction-browser"):
+            return ["faction-browser", "--app", url], None
         # Profile = Linux user, so the default Chromium profile (~/.config/chromium) keeps each
         # profile's sign-ins separate (docs/USERS.md §6). Never pass a shared --user-data-dir.
         cmd = [browser(), f"--app={url}", "--start-fullscreen",
