@@ -4,6 +4,8 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
+- improved: The App Store uses four centered app cards per row, with centered tabs and search.
 - fixed: Prevented a browser overlay update loop that could leave the page unresponsive.
 - improved: Browser, Jellyfin and YouTube settings now live under Settings → Apps.
 - new: In Browser, Menu switches the remote to a native pointer for site permission prompts. Search toggles the toolbar in pointer mode. Back returns to directional navigation.
