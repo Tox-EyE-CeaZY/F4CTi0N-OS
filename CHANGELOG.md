@@ -9,6 +9,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 - fixed: After leaving Steam, the remote moves around Faction again. Steam's own menu was quietly keeping the remote.
 - fixed: Closing Steam from the open-apps list asks Steam to shut down and, if it freezes on "Shutting down Steam", finishes the job. Faction also clears a Steam that froze while exiting by itself.
 - new: Hold Power for 3 seconds to restart. It works even if everything else has frozen; keep holding (or press it again) to force it. A tap still puts the TV to sleep.
+- fixed: The Apple TV (Siri) Remote now works: buttons, swipes, and its touch surface as a pointer in the browser.
 - fixed: Coming back from Desktop mode no longer leaves the remote dead, the screen flashing or the controller dropping. Leaving the desktop now closes everything it started (like Steam) before TV mode opens.
 - new: In Desktop mode, the remote's Input button and holding Home open a menu: Back to F4CTi0N, Steam Big Picture, or stay on the desktop.
 - new: Use your own picture as your profile avatar. Pictures in Downloads and Pictures show up after the built-in avatars in Pick your look.

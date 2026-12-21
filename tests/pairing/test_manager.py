@@ -178,3 +178,16 @@ def test_adapter_powered_on_when_idle():
         await asyncio.sleep(0)
         assert bt.powered == [False]
     run(go())
+
+
+def test_bridged_remote_counts_as_input():
+    # The Siri Remote has no evdev node; inputd reports it and paird must not nag for a remote.
+    async def go():
+        bt, clk, mgr, ev = setup()
+        mgr.bridged_inputs = 1
+        for _ in range(5):
+            clk.t += 2
+            mgr.update_inputs(0)
+        await asyncio.sleep(0)
+        assert mgr.state == m.IDLE
+    run(go())

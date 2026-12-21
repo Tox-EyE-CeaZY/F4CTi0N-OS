@@ -36,6 +36,13 @@ if grep -rqsE '^[[:space:]]*blacklist[[:space:]]+brcmfmac\b' /usr/lib/modprobe.d
   echo "ERROR: brcmfmac is still blacklisted" >&2; exit 1
 fi
 
+# Bluetooth LE privacy off: a gen-1 Siri Remote can't reconnect to a host that connects from a
+# rotating private address (every wake ends in HCI 0x3E). BlueZ's default is off; enforce it in
+# case the base image turned it on.
+if [ -f /etc/bluetooth/main.conf ] && grep -qE '^[[:space:]]*Privacy[[:space:]]*=' /etc/bluetooth/main.conf; then
+  sed -i -E 's/^[[:space:]]*Privacy[[:space:]]*=.*/Privacy = off/' /etc/bluetooth/main.conf
+fi
+
 # Silent boot
 mkdir -p /usr/lib/bootc/kargs.d
 cat > /usr/lib/bootc/kargs.d/10-faction.toml <<'K'

@@ -1,22 +1,31 @@
-"""Apple TV (Siri) Remote, 1st gen (2015, glass touch surface), over Bluetooth LE.
+"""Apple TV (Siri) Remote, 1st gen (2015 A1513 / A1962, glass touch surface), over Bluetooth LE.
 
-The remote speaks HID-over-GATT but sends nothing until the host writes 0xAF to the HID Control
-Point and enables notifications on its input report. Linux has no driver for that, so inputd does
-it in userspace and feeds a virtual device into InputCore (profile apple-siri-remote.json).
+BlueZ's HID-over-GATT plugin pairs the remote and turns it into a uhid device, but its report map
+is vendor-defined only, so the kernel makes a /dev/hidrawN and no input device: out of the box the
+remote does nothing. It also sends nothing until feature report 0xF0 is set to 0xAF, again on every
+connect. inputd does both through hidraw and feeds a virtual device into InputCore (profile
+apple-siri-remote.json). This replaces an earlier GATT-over-D-Bus bridge that could never work:
+BlueZ hides the HID service from D-Bus clients once its HoG plugin has claimed it.
 
-Protocol facts from the public write-up at github.com/Yanndroid/SiriRemote-Linux (README):
-  report byte 0   finger count (touch reports)       byte 1  button bitmask
-  touch report    len >= 13 and byte 2 == 50; x = b6 + 255*(b7 & 7); y = signed(b8), bottom->top
-  buttons         0x01 TV/home · 0x02 vol+ · 0x04 vol- · 0x08 play/pause · 0x10 Siri
-                  0x20 Menu · 0x80 touch surface click
-Gen 2/3 (2021+, clickpad) remotes use a different layout and are not decoded here; their
-standard HID buttons still work through evdev + the same profile, and learn mode covers the rest.
+Protocol (docs/PROTOCOL.md of github.com/a-funk/open-appleremote, measured on an A1962 with
+BlueZ 5.72), all in input report 0xFC:
+  byte 1  kind: 0x00 buttons only (3 bytes), 0x01/0x02 touch with 1/2 fingers (14/21 bytes),
+          0x10 Siri audio, 0xE0 unlock reply
+  byte 2  buttons down right now, in every report:
+          0x01 TV/home · 0x02 vol+ · 0x04 vol- · 0x08 play/pause · 0x10 Siri · 0x20 Menu · 0x80 click
+  touch   finger records of 7 bytes from byte 7: X = b0 | (b1 & 0x0F) << 8, Y = b1 >> 4 | b2 << 4,
+          both signed 12-bit, +Y up; record byte 6 bits 0-2 = state, finger down in states 3..6.
+Gen 2/3 (2021+, aluminium clickpad) remotes use other report ids and are not decoded here.
 """
 from __future__ import annotations
 
 import asyncio
+import errno
+import fcntl
 import logging
+import os
 import re
+from pathlib import Path
 
 from .events import AbsRange, DeviceInfo, Ev
 
@@ -24,172 +33,209 @@ log = logging.getLogger(__name__)
 
 BUTTONS = {0x01: "KEY_HOMEPAGE", 0x02: "KEY_VOLUMEUP", 0x04: "KEY_VOLUMEDOWN",
            0x08: "KEY_PLAYPAUSE", 0x10: "KEY_VOICECOMMAND", 0x20: "KEY_MENU", 0x80: "KEY_SELECT"}
-TOUCH_MARK = 50
-X_RANGE = AbsRange(0, 255 * 8)
-Y_RANGE = AbsRange(-40, 70)          # after flipping so that +y = down, like a screen
-NAME_RE = re.compile(r"(Siri Remote|Apple TV Remote|^Remote$)", re.I)
+REPORT_ID = 0xFC
+UNLOCK = bytes([0xF0, 0xAF])           # feature report 0xF0 := 0xAF
+KIND_BUTTONS, KIND_TOUCH1, KIND_TOUCH2 = 0x00, 0x01, 0x02
+DOWN_STATES = range(3, 7)
+# Measured span: X -1818..-182, Y -1074..612 (+up). Y is flipped so that +y = down, like a screen.
+X_RANGE = AbsRange(-1850, -150)
+Y_RANGE = AbsRange(-650, 1100)
 
-UUID_CONTROL_POINT = "00002a4c-0000-1000-8000-00805f9b34fb"
-UUID_REPORT = "00002a4d-0000-1000-8000-00805f9b34fb"
-UUID_BATTERY = "00002a19-0000-1000-8000-00805f9b34fb"
-MAGIC = b"\xaf"
+APPLE_BT = 0x004C                      # Apple's Bluetooth SIG company id (HID vendor over BLE)
+GEN1_PRODUCTS = {0x0266, 0x026D}
+NAME_RE = re.compile(r"(Siri Remote|Apple TV Remote)", re.I)
+SYS_HIDRAW = Path("/sys/class/hidraw")
+DEV = Path("/dev")
+RESCAN_S = 2.0
 
 
-def device_info(address: str) -> DeviceInfo:
+def device_info(address: str, product: int = 0x026D) -> DeviceInfo:
     return DeviceInfo(
-        path=f"virtual:siri:{address}", name="Apple TV Remote (Siri)", vendor=0x05AC, product=0x0266,
-        bus="bt", uniq=address.lower(),
+        path=f"virtual:siri:{address}", name="Apple TV Remote (Siri)", vendor=APPLE_BT,
+        product=product, bus="bt", uniq=address.lower(),
         keys=frozenset(set(BUTTONS.values()) | {"BTN_TOUCH"}),
         abs={"ABS_X": X_RANGE, "ABS_Y": Y_RANGE},
     )
 
 
+def _s12(v: int) -> int:
+    return v - 4096 if v & 0x800 else v
+
+
+def finger(rec: bytes) -> tuple[int, int, int]:
+    """7-byte finger record -> (x, y with +y down, state)."""
+    x = _s12(rec[0] | (rec[1] & 0x0F) << 8)
+    y = _s12(rec[1] >> 4 | rec[2] << 4)
+    return x, -y, rec[6] & 0x07
+
+
 class SiriDecoder:
-    """Bytes from the input report characteristic -> evdev-style events."""
+    """hidraw input reports (report id 0xFC first) -> evdev-style events."""
 
     def __init__(self):
         self.buttons = 0
         self.touching = False
 
     def feed(self, data: bytes) -> list[Ev]:
-        if len(data) < 2:
+        if len(data) < 3 or data[0] != REPORT_ID:
             return []
         out: list[Ev] = []
-        b = data[1]
+        b = data[2]
         changed = b ^ self.buttons
         for bit, key in BUTTONS.items():
             if changed & bit:
                 out.append(Ev("EV_KEY", key, 1 if b & bit else 0))
         self.buttons = b
-        is_touch = len(data) >= 13 and data[2] == TOUCH_MARK and data[0] > 0
-        if is_touch:
-            x = data[6] + 255 * (data[7] & 7)
-            y = data[8] - 256 if data[8] > 127 else data[8]
-            if not self.touching:
-                self.touching = True
-                out.append(Ev("EV_KEY", "BTN_TOUCH", 1))
-            out.append(Ev("EV_ABS", "ABS_X", x))
-            out.append(Ev("EV_ABS", "ABS_Y", -y))
-        elif self.touching and (len(data) < 13 or data[0] == 0):
-            self.touching = False
-            out.append(Ev("EV_KEY", "BTN_TOUCH", 0))
+        kind = data[1]
+        if kind in (KIND_TOUCH1, KIND_TOUCH2) and len(data) >= 14:
+            x, y, state = finger(data[7:14])
+            if state in DOWN_STATES:
+                if not self.touching:
+                    self.touching = True
+                    out.append(Ev("EV_KEY", "BTN_TOUCH", 1))
+                out.append(Ev("EV_ABS", "ABS_X", x))
+                out.append(Ev("EV_ABS", "ABS_Y", y))
+            elif self.touching:
+                out += self._lift()
+        elif kind == KIND_BUTTONS and self.touching:
+            out += self._lift()          # touch reports stop when the finger is gone
         if out:
             out.append(Ev("EV_SYN", "SYN_REPORT", 0))
         return out
 
+    def _lift(self) -> list[Ev]:
+        self.touching = False
+        return [Ev("EV_KEY", "BTN_TOUCH", 0)]
+
     def release_all(self) -> list[Ev]:
-        return self.feed(bytes([0, 0]))
+        out = [Ev("EV_KEY", key, 0) for bit, key in BUTTONS.items() if self.buttons & bit]
+        self.buttons = 0
+        if self.touching:
+            out += self._lift()
+        if out:
+            out.append(Ev("EV_SYN", "SYN_REPORT", 0))
+        return out
+
+
+def _hiocsfeature(length: int) -> int:
+    # _IOC(_IOC_WRITE | _IOC_READ, 'H', 0x06, len)
+    return (3 << 30) | (length << 16) | (ord("H") << 8) | 0x06
+
+
+def read_uevent(node: str, sys_hidraw: Path = SYS_HIDRAW) -> dict[str, str]:
+    try:
+        text = (sys_hidraw / node / "device" / "uevent").read_text()
+    except OSError:
+        return {}
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def match(uevent: dict[str, str]) -> int | None:
+    """Return the product id if this hidraw node is a gen-1 Siri Remote over Bluetooth."""
+    try:
+        bus, vendor, product = (int(p, 16) for p in uevent.get("HID_ID", "").split(":"))
+    except ValueError:
+        return None
+    if bus != 0x05 or vendor != APPLE_BT:
+        return None
+    if product in GEN1_PRODUCTS or NAME_RE.search(uevent.get("HID_NAME", "")):
+        return product
+    return None
 
 
 class SiriBridge:
-    """Finds connected Siri Remotes through BlueZ (system bus) and pumps them into InputCore.
+    """Finds Siri Remote hidraw nodes, unlocks them and pumps their reports into InputCore.
 
-    Hardware-untested. BlueZ's HoG plugin may claim the HID service and hide its characteristics
-    from D-Bus clients; in that case we log it and the remote's plain HID buttons (if any) still
-    arrive through evdev.
+    The node appears on every (re)connect and vanishes when the remote sleeps, so we rescan the
+    /sys/class/hidraw listing every couple of seconds (cheap) and drop a node on read error.
+    Needs read/write on the node: 70-faction.rules gives group `input` access to Apple BT hidraw.
     """
 
-    def __init__(self, core, kick):
+    def __init__(self, core, kick, sys_hidraw: Path = SYS_HIDRAW, dev: Path = DEV):
         self.core, self.kick = core, kick
-        self.active: dict[str, tuple[str, SiriDecoder]] = {}   # device obj path -> (dev id, decoder)
-        self.bus = None
+        self.sys_hidraw, self.dev = sys_hidraw, dev
+        self.active: dict[str, tuple[int, str, SiriDecoder]] = {}   # node -> (fd, dev id, decoder)
+        self._warned: set[str] = set()
 
     async def run(self) -> None:
-        try:
-            from dbus_fast import BusType, Message
-            from dbus_fast.aio import MessageBus
-        except ImportError:
-            log.info("dbus-fast missing: Siri Remote bridge disabled")
-            return
-        try:
-            self.bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
-        except Exception as e:      # no system bus in tests/containers
-            log.info("no system bus for Siri bridge: %s", e)
-            return
-        self.bus.add_message_handler(self._on_message)
-        for rule in ("type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties'",
-                     "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager'"):
-            await self.bus.call(Message(destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
-                                        interface="org.freedesktop.DBus", member="AddMatch",
-                                        signature="s", body=[rule]))
-        await self.rescan()
-        await asyncio.Event().wait()
+        while True:
+            try:
+                self.rescan()
+            except Exception:
+                log.exception("Siri Remote rescan failed")
+            await asyncio.sleep(RESCAN_S)
 
-    async def _objects(self) -> dict:
-        from dbus_fast import Message
-        reply = await self.bus.call(Message(destination="org.bluez", path="/",
-                                            interface="org.freedesktop.DBus.ObjectManager",
-                                            member="GetManagedObjects"))
-        return reply.body[0] if reply and reply.body else {}
-
-    async def rescan(self) -> None:
+    def rescan(self) -> None:
         try:
-            objs = await self._objects()
-        except Exception as e:
-            log.debug("bluez unavailable: %s", e)
+            nodes = {p.name for p in self.sys_hidraw.iterdir()}
+        except OSError:
             return
-        for path, ifaces in objs.items():
-            d = ifaces.get("org.bluez.Device1")
-            if not d:
-                continue
-            name = _v(d.get("Name")) or _v(d.get("Alias")) or ""
-            if _v(d.get("Connected")) and NAME_RE.search(name) and path not in self.active:
-                await self._attach(path, _v(d.get("Address")) or path, objs)
+        for node in list(self.active):
+            if node not in nodes:
+                self._detach(node)
+        for node in sorted(nodes - self.active.keys()):
+            ue = read_uevent(node, self.sys_hidraw)
+            product = match(ue)
+            if product is not None:
+                self._attach(node, ue.get("HID_UNIQ") or node, product)
 
-    async def _attach(self, dev_path: str, address: str, objs: dict) -> None:
-        from dbus_fast import Message, Variant
-        chars = {p: i["org.bluez.GattCharacteristic1"] for p, i in objs.items()
-                 if p.startswith(dev_path + "/") and "org.bluez.GattCharacteristic1" in i}
-        cp = [p for p, c in chars.items() if _v(c.get("UUID")) == UUID_CONTROL_POINT]
-        reports = [p for p, c in chars.items()
-                   if _v(c.get("UUID")) == UUID_REPORT and "notify" in (_v(c.get("Flags")) or [])]
-        if not cp or not reports:
-            log.warning("Siri Remote %s: HID characteristics hidden by BlueZ (hog plugin); "
-                        "touch surface unavailable, buttons via evdev only", address)
+    def _attach(self, node: str, address: str, product: int) -> None:
+        path = self.dev / node
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError as e:
+            if node not in self._warned:
+                self._warned.add(node)
+                log.warning("Siri Remote %s: cannot open %s: %s", address, path, e)
             return
-        dev = self.core.add_device(device_info(address))
+        try:
+            fcntl.ioctl(fd, _hiocsfeature(len(UNLOCK)), UNLOCK)
+        except OSError as e:
+            # Keep the node: the remote may still answer, and we retry on the next connect.
+            log.warning("Siri Remote %s: unlock failed: %s", address, e)
+        dev = self.core.add_device(device_info(address, product))
         if dev is None:
+            os.close(fd)
             return
-        dec = SiriDecoder()
-        self.active[dev_path] = (dev.id, dec)
-        for r in reports:
-            await self.bus.call(Message(destination="org.bluez", path=r,
-                                        interface="org.bluez.GattCharacteristic1", member="StartNotify"))
-        await self.bus.call(Message(destination="org.bluez", path=cp[0],
-                                    interface="org.bluez.GattCharacteristic1", member="WriteValue",
-                                    signature="aya{sv}", body=[MAGIC, {"type": Variant("s", "request")}]))
-        for p, c in chars.items():
-            if _v(c.get("UUID")) == UUID_BATTERY and _v(c.get("Value")):
-                self.core.set_battery(dev.id, int(_v(c["Value"])[0]))
-        log.info("Siri Remote %s attached (%d report chars)", address, len(reports))
+        self._warned.discard(node)
+        self.active[node] = (fd, dev.id, SiriDecoder())
+        asyncio.get_event_loop().add_reader(fd, self._readable, node)
+        log.info("Siri Remote %s attached on %s", address, node)
 
-    def _detach(self, dev_path: str) -> None:
-        entry = self.active.pop(dev_path, None)
-        if entry:
-            dev_id, dec = entry
-            for ev in dec.release_all():
+    def _readable(self, node: str) -> None:
+        entry = self.active.get(node)
+        if not entry:
+            return
+        fd, dev_id, dec = entry
+        while True:
+            try:
+                data = os.read(fd, 64)
+            except BlockingIOError:
+                break
+            except OSError as e:
+                if e.errno not in (errno.EIO, errno.ENODEV):
+                    log.warning("Siri Remote %s: read failed: %s", node, e)
+                self._detach(node)
+                return
+            if not data:
+                self._detach(node)
+                return
+            for ev in dec.feed(data):
                 self.core.handle(dev_id, ev)
-            self.core.remove_device(dev_id)
+        self.kick()
 
-    def _on_message(self, msg) -> None:
-        if msg.member == "PropertiesChanged" and msg.body and msg.body[0] == "org.bluez.GattCharacteristic1":
-            value = msg.body[1].get("Value")
-            for dev_path, (dev_id, dec) in self.active.items():
-                if msg.path.startswith(dev_path + "/") and value is not None:
-                    for ev in dec.feed(bytes(_v(value))):
-                        self.core.handle(dev_id, ev)
-                    self.kick()
-        elif msg.member == "PropertiesChanged" and msg.body and msg.body[0] == "org.bluez.Device1":
-            conn = msg.body[1].get("Connected")
-            if conn is not None and not _v(conn):
-                self._detach(msg.path)
-            elif conn is not None:
-                asyncio.ensure_future(self.rescan())
-        elif msg.member == "InterfacesAdded":
-            asyncio.ensure_future(self.rescan())
-        elif msg.member == "InterfacesRemoved" and msg.body:
-            self._detach(msg.body[0])
-
-
-def _v(x):
-    return getattr(x, "value", x)
+    def _detach(self, node: str) -> None:
+        entry = self.active.pop(node, None)
+        if not entry:
+            return
+        fd, dev_id, dec = entry
+        try:
+            asyncio.get_event_loop().remove_reader(fd)
+        except Exception:
+            pass
+        os.close(fd)
+        for ev in dec.release_all():
+            self.core.handle(dev_id, ev)
+        self.core.remove_device(dev_id)
+        self.kick()
+        log.info("Siri Remote on %s detached (asleep or gone)", node)
