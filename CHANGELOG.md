@@ -4,6 +4,19 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: In Updates, press Right from Check now to reach Restart to update. Down skips to Update apps.
+- new: Double-tap Home to see the last captured view of each open app. Artwork appears when a preview is unavailable.
+- fixed: Chromium starts from a local TV page even if the extension has not loaded. On supported connection errors, press OK to reload.
+- improved: Select a failed Store install to read the error at your own pace and retry. Downloads no longer show a fixed 15%.
+- fixed: Kodi and other Store apps can recover missing Apps entries without downloading again. Faction checks for installed icons when refreshing Apps.
+- improved: Apps fits five tiles per row. Search has a wider field and larger results, with short rows centered on both screens.
+- new: Search apps, games, local media and Jellyfin together from the Search tab or your remote’s Search button.
+- improved: Home explains when you’re offline, have no pins or need to retry loading apps.
+- fixed: Updates shows when a check failed or system status is unavailable.
+- improved: Wide app icons keep their proportions. Cards remain visible with software rendering.
+- new: Turn off built-in YouTube hardware acceleration in Display & Sound if you see a gray screen.
+- improved: Controller and touchpad routing now follow the same foreground app when switching windows.
+- fixed: The YouTube logo now has its original wide shape on app tiles.
 - improved: Apple TV remote touch surface: short swipes move one step, click or tap the top, bottom, left or right edge for that arrow, and in the browser it turns into a trackpad with tap to click.
 - fixed: Pluto TV no longer shows a second volume bar (mpv's own "Volume: 110%" text and bar) next to Faction's when you change the volume.
 - new: Double-tap Home to see what's open, like Apple TV. Pick one to jump back to it, or press Down to close it. Also in the quick menu as "Open apps".

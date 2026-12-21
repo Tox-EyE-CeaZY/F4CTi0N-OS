@@ -5,10 +5,10 @@ FocusScope {
     anchors.fill: parent
     property bool revealed: true
     readonly property var tabs: [{id: "home", label: "Home"}, {id: "apps", label: "Apps"}, {id: "media", label: "Media"}]
-                                .concat(Shell.lite ? [] : [{id: "games", label: "Games"}]).concat([{id: "settings", label: "Settings"}])
+                                .concat(Shell.lite ? [] : [{id: "games", label: "Games"}]).concat([{id: "search", label: "Search"}, {id: "settings", label: "Settings"}])
     property int tab: 0
     readonly property string page: tabs[tab].id
-    readonly property var pageItem: ({home: home, apps: apps, media: media, games: games, settings: settings})[page]
+    readonly property var pageItem: ({home: home, apps: apps, media: media, games: games, search: finder, settings: settings})[page]
 
     function goTab(id, focusContent) {
         for (var i = 0; i < tabs.length; i++) if (tabs[i].id === id) tab = i
@@ -31,7 +31,7 @@ FocusScope {
     TopBar {
         id: topBar
         y: mv.revealed ? 36 : -140
-        Behavior on y { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+        Behavior on y { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
         tabs: mv.tabs
         currentIndex: mv.tab
         logoVisible: true
@@ -47,12 +47,13 @@ FocusScope {
         id: pages
         anchors.fill: parent
         opacity: mv.revealed ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 400 } }
-        transform: Translate { y: mv.revealed ? 0 : 60; Behavior on y { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } } }
+        Behavior on opacity { NumberAnimation { duration: Theme.slow } }
+        transform: Translate { y: mv.revealed ? 0 : 60; Behavior on y { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } } }
         HomePage { id: home; anchors.fill: parent; visible: mv.page === "home"; onUpOut: topBar.focusTabs(); onMenuFor: (it) => mv.menuFor(it) }
         AppsPage { id: apps; anchors.fill: parent; visible: mv.page === "apps"; onUpOut: topBar.focusTabs(); onMenuFor: (it) => mv.menuFor(it) }
         MediaPage { id: media; anchors.fill: parent; visible: mv.page === "media"; onUpOut: topBar.focusTabs() }
         GamesPage { id: games; anchors.fill: parent; visible: mv.page === "games"; onUpOut: topBar.focusTabs(); onMenuFor: (it) => mv.menuFor(it) }
+        SearchPage { id: finder; anchors.fill: parent; visible: mv.page === "search"; onUpOut: topBar.focusTabs(); onMenuFor: (it) => mv.menuFor(it) }
         SettingsPage { id: settings; anchors.fill: parent; visible: mv.page === "settings"; onUpOut: topBar.focusTabs() }
     }
 

@@ -29,3 +29,9 @@ h2 { margin: 0 0 .6em; font-size: .85em; font-weight: 600; letter-spacing: .08em
 .tile .s { font-size: .7em; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .fav { position: absolute; top: .8em; left: 1em; width: 1.6em; height: 1.6em; border-radius: .4em; }
 .hint { opacity: .45; font-size: .75em; text-align: center; }
+
+header, .tiles { justify-content: center; }
+.tiles { grid-template-columns: repeat(auto-fit, minmax(10.5em, 1fr)); }
+#q, h2 { text-align: center; }
+#reload { align-self: center; border: 0; border-radius: 2em; background: white; color: #101524;
+  padding: .8em 3em; font: inherit; outline: .15em solid var(--accent); outline-offset: .2em; }

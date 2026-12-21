@@ -6,8 +6,9 @@ Image {
     property int size: 40
     property bool dark: false          // draw dark (on white focused surfaces)
     source: name ? Theme.icon(name) : ""
-    sourceSize: Qt.size(size * 2, size * 2)
-    width: size; height: size
+    sourceSize: Qt.size(width * 2, height * 2)
+    width: name === "youtube" ? size * 28 / 20 : size
+    height: size
     smooth: true
     layer.enabled: dark
     layer.effect: MultiEffect { brightness: -1.0 }

@@ -6,6 +6,8 @@ FocusScope {
     id: c
     property var item: ({})
     property string style: "app"            // app | wide | poster | square
+    property string badgeText: item && item.running ? "RUNNING" : ""
+    property bool centerCaption: false
     property bool showTitle: style !== "app"
     signal activated(var item)
     signal menuRequested(var item)
@@ -16,6 +18,7 @@ FocusScope {
                                : Qt.size(320, 180)
     width: dims.width
     height: dims.height + (showTitle ? 84 : 0)
+    readonly property bool effects: !Theme.lite && GraphicsInfo.api !== GraphicsInfo.Software
     readonly property bool focused: activeFocus
     z: focused ? 10 : 0
 
@@ -39,13 +42,13 @@ FocusScope {
         Rectangle {
             id: glowSrc
             anchors.fill: parent; anchors.margins: -4
-            radius: Theme.radius + 4
+            radius: GraphicsInfo.api === GraphicsInfo.Software ? 0 : Theme.radius + 4
             color: "transparent"
             border.width: 4
             border.color: "white"
             opacity: c.focused ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-            layer.enabled: !Theme.lite && c.focused
+            layer.enabled: c.effects && c.focused
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: Theme.accent
@@ -63,14 +66,15 @@ FocusScope {
             radius: Theme.radius
             color: "black"
             opacity: c.focused ? 0.45 : 0.25
-            visible: !Theme.lite
-            layer.enabled: !Theme.lite
+            visible: c.effects
+            layer.enabled: visible
             layer.effect: MultiEffect { blurEnabled: true; blur: 1; blurMax: 32 }
         }
         ArtFrame {
             id: frame
             anchors.fill: parent
             source: c.art()
+            iconSource: !!c.item && !!source && source === c.item.icon
             color: (c.item && c.item.color) ? c.item.color : "#3b4570"
             label: (c.item && (c.item.name || c.item.title)) || ""
             glyph: (c.item && c.item.icon && !c.isPath(c.item.icon)) ? c.item.icon : ""
@@ -129,7 +133,7 @@ FocusScope {
             width: badge.implicitWidth + 20; height: 34; radius: 17
             color: Qt.rgba(0, 0, 0, 0.55)
             Text { id: badge; anchors.centerIn: parent; color: "white"; font.family: Theme.font; font.pixelSize: 20; font.weight: Font.DemiBold
-                   text: c.item && c.item.running ? "RUNNING" : "" }
+                   text: c.badgeText }
         }
     }
     onFocusedChanged: if (focused && Theme.ambient) sweep.restart()
@@ -141,9 +145,11 @@ FocusScope {
         spacing: 2
         opacity: c.focused ? 1 : 0.0
         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-        Text { width: parent.width; text: (c.item && (c.item.title || c.item.name)) || ""; elide: Text.ElideRight
+        Text { width: parent.width; horizontalAlignment: c.centerCaption ? Text.AlignHCenter : Text.AlignLeft
+               text: (c.item && (c.item.title || c.item.name)) || ""; elide: Text.ElideRight
                color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold }
-        Text { width: parent.width; text: (c.item && c.item.subtitle) || ""; elide: Text.ElideRight; visible: text !== ""
+        Text { width: parent.width; horizontalAlignment: c.centerCaption ? Text.AlignHCenter : Text.AlignLeft
+               text: (c.item && c.item.subtitle) || ""; elide: Text.ElideRight; visible: text !== ""
                color: Theme.textDim; font.family: Theme.font; font.pixelSize: 22 }
     }
 

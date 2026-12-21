@@ -57,6 +57,7 @@ class Packages(ServiceInterface):
     def __init__(self, loop: asyncio.AbstractEventLoop):
         super().__init__("org.faction.Packages")
         self.loop = loop
+        self._store_remotes: dict[str, str] = {}
         self.pool = ThreadPoolExecutor(max_workers=1)  # one install at a time
 
     def _job(self, fn, *args) -> str:
@@ -129,10 +130,13 @@ class Packages(ServiceInterface):
         return self._job(lambda prog: {"indexes": len(catalog.refresh()["indexes"])})
 
     @method()
-    def StoreBrowse(self, query: "s") -> "s":  # noqa: N802
+    async def StoreBrowse(self, query: "s") -> "s":  # noqa: N802
         """Software center: Flathub apps. Empty query = curated list, else search. [{id,name,summary,icon,installed,...}]"""
         try:
-            return json.dumps(store.search(query))
+            apps = await asyncio.to_thread(store.search, query)
+            # Keep the origin selected by the catalog, including non-Flathub apps.
+            self._store_remotes = {a["id"]: a["remote"] for a in apps if a.get("remote")}
+            return json.dumps(apps)
         except Exception as e:  # noqa: BLE001
             log.exception("store browse failed")
             return json.dumps({"error": str(e)})
@@ -140,7 +144,8 @@ class Packages(ServiceInterface):
     @method()
     def StoreInstall(self, app_id: "s", name: "s") -> "s":  # noqa: N802
         """Install a Flatpak app for every profile; returns a job id (JobProgress/JobFinished)."""
-        return self._job(lambda prog, i, n: store.install(i, prog, n), app_id, name)
+        remote = self._store_remotes.get(app_id, "")
+        return self._job(lambda prog, i, n: store.install(i, prog, n, remote), app_id, name)
 
     @method()
     def StoreAddons(self) -> "s":  # noqa: N802

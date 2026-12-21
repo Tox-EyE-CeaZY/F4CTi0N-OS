@@ -42,8 +42,17 @@ FocusScope {
             onActivated: (it) => Shell.launch(it)
             onMenuRequested: (it) => home.menuFor(it)
         }
-        Keys.onUpPressed: (e) => { if (currentIndex === 0) home.upOut(); else decrementCurrentIndex() }
+        Keys.onUpPressed: (e) => { if (currentIndex <= 0) home.upOut(); else decrementCurrentIndex() }
     }
+
+    Timer {
+        id: loading
+        interval: 4000
+        running: home.visible && home.rows.length === 0 && !home.waited
+        onTriggered: home.waited = true
+    }
+    property bool waited: false
+    onRowsChanged: if (rows.length) waited = false
 
     // empty state (fresh install, daemons still starting)
     Glass {
@@ -52,8 +61,18 @@ FocusScope {
         width: 900; height: 200
         Column {
             anchors.centerIn: parent; spacing: 10
-            Text { text: "Getting things ready…"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.DemiBold }
-            Text { text: "Your apps, games and media will show up here."; color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.small }
+            Text { text: Apps.unavailable ? "App service unavailable" : !home.waited ? "Getting things ready…"
+                        : !Net.state.available ? "Network service unavailable"
+                        : !Net.state.connected || !Net.state.connected.internet ? "You’re offline" : "Nothing pinned yet"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h3; font.weight: Font.DemiBold }
+            Text { text: Apps.unavailable ? "Select to retry loading apps."
+                        : !home.waited ? "Your apps, games and media will show up here."
+                        : "Hold Select on an app in Apps to pin it here."; color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.small }
+        }
+    }
+    Keys.onPressed: (event) => {
+        if (!rows.length && Apps.unavailable && Theme.isSelect(event.key)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) Apps.refresh()
         }
     }
     function focusContent() { rowsView.forceActiveFocus() }

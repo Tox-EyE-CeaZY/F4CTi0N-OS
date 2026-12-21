@@ -73,8 +73,11 @@ class UpdaterInterface(ServiceInterface):
         return await self.status()
 
     async def status(self) -> str:
-        st, running = await asyncio.gather(asyncio.to_thread(upd.bootc_status),
-                                           asyncio.to_thread(timer_running))
+        try:
+            st, running = await asyncio.wait_for(asyncio.gather(
+                asyncio.to_thread(upd.bootc_status), asyncio.to_thread(timer_running)), timeout=8)
+        except (TimeoutError, OSError, subprocess.SubprocessError):
+            return json.dumps({"error": "Update status unavailable"})
         os_ = {"current": _label(st.get("booted")), "checking": self._checking or running}
         if st.get("staged"):
             os_["staged"] = _label(st["staged"])

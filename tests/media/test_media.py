@@ -61,6 +61,9 @@ def test_scan_and_query(tmp_path, drive):
     assert r.counts == {"video": 1, "audio": 1, "image": 1}
     vids = idx.query("video", "v1")
     assert vids[0]["title"] == "Big Buck Bunny"
+    assert idx.query(search="bUcK") == vids
+    assert idx.query(search="%") == []
+    assert idx.query(search="Bunny", mounts={}) == []
     assert vids[0]["path"] == str(drive / "Movies" / "Big_Buck.Bunny.mkv")
     assert len(idx.query("all")) == 3
     # unmounted volumes are hidden; remounted elsewhere -> new path

@@ -14,6 +14,8 @@ Overlay 1.0 Overlay.qml
 TopBar 1.0 TopBar.qml
 Hero 1.0 Hero.qml
 HomePage 1.0 HomePage.qml
+SearchPage 1.0 SearchPage.qml
+CenteredGrid 1.0 CenteredGrid.qml
 AppsPage 1.0 AppsPage.qml
 MediaPage 1.0 MediaPage.qml
 GamesPage 1.0 GamesPage.qml

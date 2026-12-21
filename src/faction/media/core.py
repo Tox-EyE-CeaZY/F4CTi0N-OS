@@ -184,9 +184,9 @@ class MediaCore:
             log.info("scanned %s: %s (+%d -%d) in %.1fs", vid, res.counts, res.added, res.removed, res.seconds)
             self.emit("ScanFinished", (vid, json.dumps(res.counts)))
 
-    def query(self, kind: str, volume_id: str, offset: int, limit: int) -> list[dict]:
+    def query(self, kind: str, volume_id: str, offset: int, limit: int, search: str = "") -> list[dict]:
         mounts = {v["id"]: v["mount"] for v in self.volumes.values()}
-        return self.index.query(kind or "all", volume_id, offset, limit, mounts=mounts)
+        return self.index.query(kind or "all", volume_id, offset, limit, mounts=mounts, search=search)
 
     # ---- downloads ---------------------------------------------------------
     def _download_event(self, path: Path) -> None:

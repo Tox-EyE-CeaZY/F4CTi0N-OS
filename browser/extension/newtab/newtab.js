@@ -22,7 +22,7 @@ function tile({ n, s, u, c, fav }) {
 
 document.getElementById("watch").append(...WATCH.map(tile));
 
-chrome.topSites.get((sites) => {
+globalThis.chrome?.topSites?.get((sites) => {
   const list = (sites || []).filter((x) => !WATCH.some((w) => new URL(w.u).host === new URL(x.url).host)).slice(0, 8);
   if (!list.length) return;
   document.getElementById("top").append(...list.map((x) =>
@@ -44,7 +44,8 @@ function go() {
   if (!text) return;
   const looksUrl = /^[a-z]+:\/\//i.test(text) || (/^[^\s]+\.[^\s]{2,}$/.test(text) && !text.includes(" "));
   if (looksUrl) location.href = /^[a-z]+:\/\//i.test(text) ? text : "https://" + text;
-  else chrome.search.query({ text, disposition: "CURRENT_TAB" });
+  else if (globalThis.chrome?.search) chrome.search.query({ text, disposition: "CURRENT_TAB" });
+  else location.href = "https://www.google.com/search?q=" + encodeURIComponent(text);
 }
 document.getElementById("search").addEventListener("submit", (e) => { e.preventDefault(); go(); });
 q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isTrusted) { e.preventDefault(); go(); } });

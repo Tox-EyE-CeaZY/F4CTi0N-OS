@@ -21,7 +21,7 @@ Overlay {
     function status(app) {
         if (s.sources) return app.builtin ? "Built in" : "Remove"
         if (app.installed) return app.update ? "Update available" : "Installed"
-        return "Install"
+        return Store.failures[app.id] ? "Failed · Select for details" : "Install"
     }
     function activate(app) {
         if (!app) return
@@ -30,7 +30,12 @@ Overlay {
         } else if (Store.mode === "faction" && (!app.installed || app.update)) Prompts.offerInstall("store:" + app.id, "user")
         else if (app.installed) menu.popup(app, [{id: "open", label: "Open", icon: "play"},
                                             {id: "remove", label: "Uninstall", icon: "trash", danger: true}], app.name)
-        else Store.install(app)
+        else if (Store.failures[app.id]) {
+            failure.app = app
+            failure.show()
+            details.contentY = 0
+            dismiss.forceActiveFocus()
+        } else Store.install(app)
     }
 
     Rectangle { anchors.fill: parent; color: "#070915" }
@@ -120,15 +125,16 @@ Overlay {
                     x: 20; anchors.verticalCenter: parent.verticalCenter
                     width: 104; height: 104; radius: 22; color: Qt.rgba(1, 1, 1, 0.10)
                     Image {
+                        id: appIcon
                         anchors.fill: parent; anchors.margins: 8
                         source: cell.app.icon ? "file://" + cell.app.icon : ""
                         fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize: Qt.size(128, 128)
                         visible: status === Image.Ready
                     }
                     Text {
-                        anchors.centerIn: parent; visible: !cell.app.icon
+                        anchors.centerIn: parent; visible: appIcon.status !== Image.Ready
                         text: (cell.app.name || "?").charAt(0).toUpperCase()
-                        color: Theme.text; font.family: Theme.font; font.pixelSize: 54; font.weight: Font.Bold
+                        color: cell.activeFocus ? "#070915" : Theme.text; font.family: Theme.font; font.pixelSize: 54; font.weight: Font.Bold
                     }
                 }
                 Column {
@@ -145,6 +151,7 @@ Overlay {
                         font.family: Theme.font; font.pixelSize: 21
                     }
                     Text {
+                        width: parent.width; elide: Text.ElideRight
                         text: cell.prog ? cell.prog.message + (cell.prog.percent > 0 ? "  " + cell.prog.percent + "%" : "")
                                         : s.status(cell.app)
                         color: cell.app.installed && !cell.app.update && !cell.prog ? Theme.good : (cell.activeFocus ? "#0b0f1d" : Theme.accent)
@@ -155,7 +162,19 @@ Overlay {
                     visible: !!cell.prog
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
                     height: 6; radius: 3; color: Qt.rgba(0.5, 0.5, 0.5, 0.3)
-                    Rectangle { width: parent.width * Math.max(0.04, (cell.prog ? cell.prog.percent : 0) / 100); height: parent.height; radius: 3; color: Theme.accent }
+                    Rectangle {
+                        readonly property bool pending: !!cell.prog && cell.prog.percent === 0
+                        width: parent.width * (pending ? 0.3 : (cell.prog ? cell.prog.percent / 100 : 0))
+                        height: parent.height; radius: 3; color: Theme.accent
+                        SequentialAnimation on x {
+                            running: progressFill.visible && progressFill.pending && !Theme.reduceMotion
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 0; to: progressFill.parent.width - progressFill.width; duration: 950; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 0; duration: 950; easing.type: Easing.InOutSine }
+                            onRunningChanged: if (!running) progressFill.x = 0
+                        }
+                        id: progressFill
+                    }
                 }
             }
             Keys.onPressed: (e) => {
@@ -170,6 +189,53 @@ Overlay {
         visible: Store.items.length === 0
         text: Store.loading ? "Loading apps…" : (Store.error ? Store.error : (Store.query ? "No apps found for “" + Store.query + "”" : (Store.mode === "installed" ? "Nothing installed yet. Open Discover to add apps." : "No apps to show")))
         color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.body
+    }
+
+    Overlay {
+        id: failure
+        property var app: ({})
+        Glass {
+            anchors.centerIn: parent
+            width: 1320; height: 720
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter; y: 44
+                text: "Installation failed"; color: Theme.text
+                font.family: Theme.font; font.pixelSize: Theme.h2; font.weight: Font.Bold
+            }
+            Flickable {
+                id: details
+                x: 60; y: 130; width: parent.width - 120; height: 390
+                clip: true; contentHeight: reason.height
+                function scroll(delta) {
+                    contentY = Math.max(0, Math.min(contentHeight - height, contentY + delta))
+                }
+                Text {
+                    id: reason
+                    width: details.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                    text: Store.failures[failure.app.id] || ""
+                    color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.body
+                }
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter; y: 532
+                visible: details.contentHeight > details.height
+                text: "Use Up and Down to scroll"; color: Theme.textDim; font.pixelSize: Theme.small
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter; y: 590; spacing: 28
+                TvButton {
+                    id: dismiss; text: "Close"; onClicked: failure.hide()
+                    KeyNavigation.right: retry
+                    Keys.onUpPressed: details.scroll(-260)
+                    Keys.onDownPressed: details.scroll(260)
+                }
+                TvButton {
+                    id: retry; text: "Retry"; onClicked: { failure.hide(); Store.install(failure.app) }
+                    Keys.onUpPressed: details.scroll(-260)
+                    Keys.onDownPressed: details.scroll(260)
+                }
+            }
+        }
     }
 
     ContextMenu {

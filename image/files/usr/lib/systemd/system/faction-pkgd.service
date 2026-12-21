@@ -10,6 +10,13 @@ User=faction
 Group=faction
 # Device services have no login session, so no /run/user/<uid>: give them their own.
 RuntimeDirectory=faction-pkgd
+RuntimeDirectoryMode=0700
+# Flatpak's unprivileged system helper stages downloads on disk. Keep its
+# child repositories private and writable even without a login session.
+CacheDirectory=faction-pkgd
+CacheDirectoryMode=0700
+Environment=XDG_CACHE_HOME=/var/cache/faction-pkgd
+Environment=FLATPAK_SYSTEM_CACHE_DIR=/var/cache/faction-pkgd/system
 Environment=XDG_RUNTIME_DIR=/run/faction-pkgd
 SupplementaryGroups=
 ExecStart=/usr/bin/faction-pkg serve

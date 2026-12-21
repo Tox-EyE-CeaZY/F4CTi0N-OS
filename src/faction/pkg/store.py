@@ -10,7 +10,9 @@ show up in Apps and launch through `faction-pkg run` like anything else.
 """
 from __future__ import annotations
 
+import logging
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -42,36 +44,60 @@ FEATURED: list[dict[str, str]] = [
     {"id": "com.moonlight_stream.Moonlight", "name": "Moonlight", "category": "Games", "summary": "Stream games from your PC"},
 ]
 
-_ICON_SIZES = ("128x128", "64x64", "256x256", "scalable")
+_ICON_SIZES = ("scalable", "256x256", "512x512", "128x128", "96x96", "64x64", "48x48", "32x32")
 
 
 def _flatpak_roots() -> list[Path]:
     return [Path("/var/lib/flatpak")]
 
 
-def icon_for(app_id: str) -> str:
-    """Path to the app's icon: exported once installed, else from the synced appstream data."""
+def icon_for(app_id: str, remote: str = REMOTE) -> str:
+    """Prefer exported artwork, then deployed files and local AppStream caches."""
+    if not APP_ID_RE.fullmatch(app_id or ""):
+        return ""
+    if not REMOTE_RE.fullmatch(remote or ""):
+        remote = REMOTE
     for root in _flatpak_roots():
-        for size in _ICON_SIZES:
-            ext = "svg" if size == "scalable" else "png"
-            p = root / "exports/share/icons/hicolor" / size / "apps" / f"{app_id}.{ext}"
-            if p.is_file():
-                return str(p)
-        base = root / "appstream" / REMOTE
+        active = root / "app" / app_id / "current/active"
+        for prefix in (root / "exports", active / "export", active / "files"):
+            icons = prefix / "share/icons/hicolor"
+            for size in _ICON_SIZES:
+                ext = "svg" if size == "scalable" else "png"
+                path = icons / size / "apps" / f"{app_id}.{ext}"
+                if path.is_file():
+                    return str(path)
         try:
-            for arch in sorted(base.iterdir()):
-                for size in _ICON_SIZES[:3]:
-                    p = arch / "active/icons" / size / f"{app_id}.png"
-                    if p.is_file():
-                        return str(p)
+            for arch in sorted((root / "appstream" / remote).iterdir()):
+                for size in _ICON_SIZES[1:]:
+                    path = arch / "active/icons" / size / f"{app_id}.png"
+                    if path.is_file():
+                        return str(path)
         except OSError:
             pass
     return ""
 
 
+def _flatpak_error(context, result):
+    # Preserve whole diagnostic lines. The end of stderr alone can start
+    # halfway through a warning and omit the actual reason.
+    output = (result.stderr or result.stdout or "").strip()
+    logging.getLogger(__name__).error("%s: %s", context, output)
+    lines = list(dict.fromkeys(line.strip() for line in output.splitlines() if line.strip()))
+    errors = [line for line in lines if line.lower().startswith("error:")]
+    detail = "\n".join(errors + [line for line in lines if line not in errors])
+    if len(detail) > 8192:
+        detail = detail[:4096] + "\n…\n" + detail[-4096:]
+    return installer.InstallError(f"{context}: {detail or 'Flatpak did not deploy the app'}")
+
+
 def ensure_remote() -> None:
-    system.runner.run(["flatpak", "remote-add", system.FLATPAK_SCOPE, "--if-not-exists", REMOTE, REMOTE_URL],
-                      timeout=120)
+    # Existing remotes don't need a network request for the .flatpakrepo file.
+    if any(r["name"] == REMOTE for r in _configured_remotes()):
+        return
+    r = system.runner.run(["flatpak", "remote-add", system.FLATPAK_SCOPE, "--if-not-exists",
+                           "--from", REMOTE, REMOTE_URL], timeout=120)
+    if r.returncode:
+        raise _flatpak_error("Couldn't set up Flathub", r)
 
 
 def _parse_remote_ls(out: str) -> list[dict[str, str]]:
@@ -86,14 +112,18 @@ def _parse_remote_ls(out: str) -> list[dict[str, str]]:
     return apps
 
 
-def flatpak_remotes() -> list[dict[str, str]]:
+def _configured_remotes() -> list[dict[str, str]]:
     r = system.runner.run(["flatpak", "remotes", system.FLATPAK_SCOPE, "--columns=name,url"], timeout=60)
     out = []
     for line in (r.stdout.splitlines() if r.returncode == 0 else []):
         cols = line.split("\t")
         if cols and REMOTE_RE.match(cols[0].strip()):
             out.append({"name": cols[0].strip(), "url": cols[1].strip() if len(cols) > 1 else ""})
-    return out or [{"name": REMOTE, "url": REMOTE_URL}]
+    return out
+
+
+def flatpak_remotes() -> list[dict[str, str]]:
+    return _configured_remotes() or [{"name": REMOTE, "url": REMOTE_URL}]
 
 
 def remote_apps() -> list[dict[str, str]]:
@@ -108,12 +138,13 @@ def remote_apps() -> list[dict[str, str]]:
 
 
 def _installed_ids() -> set[str]:
-    ids = {i for i, e in registry.load().items() if e.get("type") == "flatpak"}
-    return ids | system.flatpak_apps()
+    # Only offer Open when faction-pkg run can resolve the app. Install can
+    # repair a missing registry entry without downloading the app again.
+    return system.flatpak_apps().intersection(registry.load())
 
 
 def _decorate(a: dict[str, str], installed: set[str]) -> dict[str, Any]:
-    return {**a, "icon": icon_for(a["id"]), "installed": a["id"] in installed}
+    return {**a, "icon": icon_for(a["id"], a.get("remote", REMOTE)), "installed": a["id"] in installed}
 
 
 def featured(apps: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
@@ -127,7 +158,7 @@ def featured(apps: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
             if a is None:
                 continue  # not on Flathub for this arch
         out.append(_decorate({**f, **({"name": a["name"], "summary": a["summary"] or f["summary"],
-                                      "version": a.get("version", "")} if a else {})}, installed))
+                                      "version": a.get("version", ""), "remote": a.get("remote", REMOTE)} if a else {})}, installed))
     return out
 
 
@@ -160,29 +191,40 @@ def search(query: str, apps: list[dict[str, str]] | None = None) -> list[dict[st
 def install(app_id: str, progress=None, name: str = "", remote: str = "") -> dict[str, Any]:
     """Install a Flathub app system-wide and register it so it appears in Apps."""
     progress = progress or (lambda p, m: None)
-    if not APP_ID_RE.match(app_id or ""):
+    if not APP_ID_RE.fullmatch(app_id or ""):
         raise installer.InstallError("not a valid app id")
     ok, why = system.flatpak_available()
     if not ok:
         raise installer.InstallError(why)
     meta = next((f for f in FEATURED if f["id"] == app_id), None)
     name = name or (meta["name"] if meta else app_id.rsplit(".", 1)[-1])
-    remote = remote or next((a.get("remote") for a in remote_apps() if a["id"] == app_id), "") or REMOTE
-    if not REMOTE_RE.match(remote):
+    if remote and not REMOTE_RE.fullmatch(remote):
         raise installer.InstallError("not a valid repository name")
-    progress(5, "Connecting to Flathub" if remote == REMOTE else f"Connecting to {remote}")
-    if remote == REMOTE:
-        ensure_remote()
-    progress(15, f"Downloading {name}")
-    r = system.runner.run(["flatpak", "install", system.FLATPAK_SCOPE, "-y", "--noninteractive", remote, app_id],
-                          timeout=3600)
-    if r.returncode != 0:
-        raise installer.InstallError(f"couldn't install {name}: {(r.stderr or r.stdout).strip()[-200:]}")
+    try:
+        if app_id not in system.flatpak_apps():
+            # The curated apps have a known source. Don't wait for a full
+            # remote-ls of every repository before starting Kodi's download.
+            if not remote and not meta:
+                remote = next((a.get("remote") for a in remote_apps() if a["id"] == app_id), "")
+            remote = remote or REMOTE
+            if not REMOTE_RE.fullmatch(remote):
+                raise installer.InstallError("not a valid repository name")
+            progress(0, "Connecting to Flathub" if remote == REMOTE else f"Connecting to {remote}")
+            if remote == REMOTE:
+                ensure_remote()
+            progress(0, "Installing app and runtimes…")
+            r = system.runner.run(["flatpak", "install", system.FLATPAK_SCOPE, "-y", "--noninteractive",
+                                   "--app", remote, app_id], timeout=3600)
+            if r.returncode or app_id not in system.flatpak_apps():
+                raise _flatpak_error(f"Couldn't install {name}", r)
+    except subprocess.TimeoutExpired as exc:
+        raise installer.InstallError(f"{name}: Flatpak {exc.cmd[1]} timed out. Check the network and retry.") from exc
+    progress(95, f"Adding {name} to Apps")
     old = registry.get(app_id)
     registry.put({
         "id": app_id, "name": name, "version": "flatpak", "type": "flatpak", "kind": "flathub",
         "addon_kind": "app", "entry": app_id, "flatpak_ref": app_id, "input": ["dpad"],
-        "category": (meta or {}).get("category", "other").lower(), "icon": icon_for(app_id) or None,
+        "category": (meta or {}).get("category", "other").lower(), "icon": icon_for(app_id, remote or REMOTE) or None,
         "risk": "low", "official": False, "update": None,  # flatpak updates are faction-updater's job
         "source": f"flathub:{app_id}",
         **({"installed_at": old["installed_at"]} if old and old.get("installed_at") else {}),

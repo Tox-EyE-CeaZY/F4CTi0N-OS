@@ -57,6 +57,15 @@ class Providers(QObject):
             return mock.jellyfin_rows() if self.use_mock else []
         self.run(work, cb)
 
+    def jellyfin_search(self, term, cb):
+        def work():
+            if self.use_mock:
+                return [i for row in mock.jellyfin_rows() for i in row["items"]
+                        if term.casefold() in i["title"].casefold()]
+            jf = _module("faction.jellyfin")
+            return jf.search(term) if jf else []
+        self.run(work, cb)
+
     def jellyfin_play(self, item_id):
         def work():
             jf = _module("faction.jellyfin")

@@ -136,6 +136,7 @@ class Apps(QObject):
         super().__init__(parent)
         self.bus, self.tier = bus, tier
         self.pins_file = pins_file
+        self._unavailable = False
         self._installed: list[dict] = []
         self._apps: list[dict] = []
         self._pins: list[str] = self._load_pins()
@@ -143,6 +144,7 @@ class Apps(QObject):
         bus.availabilityChanged.connect(lambda c, up: c == "Packages" and up and self.refresh())
         self._rebuild()
 
+    unavailable = _prop(bool, "_unavailable", appsChanged)
     apps = _prop("QVariantList", "_apps", appsChanged)
     pins = _prop("QVariantList", "_pins", pinsChanged)
 
@@ -167,7 +169,10 @@ class Apps(QObject):
     @Slot()
     def refresh(self):
         def done(res, err):
-            if isinstance(res, list):
+            self._unavailable = bool(err) or not isinstance(res, list)
+            if self._unavailable:
+                self.appsChanged.emit()
+            else:
                 self._installed = res
                 self._rebuild()
         self.bus.call_json("Packages", "List", cb=done, default=[])
@@ -819,13 +824,23 @@ class Store(QObject):
         self._seq = 0
         self._jobs: dict[str, dict] = {}      # job id -> {kind, id, name}
         self._progress: dict[str, dict] = {}  # app id -> {percent, message}
+        self._failures = {}
         self._apps_src = None
         bus.factionSignal.connect(self._on_signal)
+        bus.availabilityChanged.connect(self._availability)
+
+    def _availability(self, component, up):
+        if component == "Packages" and not up and self._progress:
+            self._jobs.clear()
+            self._progress.clear()
+            self.progressChanged.emit()
+            self.toast.emit("Store disconnected", "Reopen the Store to check the installation and retry.", "warning")
 
     items = _prop("QVariantList", "_items", itemsChanged)
     query = _prop(str, "_query", itemsChanged)
     error = _prop(str, "_error", itemsChanged)
     loading = _prop(bool, "_loading", loadingChanged)
+    failures = _prop("QVariantMap", "_failures", progressChanged)
     progress = _prop("QVariantMap", "_progress", progressChanged)
     mode = _prop(str, "_mode", modeChanged)
 
@@ -897,6 +912,7 @@ class Store(QObject):
         app_id, name = item.get("id", ""), item.get("name", "") or item.get("id", "")
         if not app_id or app_id in self._progress:
             return
+        self._failures.pop(app_id, None)
         self._begin(app_id, name, "install", "StoreInstall", app_id, name)
 
     @Slot("QVariant")
@@ -932,6 +948,8 @@ class Store(QObject):
             self.progressChanged.emit()
         elif member == "JobFinished" and args[0] in self._jobs:
             job = self._jobs.pop(args[0])
+            if job["kind"] == "install" and not args[1]:
+                self._failures[job["id"]] = args[2] or "Installation failed"
             self._progress.pop(job["id"], None)
             self.progressChanged.emit()
             if job["kind"] == "source":
@@ -945,7 +963,7 @@ class Store(QObject):
                     if it.get("id") == job["id"]:
                         it["installed"] = True
                 self.itemsChanged.emit()
-            self.toast.emit("Installed" if args[1] else "Install failed", args[2] or job["name"],
+            self.toast.emit("Installed" if args[1] else "Install failed", job["name"] if args[1] else f"{job['name']} · Select the app in the Store for details",
                             "check" if args[1] else "warning")
 
 
@@ -1001,24 +1019,38 @@ class Updates(QObject):
         self.bus = bus
         self._status = {}
         self._ready = False
+        self._check_failed = False
+        self._refresh_id = 0
         bus.factionSignal.connect(self._on_signal)
 
     status = _prop("QVariantMap", "_status", statusChanged)
     ready = _prop(bool, "_ready", statusChanged)
+    checkFailed = _prop(bool, "_check_failed", statusChanged)
 
     @Slot()
     def refresh(self):
+        self._refresh_id += 1
+        request = self._refresh_id
+
         def done(res, err):
-            self._status = res if isinstance(res, dict) else {"error": err}
-            self._ready = bool(self._status.get("os", {}).get("staged")) or self._ready
+            if request != self._refresh_id:
+                return
+            os_info = res.get("os") if isinstance(res, dict) else None
+            if err or not isinstance(os_info, dict) or not os_info.get("current"):
+                self._status = {"error": err or "System version unavailable"}
+            else:
+                self._status = res
+                self._ready = bool(os_info.get("staged"))
             self.statusChanged.emit()
         self.bus.call_json("Updater", "Status", cb=done, default=None)
 
     @Slot()
     def checkNow(self):
+        self._check_failed = False
         self.toast.emit("Checking for updates…", "", "refresh")
 
         def done(_r, err):
+            self._check_failed = bool(err) or self._check_failed
             if err:
                 self.toast.emit("Couldn't check for updates", _short(err), "warning")
             self.refresh()
@@ -1040,11 +1072,13 @@ class Updates(QObject):
 
     def _on_signal(self, comp, member, args):
         if comp == "Updater" and member == "UpdateReady":
+            self._check_failed = False
             self._ready = args[0] == "os" or self._ready
             self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
             self.refresh()
         elif comp == "Updater" and member == "CheckFinished":
             ok, message = (list(args) + [False, ""])[:2]
+            self._check_failed = not ok
             if ok:
                 self.toast.emit("You're up to date", "", "check")
             else:
@@ -1653,6 +1687,9 @@ class Shell(QObject):
     navigate = Signal(str)
     showImage = Signal("QVariantMap")
     homeChanged = Signal()
+    resultsChanged = Signal()
+    results = _prop("QVariantList", "_results", resultsChanged)
+    searchStatus = _prop(str, "_search_status", resultsChanged)
     gamesChanged = Signal()
     settingsChanged = Signal()
     quitRequested = Signal()
@@ -1710,6 +1747,9 @@ class Shell(QObject):
         self._live_timer.setInterval(5 * 60 * 1000)
         self._live_timer.timeout.connect(self.refreshLiveRow)
         self._games: list = []
+        self._results = []
+        self._search_status = ""
+        self._search_id = 0
         self._home: list = []
         self.apps.pinsChanged.connect(self._build_home)
         self.apps.appsChanged.connect(self._build_home)
@@ -1753,10 +1793,18 @@ class Shell(QObject):
             self._pad_ticks = getattr(self, "_pad_ticks", 0) + 1
             if self._pad_ticks % 40 == 0:
                 self._pads.resync()
-            self.providers.app_in_front(
-                lambda front: self._pads.update(bool(front), self._overlay_shown))
-            self.providers.front_app_id(
-                lambda aid: self._pads.update_touch(aid, self._overlay_shown))
+
+            # Both routes must use the same view of the foreground app.
+            tick = self._pad_ticks
+
+            def route(aid):
+                if tick <= getattr(self, "_last_pad_reply", 0):
+                    return
+                self._last_pad_reply = tick
+                self._pads.update(aid is not None, self._overlay_shown)
+                self._pads.update_touch(aid, self._overlay_shown)
+
+            self.providers.front_app_id(route)
 
     def _call_failed(self, what, err):
         now = time.monotonic()
@@ -1879,6 +1927,45 @@ class Shell(QObject):
         self.gamesChanged.emit()
         self._build_home()
 
+    @Slot(str)
+    def search(self, term):
+        self._search_id += 1
+        request = self._search_id
+        term = term.strip()
+        self._results = []
+        self._search_status = ""
+        if not term:
+            self.resultsChanged.emit()
+            return
+        key = term.casefold()
+        for label, items in (("App", self.apps.apps), ("Game", self._games)):
+            for item in items:
+                if key in (item.get("name") or item.get("title") or "").casefold():
+                    self._results.append(dict(item, searchSource=label))
+        pending = {"Media", "Jellyfin"}
+        failed = []
+        self._search_status = "Searching…"
+        self.resultsChanged.emit()
+
+        def receive(source, items):
+            if request != self._search_id:
+                return
+            pending.remove(source)
+            if items is None:
+                failed.append(source)
+            for item in items or []:
+                hit = dict(item, searchSource=source, subtitle=item.get("subtitle") or item.get("kind") or "")
+                if source == "Media":
+                    hit["action"] = {"type": "media"}
+                self._results.append(hit)
+            self._search_status = "Searching…" if pending else (
+                ", ".join(failed) + " unavailable" if failed else
+                "No matches" if not self._results else "")
+            self.resultsChanged.emit()
+
+        self.bus.call_json("Media", "Search", term, cb=lambda items, err: receive("Media", items))
+        self.providers.jellyfin_search(term, lambda items: receive("Jellyfin", items))
+
     def _build_home(self):
         self.devices.app_actions = [{"action": "launch:" + a["id"], "label": "Open " + a.get("name", a["id"])}
                                     for a in self.apps._apps if a.get("id")]
@@ -1901,6 +1988,8 @@ class Shell(QObject):
             label = next((v.get("label") for v in self.media._volumes if v.get("removable")), None)
             rows.append({"id": "usb", "title": f"On {label}" if label else "Recent media",
                          "style": "wide", "items": recent})
+        if rows == self._home:
+            return
         self._home = rows
         self.homeChanged.emit()
 
@@ -2145,9 +2234,12 @@ class Shell(QObject):
         elif key.startswith("app:"):
             app = next((a for a in self.apps._apps if a.get("id") == key[4:]), None)
         title = e.get("title") or (app or {}).get("name") or key
+        icon = (app or {}).get("icon") or e.get("icon") or ""
+        file_icon = icon.startswith(("/", "file://"))
         return {"id": key, "title": title, "kind": e.get("kind", "game"), "front": bool(e.get("front")),
-                "image": e.get("banner") or e.get("image") or "",
-                "icon": (app or {}).get("icon") or e.get("icon") or ("gamepad" if e.get("kind", "game") == "game" else "apps"),
+                "preview": e.get("preview") or "",
+                "image": e.get("banner") or e.get("image") or (icon if file_icon else ""),
+                "icon": icon if icon and not file_icon else ("gamepad" if e.get("kind", "game") == "game" else "apps"),
                 "color": (app or {}).get("color") or mock.color_for(title)}
 
     @Slot()

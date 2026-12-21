@@ -13,7 +13,7 @@ Item {
     // The blur samples the shell window's background. In another window (the overlay drawn over a
     // running app) there is nothing of it to sample, so the glass would come out see-through: use
     // the dense lite-tier fill there instead.
-    property bool live: !Theme.lite && backdrop !== null && backdrop.Window.window === g.Window.window
+    property bool live: visible && GraphicsInfo.api !== GraphicsInfo.Software && !Theme.lite && backdrop !== null && backdrop.Window.window === g.Window.window
     property bool eatClicks: true
     default property alias content: inner.data
 
@@ -28,7 +28,7 @@ Item {
     onYChanged: updateRegion()
     onWidthChanged: updateRegion()
     onHeightChanged: updateRegion()
-    onVisibleChanged: updateRegion()
+    onLiveChanged: if (live) Qt.callLater(updateRegion)
     Component.onCompleted: Qt.callLater(updateRegion)
 
     ShaderEffectSource {

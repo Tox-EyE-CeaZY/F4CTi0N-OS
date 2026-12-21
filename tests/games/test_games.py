@@ -379,3 +379,40 @@ def test_store_clients_are_not_games(tmp_path):
     kinds = {x["title"]: x["kind"] for x in desktop.scan(tmp_path) if x["title"] in want}
     assert kinds == {"Steam Big Picture": "app", "Lutris": "app", "Heroic Games Launcher": "app", "Celeste": "game"}
     assert not desktop.is_launcher("Portal 2", "steam steam://rungameid/620")
+
+
+def test_preview_before_focus_change(home, monkeypatch):
+    from faction.games import preview
+    from types import SimpleNamespace
+
+    events = []
+    s = running.Session(env={"DISPLAY": ":1", "XDG_CURRENT_DESKTOP": "gamescope"}, watch=False,
+                        runner=lambda args: SimpleNamespace(stdout=""))
+    s.shell_wid, s.overlay_wid = "0x11", "18"
+    monkeypatch.setattr(s, "set_focus", lambda ids: events.append(("focus", ids[0])))
+
+    def capture(display, appid, excluded):
+        assert display == ":1" and excluded == {17, 18}
+        events.append(("capture", appid))
+        return "data:image/jpeg;base64,frame"
+
+    monkeypatch.setattr(preview, "capture", capture)
+    s.started({"id": "builtin:browser", "kind": "app"}, SimpleNamespace(pid=999999, poll=lambda: None))
+    s.back_to_home()
+    assert events[-2:] == [("capture", events[0][1]), ("focus", running.SHELL_APPID)]
+    assert s.list_running()[0]["preview"].endswith("frame")
+    s.back_to_home()
+    assert sum(e[0] == "capture" for e in events) == 1
+
+
+def test_preview_thumbnail_keeps_aspect_and_skips_black():
+    import base64
+    import io
+    from PIL import Image
+    from faction.games.preview import _thumbnail
+
+    assert not _thumbnail(bytes(4 * 320 * 200), 320, 200)
+    url = _thumbnail(bytes([0, 0, 255, 0]) * 800 * 600, 800, 600)
+    image = Image.open(io.BytesIO(base64.b64decode(url.split(",")[1])))
+    assert image.size == (480, 360)
+    assert image.getpixel((0, 0))[0] > 245

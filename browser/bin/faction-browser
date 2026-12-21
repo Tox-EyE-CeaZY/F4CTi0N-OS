@@ -64,7 +64,7 @@ writable_extension() { # prints the directory to pass to --load-extension
   printf '%s\n' "$dest"
 }
 
-have_chrome() { command -v flatpak >/dev/null && flatpak info "$CHROME_REF" >/dev/null 2>&1; }
+have_chrome() { command -v flatpak >/dev/null && timeout 2s flatpak info "$CHROME_REF" >/dev/null 2>&1; }
 chromium_bin() {
   for b in chromium-browser chromium; do command -v "$b" >/dev/null && { command -v "$b"; return; }; done
   return 1
@@ -110,7 +110,8 @@ flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
 # --kiosk: no Chromium toolbar, ever. The TV menu replaces it, and without kiosk Chromium's own
 # shortcuts (the remote's search/mic key = BrowserSearch focuses the address bar) bring the top bar
 # back over a full-screen page.
-START_PAGE="chrome-extension://mokjfccjecogefgboilnhdkgbcpimamh/newtab/index.html"
+# The packaged page works even if Chromium hasn't loaded the extension.
+START_PAGE="file://$EXT_DIR/newtab/index.html"
 if [ -n "$app_url" ]; then
   flags+=(--app="$app_url" --kiosk)
 else

@@ -11,7 +11,15 @@
   const IS_EXT_PAGE = location.protocol === "chrome-extension:";
   const LONG_PRESS_MS = 500;
 
+  const localStart = location.protocol === "file:" && !globalThis.chrome?.runtime?.id;
   const send = (msg) => new Promise((res) => {
+    if (localStart) {
+      if (msg.t === "nav:open") location.href = msg.url;
+      if (msg.t === "nav:search") location.href = "https://www.google.com/search?q=" + encodeURIComponent(msg.text);
+      if (msg.t === "browser:exit" || msg.t === "browser:back-out") window.close();
+      if (msg.t === "settings:get") return res({ ...settings, gamepadActive: true });
+      return res(undefined);
+    }
     try { chrome.runtime.sendMessage(msg, (r) => { void chrome.runtime.lastError; res(r); }); }
     catch (_) { res(undefined); }
   });
@@ -275,7 +283,7 @@
 
   // Sub-frame side: keys go to the top frame's keyboard; edits come back.
   let oskRemote = false;
-  chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+  globalThis.chrome?.runtime?.onMessage?.addListener((msg, _s, reply) => {
     if (IS_EXT_PAGE) return; // extension pages only take worker broadcasts addressed to their tab (below)
     return onMessage(msg, reply);
   });
@@ -433,7 +441,7 @@
     const layer = { kind: "menu", root, focusables: () => [...panel.querySelectorAll("button, input")] };
 
     const url = el("input", "url");
-    url.value = IS_EXT_PAGE ? "" : location.href;
+    url.value = IS_EXT_PAGE || localStart ? "" : location.href;
     url.placeholder = "Search or type a web address";
     url.tabIndex = -1;
     url.addEventListener("click", () => {

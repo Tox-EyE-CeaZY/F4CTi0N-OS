@@ -115,6 +115,7 @@ class MediaIndex:
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(db_path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.create_function("casefold", 1, lambda value: (value or "").casefold())
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
@@ -196,7 +197,7 @@ class MediaIndex:
         return res
 
     def query(self, kind: str = "all", volume_id: str = "", offset: int = 0, limit: int = 100,
-              mounts: dict[str, str] | None = None) -> list[dict]:
+              mounts: dict[str, str] | None = None, search: str = "") -> list[dict]:
         """Return rows shaped per docs/IPC.md. `mounts` maps volume_id -> current mount
         point; rows of volumes that are not mounted are left out (paths would be dead)."""
         where, args = [], []
@@ -206,6 +207,9 @@ class MediaIndex:
         if volume_id:
             where.append("m.volume_id=?")
             args.append(volume_id)
+        if search:
+            where.append("instr(casefold(m.title), ?) > 0")
+            args.append(search.casefold())
         if mounts is not None:
             if not mounts:
                 return []

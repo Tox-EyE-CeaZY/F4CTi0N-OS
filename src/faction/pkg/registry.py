@@ -56,8 +56,12 @@ def delete(app_id: str) -> dict[str, Any] | None:
 
 def listing() -> list[dict[str, Any]]:
     """Shell-facing list: [{id,name,version,type,icon,banner,category,input,...}] sorted by name."""
+    from .store import icon_for
+
     out = []
     for e in load().values():
+        if e.get("type") == "flatpak" and (not e.get("icon") or not Path(e["icon"]).is_file()):
+            e["icon"] = icon_for(e.get("flatpak_ref") or e["id"]) or None
         out.append({k: e.get(k) for k in (
             "id", "name", "version", "type", "kind", "icon", "banner", "category",
             "description", "input", "update", "installed_at", "updated_at", "path",

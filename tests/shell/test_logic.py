@@ -759,3 +759,105 @@ def test_jellyfin_tile_and_ctl(qapp):
     ctl.toast.connect(lambda *a: toasts.append(a))
     ctl.signInQuickConnect("")
     assert toasts and toasts[0][2] == "warning"
+
+
+def test_unified_search(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh._games = [{"title": "City Racer", "action": {"type": "game"}}]
+    sh.search("youtube")
+    assert sh.results[0]["action"]["id"] == "youtube"
+    sh.search(" CiTy ")
+    assert spin(qapp, until=lambda: not sh.searchStatus)
+    assert {i["action"]["type"] for i in sh.results} == {"game", "media", "jellyfin"}
+    sh.search("city")
+    sh.search("")
+    spin(qapp)
+    assert not sh.results and not sh.searchStatus
+
+
+def test_unavailable_update_status(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh.bus.call_json = lambda *args, cb, **kw: cb(None, "timeout")
+    sh.updates.refresh()
+    assert sh.updates.status["error"]
+    sh.updates._on_signal("Updater", "CheckFinished", [False, "network"])
+    assert sh.updates.checkFailed
+    sh.bus.call_json = lambda *args, cb, **kw: cb({"os": {"current": "1"}}, "")
+    sh.updates._on_signal("Updater", "CheckFinished", [True, ""])
+    assert not sh.updates.checkFailed and not sh.updates.status.get("error")
+
+
+def test_pad_routing_rejects_old_reply(qapp, tmp_path):
+    from faction.games.padroute import PadRouter
+    sh = make_shell(tmp_path)
+    requests, profiles, touch = [], [], []
+    sh.providers.front_app_id = requests.append
+    sh._pads = PadRouter(profiles.append, touch.append)
+    sh._route_pads()
+    sh._route_pads()
+    requests[1]("builtin:browser")
+    requests[0](None)
+    assert len(profiles) == 1 and touch == [True]
+
+
+def test_store_failure_survives_reopening_until_retry(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    app = {"id": "tv.kodi.Kodi", "name": "Kodi"}
+    sh.bus.call = lambda *args, cb: cb("job", "")
+    sh.store.install(app)
+    reason = "Operation not permitted"
+    sh.store._on_signal("Packages", "JobFinished", ["job", False, reason])
+    assert not sh.store.progress
+    sh.store._finish_load([app])
+    assert sh.store.failures[app["id"]] == reason
+    sh.store.install(app)
+    assert not sh.store.failures and sh.store.progress
+    sh.store._availability("Packages", False)
+    assert not sh.store.progress
+
+
+def test_update_button_directions(qapp, tmp_path):
+    from pathlib import Path
+    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtQuick import QQuickView
+    from PySide6.QtTest import QTest
+
+    sh = make_shell(tmp_path)
+    view = QQuickView()
+    qml = Path(__file__).resolve().parents[2] / "shell/qml"
+    view.engine().addImportPath(str(qml))
+    for name, obj in {"Updates": sh.updates, "Settings": sh.settings, "Net": sh.network,
+                      "Changelog": sh.changelog, "Shell": sh, "Osk": sh.osk}.items():
+        view.rootContext().setContextProperty(name, obj)
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.resize(1920, 1080)
+    view.setSource(QUrl.fromLocalFile(str(qml / "Faction/SettingsPage.qml")))
+    view.show()
+    view.rootObject().openCategory("updates")
+    spin(qapp)
+
+    def press(key, expected):
+        QTest.keyClick(view, key)
+        item = view.activeFocusItem()
+        assert (item.property("text") or item.property("label")) == expected
+
+    try:
+        press(Qt.Key_Down, "Check now")
+        press(Qt.Key_Right, "Check now")
+        sh.updates._ready = True
+        sh.updates.statusChanged.emit()
+        press(Qt.Key_Right, "Restart to update")
+        press(Qt.Key_Left, "Check now")
+        press(Qt.Key_Down, "Update apps")
+        press(Qt.Key_Up, "Check now")
+        press(Qt.Key_Right, "Restart to update")
+        press(Qt.Key_Down, "Update apps")
+        press(Qt.Key_Up, "Check now")
+        press(Qt.Key_Up, "System")
+        press(Qt.Key_Down, "Check now")
+        press(Qt.Key_Right, "Restart to update")
+        sh.updates._ready = False
+        sh.updates.statusChanged.emit()
+        assert view.activeFocusItem().property("text") == "Check now"
+    finally:
+        view.close()

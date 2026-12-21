@@ -102,8 +102,13 @@ flags=(
   --autoplay-policy=no-user-gesture-required
   --ozone-platform-hint=auto
   --check-for-update-interval=31536000
-  --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL
 )
+# Opt-in fallback for GPU/decoder problems. Keep hardware decoding on by default.
+if [ "${FACTION_YOUTUBE_GPU:-$(setting youtube.gpu on)}" = off ]; then
+  flags+=(--disable-gpu --disable-accelerated-video-decode)
+else
+  flags+=(--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL)
+fi
 # NativeNotifications: see faction-browser (D-Bus activation of plasma_waitforname stalls ~60 s).
 disable_features=(DisableLoadExtensionCommandLineSwitch NativeNotifications)
 if [ "${tier:-full}" = lite ]; then

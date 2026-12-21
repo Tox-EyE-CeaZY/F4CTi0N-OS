@@ -153,8 +153,7 @@ def test_launcher_is_a_tv_browser(tmp_path):
     # Kiosk: no Chromium toolbar, even when the remote's search key (BrowserSearch) is pressed.
     args = _launch_args(tmp_path)
     assert "--kiosk" in args and "--start-fullscreen" not in args
-    ext_id = extension_id(manifest()["key"])
-    assert args[-1] == f"chrome-extension://{ext_id}/newtab/index.html"
+    assert args[-1] == "file:///usr/share/faction/browser/extension/newtab/index.html"
     # Chromium's D-Bus notifications stall ~60 s in the TV session (plasma_waitforname).
     feats = next(a for a in args if a.startswith("--disable-features=")).split("=", 1)[1].split(",")
     assert "NativeNotifications" in feats

@@ -246,6 +246,10 @@ FocusScope {
                          checked: !!Settings.values["ui.reduce_motion"]; onClicked: Settings.set("ui.reduce_motion", !checked) }
             SettingRow { label: "Navigation sounds"; toggle: true; checked: Settings.values["ui.sounds"] !== false
                          onClicked: Settings.set("ui.sounds", !checked) }
+            SettingRow { label: "Built-in YouTube hardware acceleration"; toggle: true
+                         detail: "For a gray screen, turn this off, close YouTube and reopen it."
+                         checked: Settings.values["youtube.gpu"] !== "off"
+                         onClicked: Settings.set("youtube.gpu", checked ? "off" : "on") }
             SettingRow { label: "Graphics mode"; value: Shell.lite ? "Lite (no live blur)" : "Full"; activeFocusOnTab: true
                          detail: "Chosen automatically at boot from your GPU" }
         }
@@ -332,14 +336,37 @@ FocusScope {
         Panel {
             Heading { text: "Updates" }
             SettingRow { label: "System"; value: (Updates.status.os && Updates.status.os.current) || "—"
-                         detail: Updates.status.os && Updates.status.os.checking ? "Checking…" : (Updates.ready ? "Update ready: restart to apply" : "Up to date")
+                         detail: Updates.status.error ? "Status unavailable · select Check now to retry"
+                               : !Updates.status.os ? "Loading update status…"
+                               : Updates.status.os.checking ? "Checking…"
+                               : Updates.ready ? "Update ready: restart to apply"
+                               : Updates.checkFailed ? "Last update check failed" : "No update staged"
                          activeFocusOnTab: true }
-            Row {
-                spacing: 16
-                TvButton { text: "Check now"; icon: "refresh"; activeFocusOnTab: true; onClicked: Updates.checkNow() }
-                TvButton { visible: Updates.ready; text: "Restart to update"; icon: "restart"; primary: true; activeFocusOnTab: true; onClicked: Updates.rebootToApply() }
+            // One vertical stop, with horizontal navigation inside the row.
+            FocusScope {
+                activeFocusOnTab: true
+                width: actions.width; height: actions.height
+                onActiveFocusChanged: if (!activeFocus) checkNow.focus = true
+                Row {
+                    id: actions
+                    spacing: 16
+                    TvButton {
+                        id: checkNow
+                        text: "Check now"; icon: "refresh"; focus: true
+                        KeyNavigation.right: restart.visible ? restart : null
+                        onClicked: Updates.checkNow()
+                    }
+                    TvButton {
+                        id: restart
+                        visible: Updates.ready
+                        text: "Restart to update"; icon: "restart"; primary: true
+                        KeyNavigation.left: checkNow
+                        onVisibleChanged: if (!visible && focus) checkNow.focus = true
+                        onClicked: Updates.rebootToApply()
+                    }
+                }
             }
-            SettingRow { label: "Update apps"; value: Updates.status.apps ? (Updates.status.apps.pending + Updates.status.flatpak.pending) + " pending" : ""
+            SettingRow { label: "Update apps"; value: Updates.status.apps ? (Updates.status.apps.pending + (Updates.status.flatpak ? Updates.status.flatpak.pending : 0)) + " pending" : ""
                          onClicked: Updates.updateApps() }
             SettingRow { label: "Automatic updates"; toggle: true; checked: Settings.values["updates.auto"] !== false
                          onClicked: Settings.set("updates.auto", !checked) }
