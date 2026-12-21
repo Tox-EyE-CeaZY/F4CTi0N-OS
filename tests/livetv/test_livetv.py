@@ -173,6 +173,8 @@ def test_player_argv_writes_private_playlist():
     assert text.startswith("#EXTM3U") and "#EXTINF:-1,52 · Movies 2" in text and "jwt=jwt1" in text
     assert stat.S_IMODE(pl.stat().st_mode) == 0o600
     conf = Path(next(a for a in argv if a.startswith("--input-conf="))[len("--input-conf="):])
+    assert all(f"{k} ignore" in conf.read_text() for k in ("VOLUME_UP", "VOLUME_DOWN", "MUTE"))
+    assert "--osd-bar=no" in argv
     assert "UP playlist-prev" in conf.read_text() and "ESC quit" in conf.read_text()
     assert json.loads((paths.DATA / "livetv" / "recent.json").read_text())[0] == "c2"
 
