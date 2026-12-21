@@ -20,6 +20,7 @@ from .service import PairingInterface
 
 log = logging.getLogger("faction.paird")
 INPUT_POLL_S = 2.0
+BRIDGED_PROFILES = {"apple-siri-remote"}
 
 
 async def _watch_inputd(bus: MessageBus, mgr: PairingManager) -> None:
@@ -29,9 +30,14 @@ async def _watch_inputd(bus: MessageBus, mgr: PairingManager) -> None:
 
     def devices(js: str) -> None:
         try:
+            devs = json.loads(js)
             ir_ids.clear()
-            ir_ids.update(d["id"] for d in json.loads(js) if d.get("bus") == "ir")
-        except (ValueError, KeyError, TypeError):
+            ir_ids.update(d["id"] for d in devs if d.get("bus") == "ir")
+            # Remotes inputd bridges itself (Siri Remote via hidraw) have no /dev/input node,
+            # so /proc/bus/input never shows them: count them from inputd's list.
+            mgr.bridged_inputs = sum(1 for d in devs if d.get("profile") in BRIDGED_PROFILES
+                                     and d.get("usable", True))
+        except (ValueError, KeyError, TypeError, AttributeError):
             pass
 
     def handler(msg: Message):

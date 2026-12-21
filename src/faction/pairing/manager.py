@@ -61,6 +61,7 @@ class PairingManager:
         self._had_input = False
         self._dismissed = False
         self._ir_active = False
+        self.bridged_inputs = 0      # remotes inputd decodes itself (no evdev node), from inputd
         self._settle: asyncio.Task | None = None
         self._timeout: asyncio.Task | None = None
         self._scanner: asyncio.Task | None = None
@@ -137,7 +138,7 @@ class PairingManager:
             c = Candidate(path, props.get("Address", ""), "", cls.OTHER, True)
             self.candidates[path] = c
         c.address = props.get("Address", c.address)
-        c.name = props.get("Name") or props.get("Alias") or c.name
+        c.name = cls.display_name(props) or c.name
         c.kind = cls.classify(props)
         c.pairing_mode = cls.in_pairing_mode(props)
         if "RSSI" in props and props["RSSI"] is not None:
@@ -214,7 +215,7 @@ class PairingManager:
         c = self.candidates.get(path)
         props = self.bt.devices.get(path, {})
         address = c.address if c else props.get("Address", path)
-        name = (c.name if c else props.get("Name")) or address
+        name = (c.name if c else cls.display_name(props)) or address
         kind = c.kind if c else cls.classify(props)
         if self.pairing_path:
             return False
@@ -292,6 +293,7 @@ class PairingManager:
         """Called periodically with the number of usable input devices."""
         if self._ir_active:
             count += 1
+        count += self.bridged_inputs
         now = self.clock()
         if count > 0:
             self._no_input_since = None

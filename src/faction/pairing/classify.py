@@ -97,6 +97,8 @@ def from_appearance(app: int) -> str | None:
 
 def classify(props: Mapping[str, Any]) -> str:
     """Return one of the kind constants for a Device1 property dict."""
+    if is_siri_remote(props):
+        return REMOTE
     icon = props.get("Icon")
     if icon in _ICONS:
         return _ICONS[icon]
@@ -122,6 +124,25 @@ def classify(props: Mapping[str, Any]) -> str:
     if uuids & _HID_UUIDS:
         return REMOTE  # unknown HID: treat as a remote (d-pad style); inputd maps it
     return OTHER
+
+
+APPLE_COMPANY_ID = 0x004C
+
+
+def is_siri_remote(props: Mapping[str, Any]) -> bool:
+    """Apple manufacturer data plus the HID service: an Apple TV remote. It advertises its serial
+    number as its name, so the name alone doesn't say what it is (iPhones carry Apple data too,
+    but never the HID service)."""
+    mfr = props.get("ManufacturerData") or {}
+    uuids = {_short_uuid(u) for u in props.get("UUIDs") or ()}
+    return APPLE_COMPANY_ID in mfr and bool(uuids & _HID_UUIDS)
+
+
+def display_name(props: Mapping[str, Any]) -> str:
+    name = props.get("Name") or props.get("Alias") or ""
+    if is_siri_remote(props) and not re.search(r"remote", name, re.I):
+        return "Apple TV Remote"
+    return name
 
 
 def in_pairing_mode(props: Mapping[str, Any]) -> bool:
