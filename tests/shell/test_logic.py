@@ -526,20 +526,41 @@ def test_home_over_game_shows_shell_then_overlay(qapp, monkeypatch):
     assert [a["id"] for a in got[0]] == ["home", "quit"] and calls == ["home"]
 
 
-def test_media_plays_like_an_app_under_gamescope(qapp, tmp_path, monkeypatch):
-    """OK on a song/video did nothing: mpv's window was never tagged, so gamescope kept the shell."""
+def test_video_plays_like_an_app_under_gamescope(qapp, tmp_path, monkeypatch):
+    """OK on a video did nothing: mpv's window was never tagged, so gamescope kept the shell.
+    The video's mpv also gets an IPC socket (Player pauses/seeks it) and our key bindings."""
     sh = make_shell(tmp_path)
-    song = tmp_path / "song.mp3"
-    song.write_bytes(b"x")
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x")
     sh._mock = False
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
     monkeypatch.setattr("faction_shell.backend.shutil.which", lambda exe: "/usr/bin/" + exe)
     launched, opening = [], []
     monkeypatch.setattr(sh.providers, "game_launch", launched.append)
     sh.launching.connect(opening.append)
+    sh.launch({"title": "Film", "kind": "video", "path": str(film), "action": {"type": "media"}})
+    argv = launched[0]["exec"]
+    assert argv[0] == "mpv" and argv[-1] == str(film)
+    assert any(a.startswith("--input-ipc-server=") for a in argv)
+    assert any(a.startswith("--input-conf=") for a in argv)
+    assert opening == ["Film"]
+    assert sh.player.kind == "video" and sh.player.title == "Film"
+
+
+def test_song_plays_inside_faction(qapp, tmp_path, monkeypatch):
+    """Music no longer opens a separate mpv window you can't stop: it plays in the shell's player."""
+    sh = make_shell(tmp_path)
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"x")
+    sh._mock = False
+    monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    launched, queued = [], []
+    monkeypatch.setattr(sh.providers, "game_launch", launched.append)
+    monkeypatch.setattr(sh.player, "playQueue", lambda q, i: queued.append((q, i)))
     sh.launch({"title": "Song", "kind": "audio", "path": str(song), "action": {"type": "media"}})
-    assert launched and launched[0]["exec"][0] == "mpv" and launched[0]["exec"][-1] == str(song)
-    assert opening == ["Song"]
+    assert not launched
+    assert queued and queued[0][0][0]["path"] == str(song)
 
 
 def test_media_unreadable_file_says_why(qapp, tmp_path):

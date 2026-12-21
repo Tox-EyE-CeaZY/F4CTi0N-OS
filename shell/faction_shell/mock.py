@@ -339,6 +339,13 @@ class Accounts(MockService):
                 p.update(json.loads(spec))
         self.emit("ProfilesChanged")
 
+    def SetAvatarImage(self, user, url):
+        for p in self.profiles:
+            if p["user"] == user:
+                p["avatar"] = url
+        self.emit("ProfilesChanged")
+        return url
+
     def DeleteProfile(self, user):
         self.profiles = [p for p in self.profiles if p["user"] != user]
         self.emit("ProfilesChanged")

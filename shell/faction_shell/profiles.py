@@ -14,6 +14,33 @@ log = logging.getLogger("faction.shell.profiles")
 
 AVATARS = ["fox", "astronaut", "cat", "robot", "owl", "panda", "dragon", "ghost", "alien", "bear", "frog", "rocket"]
 ACCENTS = ["#7c5cff", "#3d7bff", "#25c7a8", "#7ad35b", "#ffb020", "#ff6a3d", "#ff4f8b", "#e5e7eb"]
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+MAX_PICTURES = 30
+STORE_AVATARS = "/var/lib/faction/profiles/avatars/"
+
+
+def picture_files(home: Path | None = None, limit: int = MAX_PICTURES) -> list[str]:
+    """Pictures this profile could use as its avatar, newest first, as file:// URLs.
+    Downloads (and its auto-sorted Images folder) and Pictures, two levels deep."""
+    home = home or Path.home()
+    found: dict[str, float] = {}
+    for root in (home / "Downloads", home / "Pictures"):
+        for pattern in ("*", "*/*"):
+            try:
+                for f in root.glob(pattern):
+                    if f.suffix.lower() in IMAGE_EXTS and f.is_file():
+                        found[f.as_uri()] = f.stat().st_mtime
+            except OSError:
+                continue
+    return sorted(found, key=found.get, reverse=True)[:limit]
+
+
+def is_own_picture(avatar) -> bool:
+    """A picture from the profile's files that Accounts still has to copy into the store."""
+    a = str(avatar or "")
+    return a.startswith("file://") and not a.startswith("file://" + STORE_AVATARS)
+
+
 PASSKEY_TOKENS = ("a", "b", "x", "y", "lb", "rb", "up", "down", "left", "right",
                   "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
 PASSKEY_LEN = 6
@@ -58,6 +85,11 @@ class Profiles(QObject):
     active = Property(str, lambda s: s._active, notify=activeChanged)
     avatars = Property("QVariantList", lambda s: AVATARS, constant=True)
     accents = Property("QVariantList", lambda s: ACCENTS, constant=True)
+
+    @Slot(result="QVariantList")
+    def pictures(self):
+        """Downloaded pictures for the avatar picker (empty on the picker: it can't read homes)."""
+        return [] if self.greeter_mode else picture_files()
 
     @Property("QVariantMap", notify=activeChanged)
     def me(self):
@@ -118,9 +150,12 @@ class Profiles(QObject):
                 return
             if spec.get("pin_policy"):
                 self.update(user, {"pin_policy": spec["pin_policy"]})
+            if picture:
+                self.setAvatarImage(user, picture)
             self.created.emit(user)
             self.refresh()
         clean = {k: spec[k] for k in ("name", "avatar", "accent", "guest") if k in spec}
+        picture = clean.pop("avatar") if is_own_picture(clean.get("avatar")) else None
         if spec.get("passkey"):
             try:
                 clean["pin"] = normalize_passkey(spec["passkey"])
@@ -130,7 +165,20 @@ class Profiles(QObject):
 
     @Slot(str, "QVariantMap")
     def update(self, user, changes):
+        changes = dict(changes)
+        picture = changes.pop("avatar") if is_own_picture(changes.get("avatar")) else None
         self.bus.call("Accounts", "UpdateProfile", user, json.dumps(changes), cb=lambda r, e: self.refresh())
+        if picture:
+            self.setAvatarImage(user, picture)
+
+    @Slot(str, str)
+    def setAvatarImage(self, user, url):
+        """Accounts (root) copies the picture into the profile store so the picker can show it."""
+        def done(_r, err):
+            if err:
+                self.toast.emit("Couldn't use that picture", err, "warning")
+            self.refresh()
+        self.bus.call("Accounts", "SetAvatarImage", user, url, cb=done)
 
     @Slot(str)
     def remove(self, user):

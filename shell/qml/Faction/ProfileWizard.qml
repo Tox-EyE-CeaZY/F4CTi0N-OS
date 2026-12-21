@@ -18,6 +18,7 @@ FocusScope {
     // collected
     property string name: ""
     property string avatar: "fox"
+    property string initialAvatar: ""        // edit: the avatar the profile had (may be a picture)
     property string accent: "#7c5cff"
     property var passkey: null
     property string language: "en"
@@ -45,7 +46,7 @@ FocusScope {
         function onCreated(u) { if (wz.creating) { wz.creating = false; if (wz.mode === "setup") Profiles.finishSetup(); wz.finished(u, wz.passkey) } }
     }
     Component.onCompleted: {
-        if (mode === "edit" && Profiles.me) { name = Profiles.me.name || ""; avatar = Profiles.me.avatar || "fox"; accent = Profiles.me.accent || accent }
+        if (mode === "edit" && Profiles.me) { name = Profiles.me.name || ""; avatar = Profiles.me.avatar || "fox"; initialAvatar = avatar; accent = Profiles.me.accent || accent }
         Qt.callLater(focusStep)
     }
     onActiveFocusChanged: if (activeFocus) Qt.callLater(focusStep)
@@ -282,16 +283,23 @@ FocusScope {
         FocusScope {
             Column {
                 anchors.horizontalCenter: parent.horizontalCenter; spacing: 34
-                StepTitle { title: "Pick your look"; sub: wz.name }
+                StepTitle { title: "Pick your look"; sub: wz.name + (av.count > Profiles.avatars.length ? "  ·  Your own pictures are after the avatars" : "") }
                 Avatar { anchors.horizontalCenter: parent.horizontalCenter; size: 170; avatar: wz.avatar; accent: wz.accent; ring: true }
+                // Built-in avatars, then the profile's own pictures (Downloads / Pictures, newest
+                // first; a picture already in use leads them). Scrolls past two rows.
                 GridView {
                     id: av
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 6 * 150; height: 2 * 150; cellWidth: 150; cellHeight: 150
-                    interactive: false; focus: true
-                    model: Profiles.avatars
+                    interactive: false; focus: true; clip: true
+                    property var choices: {
+                        var pics = Profiles.pictures()
+                        var cur = Theme.isPicture(wz.initialAvatar) && pics.indexOf(wz.initialAvatar) < 0 ? [wz.initialAvatar] : []
+                        return Profiles.avatars.concat(cur, pics)
+                    }
+                    model: choices
                     keyNavigationEnabled: true
-                    currentIndex: Math.max(0, Profiles.avatars.indexOf(wz.avatar))
+                    currentIndex: Math.max(0, choices.indexOf(wz.avatar))
                     delegate: FocusScope {
                         id: avCell
                         width: 150; height: 150
@@ -301,8 +309,8 @@ FocusScope {
                         Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (e.isAutoRepeat) return; avPr.tap(); wz.avatar = modelData; colors.forceActiveFocus(); e.accepted = true } }
                         MouseArea { anchors.fill: parent; onClicked: wz.avatar = modelData }
                     }
-                    onCurrentIndexChanged: if (activeFocus) wz.avatar = Profiles.avatars[currentIndex]
-                    Keys.onDownPressed: (e) => { if (currentIndex >= 6) colors.forceActiveFocus(); else moveCurrentIndexDown() }
+                    onCurrentIndexChanged: if (activeFocus) wz.avatar = choices[currentIndex]
+                    Keys.onDownPressed: (e) => { if (currentIndex + 6 >= count) colors.forceActiveFocus(); else moveCurrentIndexDown() }
                 }
                 ListView {
                     id: colors
