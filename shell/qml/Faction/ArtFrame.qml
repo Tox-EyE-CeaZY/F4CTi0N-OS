@@ -9,6 +9,7 @@ Item {
     property string label: ""
     property string glyph: ""          // icon name for placeholder
     property real radius: Theme.radius
+    property bool iconSource: false
     property bool fillMode: true
     readonly property bool hasImage: img.status === Image.Ready
 
@@ -21,7 +22,10 @@ Item {
     Item {
         id: content
         anchors.fill: parent
-        layer.enabled: true
+        // Software rendering has no shader mask. Keep placeholders visible there.
+        readonly property bool masked: GraphicsInfo.api !== GraphicsInfo.Software
+        clip: !masked
+        layer.enabled: masked
         layer.smooth: true
         layer.effect: MultiEffect { maskEnabled: true; maskSource: mask; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         Rectangle {
@@ -70,7 +74,8 @@ Item {
         // A square picture (an app icon, e.g. Steam or Lutris) cropped to fill a poster or
         // banner looks blown up and blocky. Show it as a centered icon on the tile instead.
         readonly property real imgAspect: img.implicitHeight > 0 ? img.implicitWidth / img.implicitHeight : 0
-        readonly property bool iconLike: img.status === Image.Ready && imgAspect > 0.8 && imgAspect < 1.25
+        readonly property bool squareArt: imgAspect > 0.8 && imgAspect < 1.25
+        readonly property bool iconLike: img.status === Image.Ready && (f.iconSource || squareArt)
                                          && Math.abs(f.width / Math.max(1, f.height) - 1) > 0.25
         Text {
             visible: content.iconLike && f.label !== ""
@@ -84,9 +89,10 @@ Item {
         Image {
             id: img
             readonly property real iconSize: Math.min(f.width, f.height) * 0.5
-            x: content.iconLike ? (f.width - iconSize) / 2 : 0
+            readonly property real iconWidth: Math.min(f.width * 0.85, iconSize * Math.max(1, content.imgAspect))
+            x: content.iconLike ? (f.width - iconWidth) / 2 : 0
             y: content.iconLike ? f.height * 0.42 - iconSize / 2 : 0
-            width: content.iconLike ? iconSize : f.width
+            width: content.iconLike ? iconWidth : f.width
             height: content.iconLike ? iconSize : f.height
             source: f.url(f.source)
             fillMode: content.iconLike ? Image.PreserveAspectFit
@@ -101,7 +107,7 @@ Item {
         id: mask
         anchors.fill: parent
         visible: false
-        layer.enabled: true
+        layer.enabled: content.masked
         layer.smooth: true
         Rectangle { anchors.fill: parent; radius: f.radius; color: "black" }
     }

@@ -35,6 +35,16 @@ def home_rows() -> list[dict]:
         return []
 
 
+def search(term: str) -> list[dict]:
+    from . import rows, session
+    srv = _store.active()
+    if not srv:
+        return []
+    c = session.client_for(srv)
+    result = c.items(search=term, types="Movie,Episode,Video,MusicVideo,Audio", limit=50)
+    return [rows.card(c, srv["id"], item, wide=True) for item in result.get("Items", [])]
+
+
 def play(item_id: str, resume: bool = True, wait: bool = True):
     from . import player, session
     c = session.client_for()

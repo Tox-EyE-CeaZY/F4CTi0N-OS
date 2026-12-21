@@ -42,6 +42,7 @@ Signals
 ## org.faction.Media  (faction-mediad)
 Methods
 - `ListVolumes() -> s` JSON `[{id, label, mount, size, removable}]`
+- `Search(term: s) -> s` returns up to 100 mounted media titles matching the literal term, in Query format.
 - `Query(kind: s, volume_id: s, offset: i, limit: i) -> s` — kind `video|audio|image|all`; JSON `[{path, title, kind, size, mtime, duration?, thumb?}]`
 - `Rescan(volume_id: s)`
 - `Eject(volume_id: s) -> b` — unmount + power off (safe removal)

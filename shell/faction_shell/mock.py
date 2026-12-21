@@ -209,6 +209,9 @@ class Media(MockService):
                and (not volume_id or i["volume"] == volume_id)]
         return json.dumps(res[offset:offset + limit])
 
+    def Search(self, term):
+        return json.dumps([i for i in self.items if term.casefold() in i["title"].casefold()][:100])
+
     def Rescan(self, volume_id):
         self.later(600, lambda: self.emit("ScanFinished", volume_id, json.dumps({"video": 6, "audio": 5, "image": 7})))
 

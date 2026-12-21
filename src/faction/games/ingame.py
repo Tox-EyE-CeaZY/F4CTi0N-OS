@@ -112,6 +112,7 @@ class App:
         self.entry, self.proc, self.started_at = entry, proc, now
         self.appid = appid_for(entry)
         self.windows: set[str] = set()      # X windows we tagged for it (still open)
+        self.preview = ""
         self.had_windows = False
         self.snapshot = snapshot             # windows that existed before it started
         self.exited_at: float | None = None
@@ -395,6 +396,14 @@ class Session:
         return out
 
     def _show(self, app_id: str | None) -> None:
+        if self.front and self.front != app_id and self.available() and self.env.get("DISPLAY"):
+            from .preview import capture
+
+            previous = self.apps.get(self.front)
+            if previous:
+                excluded = {int(str(w), 0) for w in (self.shell_wid, self.overlay_wid)
+                            if w and re.fullmatch(r"0x[0-9a-fA-F]+|[0-9]+", str(w))}
+                previous.preview = capture(self.env["DISPLAY"], previous.appid, excluded)
         self.front = app_id
         if app_id:
             if app_id in self.order:
@@ -478,7 +487,9 @@ class Session:
         """Recents: what is open, most recently shown first."""
         with self._lock:
             self.prune()
-            return [dict(self.apps[i].entry, front=(i == self.front)) for i in self.order if i in self.apps]
+            return [dict(self.apps[i].entry, front=(i == self.front),
+                         **({"preview": self.apps[i].preview} if self.apps[i].preview else {}))
+                    for i in self.order if i in self.apps]
 
     def back_to_home(self) -> None:
         """'Back to Faction': show the shell on top; apps keep running (audio continues)."""
@@ -488,8 +499,7 @@ class Session:
                 # Steam may have a game of its own in front; remember Steam's list to restore it
                 layer = [a for a in self.focus_list() if a != SHELL_APPID]
                 self._saved_layer = layer or None
-            self.front = None
-            self.set_focus(self._stack())
+            self._show(None)
             self.release_foreign_input()
         self._start_guard()
 

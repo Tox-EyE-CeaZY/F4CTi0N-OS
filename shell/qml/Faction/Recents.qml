@@ -58,12 +58,20 @@ Overlay {
                         GradientStop { position: 0; color: Qt.lighter(modelData.color, 1.25) }
                         GradientStop { position: 1; color: Qt.darker(modelData.color, 1.9) }
                     }
-                    Icon { anchors.centerIn: parent; size: 110; name: modelData.icon; visible: pic.status !== Image.Ready }
+                    Icon { anchors.centerIn: parent; size: 110; name: modelData.icon; visible: preview.status !== Image.Ready && pic.status !== Image.Ready }
+                    Image {
+                        id: preview
+                        anchors.fill: parent
+                        source: modelData.preview || ""
+                        cache: false
+                        fillMode: Image.PreserveAspectFit
+                    }
                     Image {
                         id: pic
+                        visible: preview.status !== Image.Ready
                         anchors.fill: parent; anchors.margins: 0
-                        source: modelData.image ? (modelData.image.indexOf("://") > 0 ? modelData.image : "file://" + modelData.image) : ""
-                        fillMode: Image.PreserveAspectCrop; asynchronous: true
+                        source: visible && modelData.image ? (modelData.image.indexOf("://") > 0 ? modelData.image : "file://" + modelData.image) : ""
+                        fillMode: Image.PreserveAspectFit; asynchronous: true
                         sourceSize.width: 600
                     }
                 }

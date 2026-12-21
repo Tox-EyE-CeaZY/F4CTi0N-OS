@@ -184,3 +184,9 @@ def test_page_and_requests_say_tv(tmp_path, header_server):
                 page.evaluate("window.close()")
         finally:
             ctx.close()
+
+
+def test_software_fallback(tmp_path):
+    args = run_launcher(tmp_path, {"FACTION_YOUTUBE_GPU": "off"})
+    assert "--disable-gpu" in args and "--disable-accelerated-video-decode" in args
+    assert not any("AcceleratedVideoDecodeLinuxGL" in arg for arg in args)

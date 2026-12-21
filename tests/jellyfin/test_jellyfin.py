@@ -136,7 +136,11 @@ def test_sign_in_persists_and_top_level_api(monkeypatch):
     orig = session.client_for
     monkeypatch.setattr(session, "client_for", lambda server=None: orig(server, transport=srv))
     assert jf.home_rows()[0]["items"][0]["title"] == "Film"
+    srv.routes[("GET", "/Items")] = (200, {"Items": [EP]})
+    assert jf.search("Pilot")[0]["action"]["item_id"] == "e1"
+    assert srv.calls[-1][2]["searchTerm"] == "Pilot"
     jf.sign_out()
+    assert jf.search("Pilot") == []
     assert jf.signed_in() is None and store.load()["device_id"]
 
 

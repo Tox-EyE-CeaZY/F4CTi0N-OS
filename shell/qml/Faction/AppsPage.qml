@@ -5,29 +5,27 @@ FocusScope {
     signal upOut()
     signal menuFor(var item)
     Text {
-        x: Theme.margin; y: 150
+        anchors.horizontalCenter: parent.horizontalCenter; y: 150
         text: "Apps"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.h1; font.weight: Font.Bold
     }
     Text {
-        x: Theme.margin; y: 220
+        anchors.horizontalCenter: parent.horizontalCenter; y: 220
         text: "Hold Select or press Menu to pin to Home, move or uninstall"
         color: Theme.textFaint; font.family: Theme.font; font.pixelSize: Theme.small
     }
-    GridView {
+    CenteredGrid {
         id: grid
-        x: Theme.margin - 10; y: 290
-        width: parent.width - 2 * Theme.margin + 20; height: parent.height - y
-        cellWidth: 320 + 30; cellHeight: 180 + 44
+        y: 276
+        columns: 5
+        cellWidth: 360; cellHeight: 224
         focus: true
-        clip: false
         model: Apps.apps
-        keyNavigationEnabled: true
-        highlightRangeMode: GridView.ApplyRange
-        preferredHighlightBegin: 40; preferredHighlightEnd: height - 260
+        onUpOut: page.upOut()
         delegate: FocusScope {   // FocusScope: the Card inside must get the key focus (Select, highlight)
             width: grid.cellWidth; height: grid.cellHeight
             Card {
-                x: 10; y: 14
+                id: tile
+                x: grid.rowInset(index) + (parent.width - width) / 2; y: 22
                 item: modelData; style: "app"
                 focus: true
                 onActivated: (it) => Shell.launch(it)
@@ -35,10 +33,9 @@ FocusScope {
             }
             Rectangle {   // pinned dot
                 visible: Apps.pins.indexOf(modelData.id) >= 0
-                x: 10 + 320 - 26; y: 14 + 10; width: 14; height: 14; radius: 7; color: Theme.accent
+                x: tile.x + tile.width - 26; y: tile.y + 10; width: 14; height: 14; radius: 7; color: Theme.accent
             }
         }
-        Keys.onUpPressed: (e) => { if (currentIndex < Math.floor(width / cellWidth)) page.upOut(); else moveCurrentIndexUp() }
     }
     function focusContent() { grid.forceActiveFocus() }
 }

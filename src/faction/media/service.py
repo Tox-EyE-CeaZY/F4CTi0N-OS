@@ -33,6 +33,11 @@ class MediaInterface(ServiceInterface):
         return json.dumps(self.core.query(kind, volume_id, offset, limit))
 
     @method()
+    def Search(self, term: "s") -> "s":
+        term = term.strip()
+        return json.dumps(self.core.query("all", "", 0, 100, search=term) if term else [])
+
+    @method()
     def Rescan(self, volume_id: "s"):
         self.core.rescan(volume_id)
 

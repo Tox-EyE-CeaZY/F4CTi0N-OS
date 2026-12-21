@@ -176,7 +176,10 @@ Window {
                     // the keyboard lost focus to something else: Back still closes it (Backspace there is a delete)
                     if (Osk.open && e.key !== Qt.Key_Backspace) { Osk.hide(); e.accepted = true }
                 } else if (e.key === Qt.Key_Search) {
-                    Nav.go("qr"); e.accepted = true
+                    if (!Nav.top() && !Osk.open && content.item && content.item.goTab) {
+                        content.item.goTab("search", true)
+                        e.accepted = true
+                    }
                 } else if (!e.isAutoRepeat && Player.active && root.mediaKey(e.key)) {
                     e.accepted = true
                 }
@@ -292,7 +295,7 @@ Window {
             if (Launch.screenshot && Launch.page !== "boot") boot.finishNow()
             var p = Launch.page
             if (!p || p === "boot") return
-            if (["home", "apps", "media", "games", "settings"].indexOf(p) >= 0 && content.item.goTab) content.item.goTab(p, true)
+            if (["home", "apps", "media", "games", "search", "settings"].indexOf(p) >= 0 && content.item.goTab) content.item.goTab(p, true)
             else if (p === "qr") qr.show()
             else if (p === "nowplaying" || p === "playing") {
                 Player.playQueue([{title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243},

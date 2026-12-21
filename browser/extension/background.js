@@ -259,3 +259,26 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const [key, v] of Object.entries(DEFAULT_SETTINGS)) if (!(key in cur)) fill[key] = v;
   await chrome.storage.local.set(fill);
 });
+
+// Upgrade the packaged start page only when this worker is actually running.
+// Without the extension, the local page still has its own keyboard and navigation.
+chrome.tabs.onUpdated.addListener((id, change) => {
+  if (change.url === "file:///usr/share/faction/browser/extension/newtab/index.html") {
+    chrome.tabs.update(id, { url: chrome.runtime.getURL("newtab/index.html") }).catch(() => {});
+  }
+});
+
+// Chromium doesn't run content scripts on its internal error pages. Offer a
+// focused Reload button for failed top-level web requests, never interstitials.
+const retryable = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_INTERNET_DISCONNECTED",
+  "net::ERR_NAME_NOT_RESOLVED", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_TIMED_OUT"]);
+chrome.webNavigation.onErrorOccurred.addListener(async ({ tabId, frameId, error, url }) => {
+  if (frameId !== 0 || tabId < 0 || !retryable.has(error) || !/^https?:\/\//i.test(url)) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if ((tab.pendingUrl || tab.url) !== url) return;
+    await chrome.storage.session.set({ ["retry:" + tabId]: { url, error } });
+    await chrome.tabs.update(tabId, { url: chrome.runtime.getURL("newtab/retry.html") });
+  } catch (_) { /* tab closed */ }
+});
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove("retry:" + id));

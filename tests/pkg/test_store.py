@@ -110,3 +110,96 @@ def test_install_uses_the_apps_own_repository(env, runner, monkeypatch):
     monkeypatch.setattr(store, "remote_apps", lambda: [{"id": "org.x.App", "name": "X", "summary": "", "remote": "other"}])
     store.install("org.x.App")
     assert [c for c in runner.calls if c[:2] == ["flatpak", "install"]][0][-2:] == ["other", "org.x.App"]
+
+
+def test_kodi_repair_without_another_download(env, runner):
+    runner.flatpaks.add("tv.kodi.Kodi")
+    assert not store.featured()[0]["installed"]
+    runner.calls.clear()
+    store.install("tv.kodi.Kodi")
+    assert registry.get("tv.kodi.Kodi")["entry"] == "tv.kodi.Kodi"
+    assert all(c[1] == "list" for c in runner.calls)
+
+
+def test_kodi_setup_failure_is_reported(env, runner, monkeypatch):
+    base = runner.run
+
+    def fail(cmd, timeout=0):
+        if cmd[1] == "remote-add":
+            return subprocess.CompletedProcess(cmd, 1, "", "network unavailable")
+        return base(cmd, timeout)
+
+    monkeypatch.setattr(runner, "run", fail)
+    with pytest.raises(installer.InstallError, match="Flathub: network unavailable"):
+        store.install("tv.kodi.Kodi")
+    assert not registry.load() and not runner.flatpaks
+
+
+def test_kodi_existing_remote_and_late_icon(env, runner, monkeypatch):
+    monkeypatch.setattr(store, "_configured_remotes", lambda: [{"name": "flathub"}])
+    monkeypatch.setattr(store, "_flatpak_roots", lambda: [env])
+    store.install("tv.kodi.Kodi")
+    assert not any(c[1] in ("remote-add", "remote-ls") for c in runner.calls)
+    assert not registry.listing()[0]["icon"]
+    icon = env / "app/tv.kodi.Kodi/current/active/files/share/icons/hicolor/512x512/apps/tv.kodi.Kodi.png"
+    icon.parent.mkdir(parents=True)
+    icon.touch()
+    assert registry.listing()[0]["icon"] == str(icon)
+    assert store.featured()[0]["icon"] == str(icon)
+
+
+def test_kodi_no_false_success(env, runner, monkeypatch):
+    monkeypatch.setattr(store.system, "flatpak_apps", lambda: set())
+    with pytest.raises(installer.InstallError, match="did not deploy"):
+        store.install("tv.kodi.Kodi")
+    assert not registry.load()
+
+
+def test_kodi_store_job_over_dbus(env, runner, monkeypatch):
+    import asyncio
+    import json
+    import shutil
+    from faction.common import bus
+    from faction.pkg.service import Packages
+
+    if not shutil.which("dbus-daemon"):
+        pytest.skip("dbus-daemon unavailable")
+    icon = env / "exports/share/icons/hicolor/scalable/apps/tv.kodi.Kodi.svg"
+    icon.parent.mkdir(parents=True)
+    icon.touch()
+    monkeypatch.setattr(store, "_flatpak_roots", lambda: [env])
+
+    async def check():
+        service = Packages(asyncio.get_running_loop())
+        server = await bus.serve("Packages", service)
+        client = await bus.connect("Packages")
+        try:
+            proxy = await bus.proxy(client, "Packages")
+            finished = asyncio.Queue()
+            proxy.on_job_finished(lambda job, ok, msg: finished.put_nowait((job, ok, msg)))
+            app = json.loads(await proxy.call_store_browse(""))[0]
+            job = await proxy.call_store_install(app["id"], app["name"])
+            result, ok, message = await asyncio.wait_for(finished.get(), 5)
+            assert result == job and ok, message
+            installed = json.loads(await proxy.call_list())[0]
+            assert installed["id"] == "tv.kodi.Kodi" and installed["icon"] == str(icon)
+        finally:
+            service.pool.shutdown()
+            client.disconnect()
+            server.disconnect()
+
+    with subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
+                          stdout=subprocess.PIPE, text=True) as daemon:
+        try:
+            monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", daemon.stdout.readline().strip())
+            asyncio.run(check())
+        finally:
+            daemon.terminate()
+
+
+def test_store_preserves_permission_error():
+    result = subprocess.CompletedProcess([], 1, "", "warning: Operation not permitted\n" +
+                                         "error: Cannot deploy Kodi\n" + "x" * 250)
+    message = str(store._flatpak_error("Kodi", result))
+    assert message.startswith("Kodi: error: Cannot deploy Kodi")
+    assert "Operation not permitted" in message

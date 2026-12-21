@@ -4,6 +4,7 @@ import QtQuick
 FocusScope {
     id: f
     property string text: ""
+    property bool centered: false
     property string hint: ""
     property string mode: "text"         // text|search|url|email|number|password|pin
     readonly property string token: "field-" + Math.random().toString(36).slice(2)
@@ -17,6 +18,7 @@ FocusScope {
         border.color: f.activeFocus ? Theme.accent : Qt.rgba(1, 1, 1, 0.18)
     }
     Text {
+        horizontalAlignment: f.centered ? Text.AlignHCenter : Text.AlignLeft
         x: 28; anchors.verticalCenter: parent.verticalCenter
         width: parent.width - 56; elide: Text.ElideRight
         text: f.text ? (f.mode === "password" || f.mode === "pin" ? "•".repeat(f.text.length) : f.text) : f.hint

@@ -7,7 +7,7 @@
   "minimum_chrome_version": "121",
   "icons": { "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
   "background": { "service_worker": "background.js" },
-  "permissions": ["downloads", "downloads.open", "nativeMessaging", "storage", "tabs", "search", "topSites", "declarativeNetRequest"],
+  "permissions": ["downloads", "downloads.open", "nativeMessaging", "storage", "tabs", "webNavigation", "search", "topSites", "declarativeNetRequest"],
   "host_permissions": ["<all_urls>"],
   "incognito": "spanning",
   "chrome_url_overrides": { "newtab": "newtab/index.html" },
