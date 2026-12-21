@@ -210,7 +210,10 @@ Window {
     Connections {
         target: Shell
         function onToast(t, b, i) { toasts.push(t, b, i) }
-        function onNavigate(p) { if (p === "livetv") liveGuide.show(); else if (content.item && content.item.goTab) content.item.goTab(p, true) }
+        function onNavigate(p) {
+            if (p === "livetv") liveGuide.show()
+            else if (p === "jellyfin") { if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory("jellyfin") } }
+            else if (content.item && content.item.goTab) content.item.goTab(p, true) }
         function onShowImage(it) { viewer.view(it) }
         function onGameOverlay(acts, overApp) { if (overApp) appOverlay.showSidebar(acts); else gameOverlay.popup(acts) }
         function onAppOverlayClose() { appOverlay.closeAll() }
@@ -274,7 +277,7 @@ Window {
                 acts.push({id: "forget", label: "Forget", icon: "trash", danger: true})
                 confirm.popup(arg, acts, arg.name); break
             }
-            case "jellyfinSignIn": Shell.toast("Jellyfin", "Open Jellyfin from Home to sign in with a Quick Connect code", "media"); break
+            case "jellyfinSignIn": Shell.toast("Jellyfin", "Open the Jellyfin app (Apps) after setup to sign in", "media"); break
             }
         }
     }

@@ -86,7 +86,7 @@ def main(argv=None) -> int:
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
         "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_, "Clock": shell.clock,
-        "Sfx": sfx, "Player": shell.player, "Volume": shell.volume, "LiveTV": shell.livetv,
+        "Jellyfin": shell.jellyfin, "Sfx": sfx, "Player": shell.player, "Volume": shell.volume, "LiveTV": shell.livetv,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
