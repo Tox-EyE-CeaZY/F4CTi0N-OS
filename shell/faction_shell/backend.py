@@ -110,6 +110,8 @@ BUILTINS = [
      "action": {"type": "builtin", "id": "browser"}},
     {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
+    {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#14112b",
+     "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
     {"id": "faction.steam", "name": "Steam", "icon": "steam", "color": "#1b2838", "tier": "full",
@@ -119,7 +121,7 @@ BUILTINS = [
     {"id": "faction.settings", "name": "Settings", "icon": "settings", "color": "#6b7280",
      "action": {"type": "navigate", "page": "settings"}},
 ]
-DEFAULT_PINS = ["faction.youtube", "faction.browser", "faction.media", "faction.steam"]
+DEFAULT_PINS = ["faction.youtube", "faction.pluto", "faction.browser", "faction.media", "faction.steam"]
 
 
 class Apps(QObject):
@@ -216,6 +218,79 @@ class Apps(QObject):
     def _on_signal(self, comp, member, args):
         if comp == "Packages" and member == "AppsChanged":
             self.refresh()
+
+
+# --------------------------------------------------------------------------- Live TV (Pluto)
+class LiveTv(QObject):
+    """Pluto TV guide for LiveGuide.qml. Channels carry their programs; times are Unix seconds."""
+    guideChanged = Signal()
+    loadingChanged = Signal()
+    toast = Signal(str, str, str)
+    WEB_URL = "https://pluto.tv/live-tv"
+
+    def __init__(self, shell, parent=None):
+        super().__init__(parent)
+        self.shell = shell
+        self._channels, self._categories = [], []
+        self._error, self._loading, self._fetched = "", False, 0.0
+        self._loaded_at = -1e9
+
+    channels = _prop("QVariantList", "_channels", guideChanged)
+    categories = _prop("QVariantList", "_categories", guideChanged)
+    error = _prop(str, "_error", guideChanged)
+    loading = _prop(bool, "_loading", loadingChanged)
+    fetched = Property(float, lambda s: s._fetched, notify=guideChanged)
+
+    @Slot()
+    def open(self):
+        """Guide shown: load it, or refresh a copy older than 5 minutes (shows drift past 'now')."""
+        if not self._channels or time.monotonic() - self._loaded_at > 300:
+            self.refresh(False)
+
+    @Slot(bool)
+    def refresh(self, force=False):
+        if self._loading:
+            return
+        self._loading = True
+        self.loadingChanged.emit()
+        self.shell.providers.livetv_guide(self._got, force=bool(force))
+
+    def _got(self, data):
+        self._loading = False
+        self.loadingChanged.emit()
+        data = data or {}
+        if data.get("channels") or not self._channels:
+            self._channels = data.get("channels") or []
+            self._categories = data.get("categories") or []
+            self._fetched = float(data.get("fetched") or 0)
+            self._loaded_at = time.monotonic()
+        self._error = data.get("error") or ""
+        self.guideChanged.emit()
+        self.shell.refreshLiveRow()
+
+    @Slot(str, "QVariantList")
+    def watch(self, channel_id, channel_ids=None):
+        """Play a channel; channel_ids (the guide's current list) is what CH+/CH- step through."""
+        name = next((c["name"] for c in self._channels if c.get("id") == channel_id), "Pluto TV")
+        key = "livetv"
+        if self.shell._opening(key, name):
+            return
+        if self.shell._mock:
+            self.toast.emit("Mock", f"Would play {name}", "tv")
+            return
+        ids = [str(i) for i in (channel_ids or []) if i] or [c["id"] for c in self._channels] or [channel_id]
+
+        def done(res):
+            if isinstance(res, list):
+                self.shell.runPlayer(key, name, res)
+            else:
+                self.toast.emit("Can't play", res or "Pluto TV didn't answer", "warning")
+        self.shell.providers.livetv_argv(channel_id, ids, done)
+
+    @Slot()
+    def openWeb(self):
+        """Pluto's own web player in the TV browser (fallback when a stream won't play in mpv)."""
+        self.shell._builtin("pluto-web", {"name": "Pluto TV"})
 
 
 # --------------------------------------------------------------------------- Media
@@ -1408,13 +1483,18 @@ class Shell(QObject):
         self.volume.changed.connect(self._volume_read)
         from .network import Network
         self.network = Network(bus, use_mock, self)
+        self.livetv = LiveTv(self, self)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
-                  self.player):
+                  self.player, self.livetv):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
         self.network.message.connect(lambda m: self.toast.emit("Network", m, "wifi"))
         self._jf_rows: list = []
+        self._live_rows: list = []
+        self._live_timer = QTimer(self)          # "On now" moves on: refresh the row every 5 minutes
+        self._live_timer.setInterval(5 * 60 * 1000)
+        self._live_timer.timeout.connect(self.refreshLiveRow)
         self._games: list = []
         self._home: list = []
         self.apps.pinsChanged.connect(self._build_home)
@@ -1534,6 +1614,8 @@ class Shell(QObject):
         self.updates.refresh()
         self.network.start()
         self.refreshLibraries()
+        self.refreshLiveRow()
+        self._live_timer.start()
         self._build_home()
 
     @Slot()
@@ -1541,6 +1623,16 @@ class Shell(QObject):
         self.providers.jellyfin_rows(self._got_jf)
         if self._tier == "full":
             self.providers.games(self._got_games, refresh_art=True)
+
+    @Slot()
+    def refreshLiveRow(self):
+        self.providers.livetv_rows(self._got_live)
+
+    def _got_live(self, rows):
+        rows = rows or []
+        if rows != self._live_rows:
+            self._live_rows = rows
+            self._build_home()
 
     def _got_jf(self, rows):
         self._jf_rows = rows or []
@@ -1562,6 +1654,8 @@ class Shell(QObject):
         pinned = self.apps.pinned_items()
         if pinned:
             rows.append({"id": "apps", "title": "Your apps", "style": "app", "items": pinned})
+        rows += [dict(r, items=[dict(i, color=i.get("color") or mock.color_for(i.get("subtitle", "")))
+                                for i in r.get("items", [])]) for r in self._live_rows]
         if self._games:
             rows.append({"id": "games", "title": "Games", "style": "poster", "items": self._games[:20]})
         rows += rest
@@ -1590,6 +1684,8 @@ class Shell(QObject):
             self.providers.game_launch(item)
         elif t == "media":
             self.playMedia(item)
+        elif t == "livetv":
+            self.livetv.watch(action.get("channel", ""), [])
         else:
             log.info("no launcher for %s", item)
 
@@ -1634,6 +1730,17 @@ class Shell(QObject):
             return
         self.toast.emit("Can't play", "mpv is not installed", "warning")
 
+    def runPlayer(self, key, name, argv):
+        """Start a full-screen player (mpv) like an app, so gamescope shows and focuses it."""
+        if self._via_gamescope(key, name, argv):
+            return
+        pid = _start(argv)
+        if pid:
+            self._launches.started(key, pid)
+            self.launching.emit(name)
+            return
+        self.toast.emit("Can't play", "mpv is not installed", "warning")
+
     def _via_gamescope(self, key, name, argv) -> bool:
         """Under gamescope only the focused, tagged app is shown. Launch through faction.games so
         its windows get tagged and focused (Guide button still brings the shell back)."""
@@ -1669,6 +1776,7 @@ class Shell(QObject):
         browser = ["faction-browser"] if shutil.which("faction-browser") else ["chromium-browser"]
         cmds = {
             "browser": [browser],
+            "pluto-web": [browser + ["--app=" + LiveTv.WEB_URL]],
             # Dedicated app (browser/youtube): own Chromium instance with a TV identity, so
             # youtube.com/tv serves its TV interface instead of "get the YouTube app".
             "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
