@@ -112,6 +112,8 @@ BUILTINS = [
      "action": {"type": "builtin", "id": "youtube"}},
     {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#14112b",
      "action": {"type": "navigate", "page": "livetv"}},
+    {"id": "faction.store", "name": "Store", "icon": "store", "color": "#1d3b53",
+     "action": {"type": "navigate", "page": "store"}},
     {"id": "faction.media", "name": "Media", "icon": "media", "color": "#25c7a8",
      "action": {"type": "navigate", "page": "media"}},
     {"id": "faction.jellyfin", "name": "Jellyfin", "icon": "jellyfin", "color": "#14273d",
@@ -797,6 +799,154 @@ class Prompts(QObject):
             if job is not None:
                 self.toast.emit("Installed" if args[1] else "Install failed", args[2] or job["name"],
                                 "check" if args[1] else "warning")
+
+
+# --------------------------------------------------------------------------- Software center
+class Store(QObject):
+    """Software center (StorePage.qml). Modes: discover (Flathub + added repositories), faction
+    (Faction add-ons), installed (manage), sources (repositories). Talks to org.faction.Packages."""
+    itemsChanged = Signal()
+    loadingChanged = Signal()
+    progressChanged = Signal()
+    modeChanged = Signal()
+    toast = Signal(str, str, str)
+
+    def __init__(self, bus, parent=None):
+        super().__init__(parent)
+        self.bus = bus
+        self._items, self._query, self._error, self._loading = [], "", "", False
+        self._mode = "discover"
+        self._seq = 0
+        self._jobs: dict[str, dict] = {}      # job id -> {kind, id, name}
+        self._progress: dict[str, dict] = {}  # app id -> {percent, message}
+        self._apps_src = None
+        bus.factionSignal.connect(self._on_signal)
+
+    items = _prop("QVariantList", "_items", itemsChanged)
+    query = _prop(str, "_query", itemsChanged)
+    error = _prop(str, "_error", itemsChanged)
+    loading = _prop(bool, "_loading", loadingChanged)
+    progress = _prop("QVariantMap", "_progress", progressChanged)
+    mode = _prop(str, "_mode", modeChanged)
+
+    def attach_apps(self, apps):
+        """Installed tab follows the Apps model."""
+        self._apps_src = apps
+        apps.appsChanged.connect(lambda: self._mode == "installed" and self.browse(self._query))
+
+    @Slot(str)
+    def setMode(self, mode):
+        if mode in ("discover", "faction", "installed", "sources"):
+            self._mode = mode
+            self.modeChanged.emit()
+            self.browse("")
+
+    def _finish_load(self, items, error=""):
+        self._loading = False
+        self.loadingChanged.emit()
+        self._items, self._error = items, error
+        self.itemsChanged.emit()
+
+    @Slot(str)
+    def browse(self, query=""):
+        """Reload the current mode. Late answers for an older request are dropped."""
+        self._seq += 1
+        seq = self._seq
+        q = self._query = query.strip()
+        self._loading = True
+        self.loadingChanged.emit()
+        mode = self._mode
+
+        def done(res, err):
+            if seq != self._seq:
+                return
+            if isinstance(res, list):
+                if mode == "faction" and q:
+                    res = [a for a in res if q.lower() in (a.get("name", "") + " " + a.get("summary", "")).lower()]
+                self._finish_load(res)
+            else:
+                msg = (res or {}).get("error") if isinstance(res, dict) else ""
+                self._finish_load([], msg or _short(err) or "The app store isn't available right now")
+        if mode == "installed":
+            apps = [a for a in (self._apps_src.apps if self._apps_src else []) if not a.get("builtin")]
+            apps = [{"id": a["id"], "name": a.get("name", a["id"]), "icon": a.get("icon") or "", "installed": True,
+                     "summary": a.get("type", "").title(), "kind": "installed"} for a in apps
+                    if not q or q.lower() in a.get("name", "").lower()]
+            self._finish_load(apps)
+        elif mode == "faction":
+            self.bus.call_json("Packages", "StoreAddons", cb=done, default=None)
+        elif mode == "sources":
+            self.bus.call_json("Packages", "StoreSources", cb=done, default=None)
+        else:
+            self.bus.call_json("Packages", "StoreBrowse", q, cb=done, default=None)
+
+    def _begin(self, key, name, kind, call, *args):
+        def started(job, err):
+            if err or not job:
+                self.toast.emit("Failed", _short(err) or name, "warning")
+                self._progress.pop(key, None)
+                self.progressChanged.emit()
+                return
+            self._jobs[job] = {"kind": kind, "id": key, "name": name}
+        self._progress[key] = {"percent": 0, "message": "Starting…"}
+        self.progressChanged.emit()
+        self.bus.call("Packages", call, *args, cb=started)
+
+    @Slot("QVariant")
+    def install(self, item):
+        app_id, name = item.get("id", ""), item.get("name", "") or item.get("id", "")
+        if not app_id or app_id in self._progress:
+            return
+        self._begin(app_id, name, "install", "StoreInstall", app_id, name)
+
+    @Slot("QVariant")
+    def remove(self, item):
+        app_id = item.get("id", "")
+        if not app_id:
+            return
+        self.bus.call("Packages", "Remove", app_id)
+        for it in self._items:
+            if it.get("id") == app_id:
+                it["installed"] = False
+        self.itemsChanged.emit()
+
+    @Slot(str)
+    def addSource(self, url):
+        url = url.strip()
+        if url:
+            self._begin("source:" + url, "Repository", "source", "StoreAddSource", url)
+
+    @Slot("QVariant")
+    def removeSource(self, item):
+        key = item.get("url") if item.get("kind") == "addons" else item.get("name")
+        if key and not item.get("builtin"):
+            self._begin("source:" + key, item.get("name", "Repository"), "source", "StoreRemoveSource", item["kind"], key)
+
+    def _on_signal(self, comp, member, args):
+        if comp != "Packages":
+            return
+        if member == "AppsChanged" and self._mode in ("faction", "discover"):
+            self.browse(self._query)
+        elif member == "JobProgress" and args[0] in self._jobs:
+            self._progress[self._jobs[args[0]]["id"]] = {"percent": int(args[1]), "message": args[2]}
+            self.progressChanged.emit()
+        elif member == "JobFinished" and args[0] in self._jobs:
+            job = self._jobs.pop(args[0])
+            self._progress.pop(job["id"], None)
+            self.progressChanged.emit()
+            if job["kind"] == "source":
+                self.toast.emit("Repositories" if args[1] else "Couldn't change repositories",
+                                "Updated" if args[1] else _short(args[2]), "check" if args[1] else "warning")
+                if self._mode == "sources":
+                    self.browse("")
+                return
+            if args[1]:
+                for it in self._items:
+                    if it.get("id") == job["id"]:
+                        it["installed"] = True
+                self.itemsChanged.emit()
+            self.toast.emit("Installed" if args[1] else "Install failed", args[2] or job["name"],
+                            "check" if args[1] else "warning")
 
 
 # --------------------------------------------------------------------------- Phone remote / QR
@@ -1538,8 +1688,10 @@ class Shell(QObject):
         self.jellyfin = JellyfinCtl(use_mock, self)
         self.jellyfin.signedIn.connect(self.refreshLibraries)
         self.livetv = LiveTv(self, self)
+        self.store = Store(bus, self)
+        self.store.attach_apps(self.apps)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
-                  self.player, self.livetv, self.clock, self.jellyfin):
+                  self.player, self.livetv, self.clock, self.jellyfin, self.store):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
