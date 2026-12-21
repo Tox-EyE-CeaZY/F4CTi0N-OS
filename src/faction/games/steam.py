@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from ..common import paths
-from . import vdf
+from . import desktop, vdf
 
 
 def shared_library() -> Path:
@@ -196,6 +196,8 @@ def shortcuts(root: Path) -> list[dict]:
             name = sc.get("appname", "")
             appid = sc.get("appid")
             if not name or appid is None:
+                continue
+            if desktop.is_launcher(name, sc.get("exe", "")):    # Lutris etc. added as a shortcut
                 continue
             uid = appid & 0xFFFFFFFF
             g = {
