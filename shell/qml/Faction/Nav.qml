@@ -67,6 +67,7 @@ QtObject {
         if (!t || !window || !t.open) return
         var f = window.activeFocusItem
         if (!f || contains(t, f)) return
+        if (t.modalKeys) { t.forceActiveFocus(); return }   // e.g. the keyboard: nothing else may hold the remote
         for (var i = 0; i < stack.length - 1; i++)
             if (contains(stack[i], f)) { t.forceActiveFocus(); return }
     }

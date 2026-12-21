@@ -5,6 +5,7 @@ Overlay {
     id: kb
     dim: false
     closeOnBack: false
+    property bool modalKeys: true
     z: 90
     property string value: ""
     property bool shift: false
