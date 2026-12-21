@@ -1,5 +1,8 @@
 # inputd creates the "F4CTi0N Remote" virtual device and reads every input device.
 KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
+# Apple Bluetooth HID (gen-1 Siri Remote): BlueZ's HoG plugin gives it only a hidraw node, which
+# inputd must read and unlock (feature report write). 0005 = BUS_BLUETOOTH, 004C = Apple (BT SIG).
+SUBSYSTEM=="hidraw", KERNELS=="0005:004C:*", GROUP="input", MODE="0660"
 # IR receivers (rc-core) so inputd can switch protocols / learn scancodes.
 SUBSYSTEM=="rc", GROUP="input", MODE="0664"
 KERNEL=="lirc[0-9]*", GROUP="input", MODE="0660"

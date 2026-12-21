@@ -43,3 +43,12 @@ def test_pairing_mode_flags():
     assert c.in_pairing_mode({})
     assert c.in_pairing_mode({"AdvertisingFlags": bytes([0x06])})
     assert not c.in_pairing_mode({"AdvertisingFlags": bytes([0x04])})
+
+
+def test_siri_remote_advertising_its_serial():
+    props = {"Name": "C07TQ1ABJ1GQ", "ManufacturerData": {0x004C: b"\x01"},
+             "UUIDs": ["00001812-0000-1000-8000-00805f9b34fb"], "Icon": "phone"}
+    assert c.classify(props) == c.REMOTE
+    assert c.display_name(props) == "Apple TV Remote"
+    iphone = {"Name": "iPhone", "ManufacturerData": {0x004C: b"\x10"}}
+    assert not c.is_siri_remote(iphone) and c.display_name(iphone) == "iPhone"

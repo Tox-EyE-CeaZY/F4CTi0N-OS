@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: The Apple TV (Siri) Remote now works: buttons, swipes, and its touch surface as a pointer in the browser.
 - fixed: Coming back from Desktop mode no longer leaves the remote dead, the screen flashing or the controller dropping. Leaving the desktop now closes everything it started (like Steam) before TV mode opens.
 - new: In Desktop mode, the remote's Input button and holding Home open a menu: Back to F4CTi0N, Steam Big Picture, or stay on the desktop.
 - new: Use your own picture as your profile avatar. Pictures in Downloads and Pictures show up after the built-in avatars in Pick your look.
