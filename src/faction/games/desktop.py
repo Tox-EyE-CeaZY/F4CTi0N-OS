@@ -12,6 +12,18 @@ FIELD_CODES = re.compile(r"%[fFuUdDnNickvm%]")
 # Exec targets already covered by dedicated scanners → skip to avoid duplicates
 LAUNCHER_URLS = ("steam://rungameid", "heroic://launch", "lutris:rungameid", "lutris:rungame")
 SKIP_IDS = {"steam.desktop", "com.valvesoftware.Steam.desktop"}
+# Game-store clients: they are apps with their own tile, not entries for the Games row.
+LAUNCHER_NAME = re.compile(
+    r"^(steam(\s+(big\s*picture|game\s*mode|gaming\s*mode|deck(\s+ui)?))?(\s+\(.*\))?|lutris|"
+    r"heroic(\s+games\s+launcher)?|bottles|itch|minigalaxy|gog\s+galaxy)$", re.I)
+LAUNCHER_EXEC = re.compile(r"(-gamepadui|-bigpicture|steam://open/bigpicture|\blutris\b|net\.lutris\.Lutris|"
+                           r"com\.heroicgameslauncher\.hgl|\bheroic\b|com\.valvesoftware\.Steam)", re.I)
+
+
+def is_launcher(name: str, exec_line: str, did: str = "") -> bool:
+    if did in SKIP_IDS or LAUNCHER_NAME.match(name.strip()):
+        return True
+    return bool(LAUNCHER_EXEC.search(exec_line)) and not re.search(r"(rungame|launch\?appName)", exec_line)
 
 
 def app_dirs(home: Path = HOME) -> list[Path]:
@@ -101,7 +113,7 @@ def scan(home: Path = HOME, include_apps: bool = True) -> list[dict]:
                 out[did] = None
                 continue
             cats = [c for c in e.get("Categories", "").split(";") if c]
-            is_game = "Game" in cats
+            is_game = "Game" in cats and not is_launcher(e["Name"], e["Exec"], did)
             if not is_game and not include_apps:
                 continue
             out[did] = {

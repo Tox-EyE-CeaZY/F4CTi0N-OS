@@ -359,3 +359,17 @@ def test_menus_draw_over_the_running_app(home):
     outside.show_overlay("0x1", True)
     outside.in_game, outside.proc, outside.entry = True, P(), {"id": "x", "source": "custom"}
     assert cmds == [] and not outside.in_front()
+
+
+def test_store_clients_are_not_games(tmp_path):
+    apps = tmp_path / ".local/share/applications"
+    apps.mkdir(parents=True)
+    for fn, name, ex in (("steam-bp.desktop", "Steam Big Picture", "steam -gamepadui"),
+                         ("net.lutris.Lutris.desktop", "Lutris", "lutris %U"),
+                         ("hgl.desktop", "Heroic Games Launcher", "heroic %U"),
+                         ("celeste.desktop", "Celeste", "celeste")):
+        (apps / fn).write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec={ex}\nCategories=Game;\n")
+    want = {"Steam Big Picture", "Lutris", "Heroic Games Launcher", "Celeste"}
+    kinds = {x["title"]: x["kind"] for x in desktop.scan(tmp_path) if x["title"] in want}
+    assert kinds == {"Steam Big Picture": "app", "Lutris": "app", "Heroic Games Launcher": "app", "Celeste": "game"}
+    assert not desktop.is_launcher("Portal 2", "steam steam://rungameid/620")
