@@ -47,7 +47,7 @@ An installable TV/media OS based on Fedora Atomic (Bazzite bootc image). It boot
 - Settings → Power: sleep mode, a screen-off timer that skips video and games, and the smart-plug toggle.
 
 ## Known gaps / to verify on hardware
-- Apple TV (Siri) Remote gen 1: the BLE touch bridge is untested. Gen 2/3 is planned.
+- Apple TV (Siri) Remote gen 1: inputd reads and unlocks its hidraw node (BlueZ HoG gives it no input device). Hardware-untested. Gen 2/3 is planned.
 - onn remote: VolUp, VolDown and Assistant sent nothing on Windows or Android. Assistant likely uses Google's ATV voice GATT service and needs a custom BLE listener (planned). Confirm the remote's BT name with `bluetoothctl info`. The YouTube and Netflix app ids are guesses.
 - Mode switcher and Steam launch through gamescope: untested.
 - Chrome Flatpak policy path is unverified. YouTube TV user-agent mode is experimental.

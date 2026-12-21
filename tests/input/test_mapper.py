@@ -89,29 +89,48 @@ def test_ir_scancode_only_press(store, tmp_path):
     assert out[1:] == [Key("play_pause", 1), Key("play_pause", 0)]
 
 
+def siri_touch(x, y, state=4):
+    """hidraw report 0xFC with one finger at (x, y) in remote coordinates (+y up)."""
+    b = bytearray(14)
+    b[0], b[1], b[3] = siri.REPORT_ID, 1, 0x32
+    xx, yy = x & 0xFFF, y & 0xFFF
+    b[7], b[8], b[9] = xx & 0xFF, (xx >> 8) | (yy & 0x0F) << 4, yy >> 4
+    b[13] = state
+    return bytes(b)
+
+
+def test_siri_finger_decoding():
+    assert siri.finger(siri_touch(-1000, 300)[7:14]) == (-1000, -300, 4)
+    assert siri.finger(siri_touch(-182, -1074, 7)[7:14]) == (-182, 1074, 7)
+
+
 def test_siri_touch_swipes_become_dpad_steps(store):
     info = siri.device_info("aa:bb:cc:dd:ee:ff")
     m = mk(store, info)
     assert m.profile["id"] == "apple-siri-remote"
     dec = siri.SiriDecoder()
-
-    def touch(x, y):
-        b = bytearray(13)
-        b[0], b[2] = 1, siri.TOUCH_MARK
-        b[6], b[7], b[8] = x % 255, x // 255, y & 0xFF
-        return bytes(b)
-
     out = []
-    for i, x in enumerate(range(100, 1900, 100)):
-        out += run(m, dec.feed(touch(x, 10)), i * 0.01)
+    for i, x in enumerate(range(-1800, -200, 80)):
+        out += run(m, dec.feed(siri_touch(x, 0)), i * 0.01)
     rights = [o for o in out if o == Key("right", 1)]
     assert len(rights) >= 3
-    out = run(m, dec.feed(bytes([0, 0])), 0.2)
+    out = run(m, dec.feed(siri_touch(-200, 0, state=7)), 0.2)   # lift frame
     assert Swipe("right") in out
-    # buttons
-    assert run(m, dec.feed(bytes([0, 0x80])))[0] == Key("select", 1)
-    assert run(m, dec.feed(bytes([0, 0x00]))) == [Key("select", 0)]
-    assert run(m, dec.feed(bytes([0, 0x10]))) == [Key("search", 1)]
+    assert not dec.touching
+    # buttons, in buttons-only reports and inside touch reports
+    fc = siri.REPORT_ID
+    assert run(m, dec.feed(bytes([fc, 0, 0x80])))[0] == Key("select", 1)
+    assert run(m, dec.feed(bytes([fc, 0, 0x00]))) == [Key("select", 0)]
+    assert run(m, dec.feed(bytes([fc, 0, 0x10]))) == [Key("search", 1)]
+    assert dec.feed(bytes([0xFB, 0, 0x01])) == []          # other report ids are ignored
+
+
+def test_siri_buttons_only_report_ends_touch():
+    dec = siri.SiriDecoder()
+    dec.feed(siri_touch(-900, 0))
+    assert dec.touching
+    evs = dec.feed(bytes([siri.REPORT_ID, 0, 0]))
+    assert siri.Ev("EV_KEY", "BTN_TOUCH", 0) in evs and not dec.touching
 
 
 def test_release_all(store):
