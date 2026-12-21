@@ -85,7 +85,7 @@ def main(argv=None) -> int:
         "Shell": shell, "Apps": shell.apps, "Media": shell.media, "Devices": shell.devices,
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
-        "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_,
+        "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_, "Clock": shell.clock,
         "Sfx": sfx, "Player": shell.player, "Volume": shell.volume,
     }.items():
         ctx.setContextProperty(name, obj)

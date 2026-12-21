@@ -1218,6 +1218,51 @@ class Power(QObject):
         self.shell.bus.call("Power", "SetPowerRestore", on, cb=done)
 
 
+class Clock(QObject):
+    """Time zone + clock text. org.faction.Clock (root) changes the zone; the shell re-reads it with
+    time.tzset() so the top bar follows at once (Qt caches the zone, so the text is formatted here)."""
+    infoChanged = Signal()
+    toast = Signal(str, str, str)
+
+    def __init__(self, bus, parent=None):
+        super().__init__(parent)
+        self.bus = bus
+        self._info = {}
+
+    info = _prop("QVariantMap", "_info", infoChanged)
+
+    @Slot(result=str)
+    def text(self):
+        time.tzset()
+        return time.strftime("%I:%M %p").lstrip("0")
+
+    @Slot()
+    def refresh(self):
+        def done(res, err):
+            self._info = res if isinstance(res, dict) else {}
+            self.infoChanged.emit()
+        self.bus.call_json("Clock", "Info", cb=done, default=None)
+
+    @Slot()
+    def nextZone(self):
+        zones = self._info.get("zones") or []
+        if not zones:
+            return
+        cur = self._info.get("timezone")
+        zone = zones[(zones.index(cur) + 1) % len(zones)] if cur in zones else zones[0]
+
+        def done(res, err):
+            if err or res is False:
+                self.toast.emit("Time zone", "Couldn't change it", "warning")
+            self.refresh()
+            self.infoChanged.emit()
+        self.bus.call("Clock", "SetTimezone", zone, cb=done)
+
+    @Slot(bool)
+    def setNtp(self, on):
+        self.bus.call("Clock", "SetNtp", on, cb=lambda r, e: self.refresh())
+
+
 class InputWatcher(QObject):
     """App-wide filter: keeps the idle clock fresh, turns the power key into Sleep, and while the screen is
     off wakes on any key/pointer/touch event and swallows that press (and its release)."""
@@ -1401,6 +1446,7 @@ class Shell(QObject):
         self.osk = Osk(bus, self)
         self.modes = Modes(self, self)
         self.power_ = Power(self, parent=self)
+        self.clock = Clock(bus, self)
         from .player import Player
         self.player = Player(use_mock, self)
         self.volume = Volume(mock=use_mock, parent=self)
@@ -1409,7 +1455,7 @@ class Shell(QObject):
         from .network import Network
         self.network = Network(bus, use_mock, self)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
-                  self.player):
+                  self.player, self.clock):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
@@ -1532,6 +1578,7 @@ class Shell(QObject):
         self.media.refresh()
         self.devices.refresh()
         self.updates.refresh()
+        self.clock.refresh()
         self.network.start()
         self.refreshLibraries()
         self._build_home()

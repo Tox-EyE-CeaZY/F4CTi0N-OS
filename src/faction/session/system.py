@@ -1,4 +1,4 @@
-"""faction-system: root daemon hosting org.faction.Accounts, Network, Desktop, Power, Console and Updater (system bus)."""
+"""faction-system: root daemon hosting org.faction.Accounts, Network, Desktop, Power, Clock, Console and Updater (system bus)."""
 import asyncio
 import signal
 
@@ -7,6 +7,7 @@ from .accounts import AccountsInterface
 from .network import NetworkInterface
 from .desktop import DesktopInterface
 from .power import PowerInterface
+from .clock import ClockInterface
 from .console import ConsoleService
 from faction.updater.service import UpdaterInterface
 
@@ -16,6 +17,7 @@ async def run() -> None:
     await lbus.serve("Network", NetworkInterface())
     await lbus.serve("Desktop", DesktopInterface())
     await lbus.serve("Power", PowerInterface())
+    await lbus.serve("Clock", ClockInterface())
     await lbus.serve("Updater", UpdaterInterface())
     await ConsoleService().serve(await lbus.connect("Console"))
     stop = asyncio.Event()

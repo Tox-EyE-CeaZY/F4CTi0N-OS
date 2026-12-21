@@ -323,6 +323,11 @@ FocusScope {
                          onClicked: nameField.edit() }
             TvField { id: nameField; visible: false; hint: "Device name"; text: Settings.values["device_name"] || ""
                       onAccepted: (t) => Settings.set("device_name", t) }
+            SettingRow { label: "Time zone"; icon: "globe"; value: (Clock.info.timezone || "").replace("_", " "); chevron: true
+                         detail: Clock.info.ntp === false ? "Automatic time is off" : (Clock.info.synced ? "Time set automatically" : "Waiting for network time")
+                         onClicked: Clock.nextZone() }
+            SettingRow { label: "Set time automatically"; toggle: true; checked: Clock.info.ntp !== false
+                         onClicked: Clock.setNtp(!checked) }
             SettingRow { label: "Switch to Desktop"; icon: "desktop"; detail: "Full desktop. TV mode stops completely until you return."
                          onClicked: Nav.go("confirmDesktop") }
             SettingRow { label: Shell.safeMode ? "Leave Safe Mode" : "Safe Mode"; icon: "shield"

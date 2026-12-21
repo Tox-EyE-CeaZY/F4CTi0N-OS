@@ -437,8 +437,29 @@ class Power(MockService):
         return True
 
 
+class Clock(MockService):
+    """org.faction.Clock (system bus): Info() -> json, SetTimezone(s) -> b, SetNtp(b) -> b."""
+    component = "Clock"
+    ZONES = ["America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "UTC", "Europe/London"]
+
+    def __init__(self, emit):
+        super().__init__(emit)
+        self.zone, self.ntp = "UTC", True
+
+    def Info(self):
+        return json.dumps({"timezone": self.zone, "ntp": self.ntp, "synced": self.ntp, "zones": self.ZONES})
+
+    def SetTimezone(self, zone):
+        self.zone = zone
+        return True
+
+    def SetNtp(self, on):
+        self.ntp = bool(on)
+        return True
+
+
 def build_all(emit):
-    return {cls.component: cls(emit) for cls in (Input, Pairing, Media, Packages, Remote, Updater, Accounts, Network, Power)}
+    return {cls.component: cls(emit) for cls in (Input, Pairing, Media, Packages, Remote, Updater, Accounts, Network, Power, Clock)}
 
 
 MOCK_PASSKEY = "a b x y up down"  # mock greeter accepts this sequence for p1
