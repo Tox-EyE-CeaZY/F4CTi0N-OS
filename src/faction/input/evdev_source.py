@@ -1,7 +1,9 @@
 """Real devices: enumerate /dev/input/event*, follow hotplug, grab, and pump events into InputCore.
 
-Needs python3-evdev. Hotplug uses python3-pyudev when present, otherwise a cheap 2 s rescan of
-/dev/input (a directory listing; no CPU cost worth measuring).
+Needs python3-evdev. Hotplug uses python3-pyudev when present, plus a cheap rescan of /dev/input
+(a directory listing; no CPU cost worth measuring) every RESCAN_S as a safety net: a node whose
+open failed (permissions not applied yet, device still settling) is picked up on the next pass
+instead of being lost until the remote reconnects.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from .events import AbsRange, DeviceInfo, Ev
 
 log = logging.getLogger(__name__)
 
+RESCAN_S = 3.0
 BUS_NAMES = {0x03: "usb", 0x05: "bt", 0x18: "ir", 0x06: "virtual", 0x11: "internal", 0x19: "internal"}
 # 0x11 BUS_I8042 (PS/2 laptop keyboards), 0x19 BUS_HOST
 
@@ -71,6 +74,7 @@ class EvdevSource:
         """kick(): ask the daemon loop to re-run core.poll() timers now."""
         self.core, self.kick = core, kick
         self.open: dict[str, tuple[object, str]] = {}     # path -> (InputDevice, device id)
+        self.ignored: set[str] = set()                     # opened fine, core didn't want it
         self._type_names: dict[int, str] = {}
         self._code_names: dict[tuple[int, int], str] = {}
 
@@ -100,7 +104,8 @@ class EvdevSource:
             paths = {f"/dev/input/{n}" for n in os.listdir("/dev/input") if n.startswith("event")}
         except OSError:
             paths = set()
-        for p in sorted(paths - self.open.keys()):
+        self.ignored &= paths
+        for p in sorted(paths - self.open.keys() - self.ignored):
             self.add(p)
         for p in list(self.open.keys() - paths):
             self.remove(p)
@@ -113,17 +118,24 @@ class EvdevSource:
             dev = InputDevice(path)
         except OSError as e:
             if e.errno not in (errno.ENOENT, errno.ENODEV):
-                log.debug("open %s: %s", path, e)
+                log.info("open %s: %s (retrying)", path, e)
             return
-        info = info_from_evdev(dev)
+        try:
+            info = info_from_evdev(dev)
+        except OSError as e:     # device vanished while we read its capabilities
+            log.info("read %s: %s (retrying)", path, e)
+            dev.close()
+            return
         d = self.core.add_device(info, _Handle(dev))
         if d is None:
             dev.close()
+            self.ignored.add(path)
             return
         self.open[path] = (dev, d.id)
         asyncio.get_running_loop().add_reader(dev.fd, self._readable, path)
 
     def remove(self, path: str) -> None:
+        self.ignored.discard(path)
         entry = self.open.pop(path, None)
         if not entry:
             return
@@ -177,8 +189,10 @@ class EvdevSource:
                     elif d.action == "remove":
                         self.remove(node)
             loop.add_reader(mon.fileno(), on_udev)
-            await asyncio.Event().wait()
         except ImportError:
-            while True:
-                await asyncio.sleep(2.0)
-                self.scan()
+            pass
+        except Exception as e:     # no netlink (containers): polling alone still works
+            log.warning("udev monitor unavailable, polling /dev/input: %s", e)
+        while True:
+            await asyncio.sleep(RESCAN_S)
+            self.scan()
