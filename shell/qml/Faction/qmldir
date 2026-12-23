@@ -31,6 +31,7 @@ Toasts 1.0 Toasts.qml
 LaunchingOverlay 1.0 LaunchingOverlay.qml
 ImageViewer 1.0 ImageViewer.qml
 WhatsNew 1.0 WhatsNew.qml
+WelcomeBack 1.0 WelcomeBack.qml
 GameOverlay 1.0 GameOverlay.qml
 ContextMenu 1.0 ContextMenu.qml
 BootSplash 1.0 BootSplash.qml

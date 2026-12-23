@@ -72,7 +72,13 @@ fi
 
 if [ "${1:-}" = --setup ]; then          # background install (below)
   setup || exit 1
-  notify "Paramount+ is ready" "Google Chrome is installed. Open Paramount+ again to start watching." check
+  exec 9>&-
+  # Open Paramount+ through the shell (so gamescope shows its window) unless something else is
+  # on screen by now; then just say it's ready.
+  opened="$(timeout 10s busctl --user call org.faction.Shell /org/faction/Shell org.faction.Shell OpenApp s faction.paramount 2>/dev/null || true)"
+  if [ "$opened" != "b true" ]; then
+    notify "Paramount+ is ready" "Google Chrome is installed. Open Paramount+ to start watching." check
+  fi
   exit 0
 fi
 

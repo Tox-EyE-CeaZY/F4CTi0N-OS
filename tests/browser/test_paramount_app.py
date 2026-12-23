@@ -27,7 +27,7 @@ def setup_env(tmp_path, chrome_installed: bool, setup_ok: bool = True):
          "echo '[  3%] Installing app and runtimes…' >&2; "
          "echo \"error: Couldn't install Google Chrome: error: No space left on device\" >&2; exit 1"))
     fake(bindir, "faction-browser", f'echo "browser $* hw=${{FACTION_BROWSER_HW_DECODE:-}}" >> "{log}"')
-    fake(bindir, "busctl", f'echo "notify $*" >> "{log}"')
+    fake(bindir, "busctl", f'echo "notify $*" >> "{log}"; case "$*" in *OpenApp*) echo "${{OPEN_REPLY:-b true}}";; esac')
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "HOME": str(tmp_path),
            "XDG_CONFIG_HOME": str(tmp_path / "config"), "XDG_STATE_HOME": str(tmp_path / "state")}
     return env, log
@@ -51,22 +51,33 @@ def wait_for(path: Path, text: str, timeout=10.0):
     raise AssertionError(f"{text!r} not in {path.read_text() if path.exists() else '(missing)'}")
 
 
-def test_first_launch_installs_chrome_in_background(tmp_path):
+def test_first_launch_installs_chrome_in_background_then_opens(tmp_path):
     env, log = setup_env(tmp_path, chrome_installed=False)
     r = run(env)
     assert r.returncode == 0, r.stderr
-    # Returns at once (the install takes minutes), then the detached setup reports back.
-    wait_for(log, "Paramount+ is ready")
+    # Returns at once (the install takes minutes); the detached setup then asks the shell to
+    # open the tile, so gamescope tags Chrome's window like any launch.
+    wait_for(log, "OpenApp")
     lines = log.read_text().splitlines()
     assert any(l.startswith("notify") and "Installing Google Chrome" in l for l in lines)
     assert "setup --keep-engine" in lines
+    assert any("OpenApp s faction.paramount" in l for l in lines)
+    assert not any("Paramount+ is ready" in l for l in lines)
     assert not any(l.startswith("browser ") for l in lines)
+
+
+def test_setup_says_ready_when_shell_wont_open(tmp_path):
+    env, log = setup_env(tmp_path, chrome_installed=False)
+    env["OPEN_REPLY"] = "b false"          # another app is on screen
+    r = run(env, "--setup")
+    assert r.returncode == 0, r.stderr
+    assert "Paramount+ is ready" in log.read_text()
 
 
 def test_later_launch_skips_setup(tmp_path):
     env, log = setup_env(tmp_path, chrome_installed=False)
     run(env)
-    wait_for(log, "Paramount+ is ready")
+    wait_for(log, "OpenApp")
     log.write_text("")
     r = run(env)
     assert r.returncode == 0, r.stderr

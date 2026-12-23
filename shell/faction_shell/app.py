@@ -36,11 +36,38 @@ def parse(argv):
     return p.parse_args(argv[1:])
 
 
+def _log_to_file():
+    """The TV session sends the shell's stderr to tty1, where nobody can read it after a freeze. Keep a copy
+    in ~/.local/state/faction/shell.log (two 1 MB files), QML warnings included."""
+    from logging.handlers import RotatingFileHandler
+    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "faction"
+    try:
+        state.mkdir(parents=True, exist_ok=True)
+        h = RotatingFileHandler(state / "shell.log", maxBytes=1 << 20, backupCount=1, encoding="utf-8")
+    except OSError:
+        return
+    h.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+    logging.getLogger().addHandler(h)
+    try:
+        from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+    except ImportError:
+        return
+    qt = logging.getLogger("qt")
+    levels = {QtMsgType.QtDebugMsg: logging.DEBUG, QtMsgType.QtInfoMsg: logging.INFO,
+              QtMsgType.QtWarningMsg: logging.WARNING, QtMsgType.QtCriticalMsg: logging.ERROR,
+              QtMsgType.QtFatalMsg: logging.CRITICAL}
+
+    def handler(kind, ctx, msg):
+        qt.log(levels.get(kind, logging.WARNING), "%s", msg)
+    qInstallMessageHandler(handler)
+
+
 def main(argv=None) -> int:
     args = parse(argv or sys.argv)
     args.greeter = args.greeter or os.environ.get("FACTION_GREETER") == "1"
     logging.basicConfig(level=os.environ.get("FACTION_LOG", "INFO"),
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    _log_to_file()
     from . import tier as tiermod
     from .profiles import safe_mode_requested
     tier = tiermod.detect(args.tier)
@@ -99,8 +126,10 @@ def main(argv=None) -> int:
         "preselect": os.environ.get("FACTION_GREETER_PRESELECT", "")})
     from .backend import InputWatcher
     watcher = InputWatcher(shell.power_, app)
-    app.installEventFilter(sfx)        # installed first = runs after the watcher (it swallows wake presses)
-    app.installEventFilter(watcher)
+    app.installEventFilter(sfx)        # installed first = runs last (after the watcher and the focus rescue)
+    from .focusfix import install as install_focus_rescue
+    _focus_rescue = install_focus_rescue(app)   # keys at a window Qt hasn't activated: refocus, replay
+    app.installEventFilter(watcher)    # runs first: it swallows wake presses
     engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
     if not engine.rootObjects():
         logging.error("failed to load QML")

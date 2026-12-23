@@ -54,7 +54,9 @@ class Network(QObject):
         if raw.get("connected"):
             conn = {"kind": "ethernet" if raw.get("type") == "ethernet" else "wifi",
                     "ssid": raw.get("name") or ("Ethernet" if raw.get("type") == "ethernet" else ""),
-                    "strength": raw.get("strength", 100), "internet": raw.get("internet", True)}
+                    "strength": raw.get("strength", 100), "internet": raw.get("internet", True),
+                    "ip": raw.get("ip", ""), "gateway": raw.get("gateway", ""),
+                    "dns": raw.get("dns") or [], "mac": raw.get("mac", "")}
         self._state = {"connected": conn, "aps": raw.get("aps", []), "available": True,
                        "wifi_present": raw.get("wifi_present", True), "hotspot": raw.get("hotspot")}
         self.stateChanged.emit()
