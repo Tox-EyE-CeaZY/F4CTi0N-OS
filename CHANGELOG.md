@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: A remote button that got stuck (its release was lost) no longer blocks that button for every other remote; it is let go automatically.
 - improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
 - improved: YouTube shows a splash screen while it loads instead of a blank gray window.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
