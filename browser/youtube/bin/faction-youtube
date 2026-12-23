@@ -19,6 +19,7 @@ set -euo pipefail
 
 SHARE="${FACTION_SHARE:-/usr/share/faction}"
 EXT_DIR="${FACTION_YOUTUBE_EXT:-$SHARE/youtube/extension}"
+LONGPRESS_DIR="${FACTION_YOUTUBE_LONGPRESS:-$SHARE/youtube/longpress}"
 VT_REF="rocks.shy.VacuumTube"
 
 setting() { # setting KEY DEFAULT
@@ -123,5 +124,14 @@ bin="$(chromium_bin)" || { echo "faction-youtube: Chromium is not installed" >&2
 ext_flags=()
 if [ "${FACTION_YOUTUBE_EXTENSION:-$(setting youtube.extension off)}" = on ]; then
   ext_flags=(--load-extension="$(writable_extension "$EXT_DIR")")
+fi
+# Long-press shim (holding OK opens YouTube's options menu): its own tiny extension, no network
+# rules, so it doesn't share the full extension's gray-screen suspicion. youtube.longpress = off disables it.
+if [ "$(setting youtube.longpress on)" = on ] && [ -d "$LONGPRESS_DIR" ]; then
+  if [ "${#ext_flags[@]}" -gt 0 ]; then
+    ext_flags=("${ext_flags[0]},$LONGPRESS_DIR")
+  else
+    ext_flags=(--load-extension="$LONGPRESS_DIR")
+  fi
 fi
 exec "$bin" "${ext_flags[@]}" "${flags[@]}"
