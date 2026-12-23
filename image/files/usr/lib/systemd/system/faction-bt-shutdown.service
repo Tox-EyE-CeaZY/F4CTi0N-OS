@@ -1,0 +1,17 @@
+[Unit]
+Description=F4CTi0N: close the Bluetooth controller cleanly before shutdown/restart
+Documentation=file:///usr/share/doc/faction/HANDOFF.md
+# Stopped before bluetooth.service at shutdown (reverse of After=), so bluetoothd is still there
+# to power the adapter off. The 2015 MBP's Broadcom chip comes up hung after ~1 in 3 warm restarts.
+After=bluetooth.service dbus.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/faction-btguard --shutdown
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
