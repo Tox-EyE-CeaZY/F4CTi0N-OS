@@ -5,6 +5,8 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 
 ## Unreleased
 - new: Press Home during a YouTube video and it keeps playing in a small window on Home. Play/Pause pauses it; hold Home for Back to video or Close video. Turn it off in Settings → Apps → YouTube.
+- improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
+- improved: YouTube shows a splash screen while it loads instead of a blank gray window.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
 - improved: The App Store uses four centered app cards per row, with centered tabs and search.

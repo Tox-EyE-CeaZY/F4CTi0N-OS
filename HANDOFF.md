@@ -61,7 +61,7 @@ A 2015 MacBook Pro (i5) used as a TV box over HDMI. Its keyboard and trackpad ar
 - **Apps:** 19 USB media · 20 Updater · 22 browser fixes · 25 games/controller · 26 YouTube · 29 Pluto TV · 31 Now Playing · 32 multi-app/recents · 34 browser kiosk/start page, no 60 s D-Bus stall · 36 hide Big Picture/Lutris · 37 Jellyfin · 39 App Store (Flathub, add-ons, repos) · 41 Pluto volume.
 
 ## Open issues and next steps
-1. **Siri Remote touchpad:** swipes, edge clicks, and a browser touchpad (pointer) mode are not done. Gen 2/3 aren't decoded.
+1. **Siri Remote touchpad:** pointer mode works on the MBP (2026-12-23) but stuttered. The cursor now follows a resampled path (`input/touchsmooth.py`: remote timestamps, 120 Hz output, ~10-20 ms adaptive delay, sub-pixel carry). `journalctl -u faction-inputd | grep "Siri Remote touch"` shows the link timing for the first 5 touches per connection; confirm on hardware. Gen 2/3 aren't decoded.
 2. **YouTube gray screen:** suspect GPU acceleration flags in `faction-youtube`; try flag changes on the MBP.
 3. **gamescope crash on key reroute** (seen 2026-12-21): find the cause in the gamescope journal; avoid `gamescope-type`.
 4. **xdg-desktop-portal not starting in TV mode:** `graphical-session.target` isn't reached; start or bind it from the TV session.
