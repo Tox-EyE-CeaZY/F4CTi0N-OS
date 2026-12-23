@@ -228,9 +228,31 @@ def test_siri_tap_on_edge_is_one_arrow_center_tap_does_nothing(store):
     assert not [o for o in out if isinstance(o, Key)]
 
 
+def polled(m, dec, reports, until, timeline=None):
+    """Feed (time, report) pairs and run the mapper's timers the way the daemon does: at the
+    mapper's next deadline and whenever a report arrives. timeline gets (time, outputs) per poll."""
+    out, t, i = [], 0.0, 0
+    reports = sorted(reports, key=lambda r: r[0])
+    while t <= until:
+        while i < len(reports) and reports[i][0] <= t:
+            out += run(m, dec.feed(reports[i][1], reports[i][0]), reports[i][0])
+            i += 1
+        o = m.poll(t)
+        out += o
+        if timeline is not None:
+            timeline.append((t, o))
+        d = m.next_deadline(t)
+        nxt = reports[i][0] if i < len(reports) else until + 1
+        t = min(d if d is not None else nxt, nxt) if d is not None or i < len(reports) else until + 1
+    return out
+
+
 def test_siri_pointer_mode_moves_mouse_and_taps_click(store):
     m, dec = siri_mapper(store, touch_pointer=True)
-    out, _ = drag(m, dec, line(-1200, 200, -800, 200))
+    pts = line(-1200, 200, -800, 200)
+    reps = [(i * 0.01, st(x, y)) for i, (x, y) in enumerate(pts)]
+    reps.append((len(pts) * 0.01, st(*pts[-1], state=7)))
+    out = polled(m, dec, reps, 1.0)
     moves = [o for o in out if isinstance(o, Pointer)]
     assert moves and sum(p.dx for p in moves) > 300
     assert not [o for o in out if isinstance(o, Key)]
@@ -250,3 +272,76 @@ def test_touch_pointer_only_affects_the_touch_remote(store):
     m = mk(store, fakes.onn())
     m.touch_pointer = True
     assert run(m, fakes.key("KEY_SELECT", 1))[0] == Key("select", 1)  # Enter stays Enter
+
+
+def stamped(x, y, ticks, state=4):
+    b = bytearray(st(x, y, state))
+    b[4], b[5] = ticks & 0xFF, (ticks >> 8) & 0xFF
+    return bytes(b)
+
+
+def test_siri_pointer_is_steady_when_bluetooth_bunches_reports(store):
+    """Reports made every 10 ms but delivered in pairs every 20 ms: the cursor still moves at an
+    even pace instead of jumping once per pair, and nothing is lost."""
+    m, dec = siri_mapper(store, touch_pointer=True)
+    n = 60
+    reps = []
+    for i in range(n):
+        arrive = 0.02 * (i // 2 + 1)               # pairs, both at the end of each 20 ms
+        reps.append((arrive, stamped(-1600 + 20 * i, 200, 65500 + 20 * i)))   # clock wraps too
+    reps.append((0.02 * (n // 2 + 1), stamped(-1600 + 20 * (n - 1), 200, 65500 + 20 * n, state=7)))
+    tl = []
+    out = polled(m, dec, reps, 1.5, tl)
+    moves = [o.dx for o in out if isinstance(o, Pointer)]
+    assert all(o.dy == 0 for o in out if isinstance(o, Pointer))
+    # every surface unit arrives: 20 units/report over the frames after the 2 settle frames
+    scale = 1920 * 1.4 / (siri.X_RANGE.max - siri.X_RANGE.min)
+    assert abs(sum(moves) - 20 * (n - 3) * scale) <= 1
+    # cursor position against time is a straight line while the finger moves (no stair steps):
+    # the raw reports would give 2 x 32 px every 20 ms instead
+    pos, track = 0, []
+    for t, o in tl:
+        pos += sum(p.dx for p in o if isinstance(p, Pointer))
+        track.append((t, pos))
+    mid = [(t, p) for t, p in track if 0.12 <= t <= 0.55]
+    (t0, p0), (t1, p1) = mid[0], mid[-1]
+    v = (p1 - p0) / (t1 - t0)
+    assert abs(v - 2000 * scale) < 0.05 * 2000 * scale        # 20 units per 10 ms
+    assert max(abs(p - (p0 + v * (t - t0))) for t, p in mid) <= 2
+    # and at most two report intervals behind (link here: 10 ms late every other report)
+    last_move = max(t for t, o in tl if any(isinstance(p, Pointer) for p in o))
+    assert last_move - reps[-1][0] <= 0.021
+
+
+def test_siri_decoder_stamps_touch_reports_and_unwraps_the_clock():
+    dec = siri.SiriDecoder()
+    ts = []
+    for i, ticks in enumerate([65480, 65500, 65520, 4, 24]):        # wraps after 65535
+        evs = dec.feed(stamped(-1000, 0, ticks % 65536), 0.01 * i)
+        ts += [e.value for e in evs if e.code == "MSC_TIMESTAMP"]
+    assert [b - a for a, b in zip(ts, ts[1:])] == [10000, 10000, 10000, 10000]
+    # a long sleep (several wraps) still comes out at roughly the right time
+    evs = dec.feed(stamped(-1000, 0, (24 + 2000 * 100) % 65536), 0.04 + 100)
+    (t,) = [e.value for e in evs if e.code == "MSC_TIMESTAMP"]
+    assert abs(t - ts[-1] - 100_000_000) < 1000
+
+
+def test_siri_click_in_pointer_mode_lands_where_the_finger_is(store):
+    m, dec = siri_mapper(store, touch_pointer=True)
+    pts = line(-1200, 200, -800, 200)
+    out = []
+    for i, (x, y) in enumerate(pts):
+        out += run(m, dec.feed(stamped(x, y, 20 * i), i * 0.01), i * 0.01)
+    click = run(m, dec.feed(stamped(-800, 200, 20 * len(pts)) [:2] + bytes([0x80]) +
+                stamped(-800, 200, 20 * len(pts))[3:], 0.2), 0.2)
+    i = click.index(Click("left", 1))
+    moved = sum(o.dx for o in out + click[:i] if isinstance(o, Pointer))
+    scale = 1920 * 1.4 / (siri.X_RANGE.max - siri.X_RANGE.min)
+    assert abs(moved - (-800 - pts[2][0]) * scale) <= 1     # caught up before the click
+
+
+def test_link_stats():
+    arr = [(0.02 * (i // 2), 0.01 * i) for i in range(40)]
+    line_ = siri.link_stats(arr)
+    assert "remote every 10 ms" in line_ and "51% bunched" in line_ and "max 20 ms" in line_
+    assert siri.link_stats(arr[:5]) is None

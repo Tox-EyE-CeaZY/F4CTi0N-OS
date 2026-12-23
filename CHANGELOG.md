@@ -4,7 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
-- new: Paramount+ app. The first launch installs Google Chrome from Flathub (it includes the Widevine DRM that Paramount+ needs), then it opens Paramount+ full screen. Your Browser engine setting stays as it is.
+- improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
 - improved: YouTube shows a splash screen while it loads instead of a blank gray window.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
@@ -59,3 +59,5 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 - fixed: The automatic installer no longer stops at "Root password" and "User creation"; your first profile is still made in first-time setup.
 - new: First F4CTi0N OS preview: TV home, profiles, remotes and controllers, phone remote, Jellyfin, USB media, browser, add-ons.
 - fixed: A remote whose first connection hiccuped after pairing is no longer forgotten, and Bluetooth stays on at boot so paired remotes reconnect.
+- new: Paramount+ app. The first launch installs Google Chrome from Flathub (it includes the Widevine DRM that Paramount+ needs), then it opens Paramount+ full screen. Your Browser engine setting stays as it is.
+
