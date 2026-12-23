@@ -53,30 +53,70 @@ def run_job(fn, args: tuple) -> tuple[bool, str]:
         return False, f"internal error: {e}"
 
 
+def _install_name(arg: str, src: str) -> str:
+    """Display name for an Install job: the caller's {"name"} (the shell knows it from the
+    install prompt), else the file or URL's last part."""
+    if arg.lstrip().startswith("{"):
+        try:
+            name = json.loads(arg).get("name")
+            if isinstance(name, str) and name.strip():
+                return name.strip()[:80]
+        except (ValueError, AttributeError):
+            pass
+    tail = src.rstrip("/").rsplit("/", 1)[-1]
+    return (tail.split("?", 1)[0] or src)[:80]
+
+
 class Packages(ServiceInterface):
     def __init__(self, loop: asyncio.AbstractEventLoop):
         super().__init__("org.faction.Packages")
         self.loop = loop
         self._store_remotes: dict[str, str] = {}
         self.pool = ThreadPoolExecutor(max_workers=1)  # one install at a time
+        self._active: dict[str, dict] = {}  # job id -> Jobs() entry
 
-    def _job(self, fn, *args) -> str:
+    def _job(self, fn, *args, info: dict | None = None) -> str:
+        """Run fn on the single worker. info ({kind, id, name}) makes the job visible to Jobs()
+        so the shell can show it (Apps "installing" cards) and find it again after a restart."""
         job = uuid.uuid4().hex[:12]
+        if info is not None:
+            waiting = bool(self._active)
+            self._active[job] = {"job": job, "kind": "install", "id": "", "name": "", "icon": "", **info,
+                                 "percent": 0, "message": "Waiting for another install…" if waiting else "Starting…"}
 
         def progress(p: int, msg: str):
-            self.loop.call_soon_threadsafe(self.JobProgress, job, int(p), msg)
+            self.loop.call_soon_threadsafe(self._progress, job, int(p), msg)
 
         def run():
             ok, msg = run_job(fn, (progress, *args))
             self.loop.call_soon_threadsafe(self._finish, job, ok, msg)
 
         self.pool.submit(run)
+        if info is not None:
+            first = self._active[job]
+            self.loop.call_soon(self.JobProgress, job, 0, first["message"])
         return job
 
+    def _progress(self, job: str, percent: int, message: str):
+        if job in self._active:
+            self._active[job].update(percent=percent, message=message)
+        self.JobProgress(job, percent, message)
+
     def _finish(self, job: str, ok: bool, msg: str):
+        info = self._active.pop(job, None)
+        if not ok:
+            log.warning("job %s (%s) failed: %s", job, (info or {}).get("id") or "?", msg)
         self.JobFinished(job, ok, msg)
         if ok:
             self.AppsChanged()
+
+    @method()
+    def Jobs(self) -> "s":  # noqa: N802
+        """JSON [{job, kind, id, name, icon, percent, message}] for installs queued or running now."""
+        return self.jobs()
+
+    def jobs(self) -> str:
+        return json.dumps(list(self._active.values()))
 
     # -- methods (docs/IPC.md) --
     @method()
@@ -89,8 +129,9 @@ class Packages(ServiceInterface):
     @method()
     def Install(self, arg: "s") -> "s":  # noqa: N802
         src, choice, accept = parse_install_arg(arg)
+        name = _install_name(arg, src)
         return self._job(lambda prog, s, c, a: installer.install(s, c, prog, accept_risk=a).to_json(),
-                         src, choice, accept)
+                         src, choice, accept, info={"id": "install:" + src, "name": name})
 
     @method()
     def Remove(self, app_id: "s"):  # noqa: N802
@@ -143,13 +184,16 @@ class Packages(ServiceInterface):
 
     @method()
     def InstallWebsite(self, url: "s", title: "s") -> "s":
-        return self._job(lambda _progress: installer.install_website(url, title))
+        return self._job(lambda _progress: installer.install_website(url, title),
+                         info={"id": "install:" + url, "name": title or url})
 
     @method()
     def StoreInstall(self, app_id: "s", name: "s") -> "s":  # noqa: N802
         """Install a Flatpak app for every profile; returns a job id (JobProgress/JobFinished)."""
         remote = self._store_remotes.get(app_id, "")
-        return self._job(lambda prog, i, n: store.install(i, prog, n, remote), app_id, name)
+        return self._job(lambda prog, i, n: store.install(i, prog, n, remote), app_id, name,
+                         info={"id": app_id, "name": name or app_id, "store": True,
+                               "icon": store.icon_for(app_id, remote or store.REMOTE)})
 
     @method()
     def StoreAddons(self) -> "s":  # noqa: N802

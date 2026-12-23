@@ -216,3 +216,78 @@ def test_saved_website_uses_faction_browser(env, runner):
     assert installer.install_website(url + "#watch", "Example")["id"] == saved["id"]
     with pytest.raises(installer.InstallError):
         installer.install_website("file:///etc/passwd", "Local file")
+
+
+def test_install_reports_download_progress(env, runner):
+    steps = []
+    store.install("tv.kodi.Kodi", lambda p, m: steps.append((p, m)))
+    percents = [p for p, _ in steps]
+    assert percents == sorted(percents) and percents[-1] == 100
+    assert (store.PROGRESS_START + (store.PROGRESS_END - store.PROGRESS_START) // 4,
+            "Downloading 1 of 2 · 1.2 MB/s") in steps
+    assert any(m == "Downloading 2 of 2" for _, m in steps)
+
+
+def test_progress_parser_handles_single_operation():
+    seen = []
+    p = store._FlatpakProgress(lambda pct, msg: seen.append((pct, msg)))
+    for line in ("Looking for matches…", "1. [✓] org.kde.Platform", "Installing…",
+                 "Installing… ███  50%  800.2 kB/s  00:01", "Installing… ███  50%  800.2 kB/s  00:01"):
+        p(line)
+    assert seen == [(store.PROGRESS_START, "Downloading"),
+                    (store.PROGRESS_START + (store.PROGRESS_END - store.PROGRESS_START) // 2, "Downloading · 800.2 kB/s")]
+
+
+def test_install_retries_a_dropped_download(env, runner, monkeypatch):
+    base, tries, steps = runner.run, [], []
+
+    def run(cmd, timeout=0):
+        if cmd[:2] == ["flatpak", "install"]:
+            tries.append(cmd)
+            if len(tries) == 1:
+                runner.calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 1, "", "error: While pulling runtime: Timeout was reached")
+        return base(cmd, timeout)
+    monkeypatch.setattr(runner, "run", run)
+    monkeypatch.setattr(store.time, "sleep", lambda s: None)
+    assert store.install("tv.kodi.Kodi", lambda p, m: steps.append(m))["id"] == "tv.kodi.Kodi"
+    assert len(tries) == 2 and registry.get("tv.kodi.Kodi")
+    assert any("Retrying (2 of 3)" in m for m in steps)
+
+
+def test_install_gives_up_after_three_tries(env, runner, monkeypatch):
+    tries = []
+
+    def run(cmd, timeout=0):
+        if cmd[:2] == ["flatpak", "install"]:
+            tries.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, "", "error: Could not connect: Network is unreachable")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(runner, "run", run)
+    monkeypatch.setattr(store.time, "sleep", lambda s: None)
+    with pytest.raises(installer.InstallError, match="Network is unreachable"):
+        store.install("tv.kodi.Kodi")
+    assert len(tries) == store.INSTALL_ATTEMPTS
+
+
+def test_install_does_not_retry_a_full_disk(env, runner, monkeypatch):
+    tries = []
+
+    def run(cmd, timeout=0):
+        if cmd[:2] == ["flatpak", "install"]:
+            tries.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, "", "error: No space left on device")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(runner, "run", run)
+    with pytest.raises(installer.InstallError):
+        store.install("tv.kodi.Kodi")
+    assert len(tries) == 1
+
+
+def test_real_runner_streams_lines(tmp_path):
+    from faction.pkg import system
+    lines = []
+    r = system.Runner().stream(["sh", "-c", "echo one; echo two; echo oops >&2; exit 3"], lines.append, timeout=10)
+    assert lines == ["one", "two"] and r.returncode == 3 and r.stdout == "one\ntwo\n" and r.stderr.strip() == "oops"
+    with pytest.raises(subprocess.TimeoutExpired):
+        system.Runner().stream(["sleep", "5"], lines.append, timeout=1)
