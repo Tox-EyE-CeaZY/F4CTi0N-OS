@@ -1041,3 +1041,21 @@ def test_mouse_mode_toast_names_the_shortcut():
                             {"keys": {}, "hold": {"play_pause": {"ms": 700, "action": "mouse_mode"}}})
     assert rows[1]["buttons"] == "hold Play / pause" and rows[1]["system"]
     assert sweep_steps(rows)[-1]["action"] == "mouse_mode"
+
+
+def test_back_cancels_a_launch_that_is_still_starting(qapp, tmp_path, monkeypatch):
+    """Back on the "Opening …" screen stops the app that is starting; one that was already open
+    is only brought back, so cancelling leaves it running."""
+    sh = make_shell(tmp_path)
+    cancelled = []
+    monkeypatch.setattr(sh.providers, "cancel_launch", cancelled.append)
+    monkeypatch.setattr(sh.providers, "tracked", lambda key: False)
+    assert not sh._opening("app:x", "X")
+    sh.cancelLaunch()
+    assert cancelled == ["app:x"]
+    sh.cancelLaunch()                       # nothing pending any more
+    assert cancelled == ["app:x"]
+    monkeypatch.setattr(sh.providers, "tracked", lambda key: True)
+    assert not sh._opening("app:y", "Y")
+    sh.cancelLaunch()
+    assert cancelled == ["app:x"]
