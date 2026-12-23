@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: The remote could stop working on the home screen (OK clicked, but nothing moved and Back did nothing) until a restart, often after backing out of an app that was still loading. F4CTi0N now notices and recovers on the next button press.
 - improved: Notifications now always appear on top, including over loading screens, menus, and running apps.
 - new: Website notifications from the Browser, YouTube and Chrome show as regular F4CTi0N notifications that disappear after a few seconds, instead of a box in the corner that couldn't be closed.
 - new: Mouse mode works in every app, not just the browser. Apple TV remote: hold Play/Pause. onn remote: hold Back. Controller: click the right stick. You can also turn it on from the quick menu or Settings › Remotes & Controllers, and move it to any button.
