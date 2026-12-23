@@ -4,8 +4,10 @@ import QtQuick
 Item {
     id: t
     anchors.fill: parent
-    z: 95
+    z: 999          // above every overlay, the launch splash and the safe-mode hint; only the boot splash and screen-off cover are higher
     property var items: []
+    property bool showJobs: true     // install progress; off in the over-app window (the shell already shows it)
+    readonly property bool active: items.length > 0
     function push(title, body, icon) {
         var a = items.slice(); a.push({title: title, body: body, icon: icon || "info", id: Date.now() + Math.random()})
         if (a.length > 3) a.shift()
@@ -16,7 +18,7 @@ Item {
         anchors { right: parent.right; rightMargin: Theme.margin - 30; top: parent.top; topMargin: 130 }
         spacing: 14
         Repeater {
-            model: Prompts.jobs
+            model: t.showJobs ? Prompts.jobs : []
             Glass {
                 width: 560; height: 110; radius: 24
                 Column { x: 24; y: 18; width: parent.width - 48; spacing: 10

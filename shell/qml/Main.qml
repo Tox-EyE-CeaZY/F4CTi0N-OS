@@ -132,7 +132,7 @@ Window {
             Glass {
                 visible: keys.safeArmed
                 anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 60 }
-                width: 900; height: 110; z: 99
+                width: 900; height: 110; z: 998
                 Text { anchors.centerIn: parent; text: "Keep holding Back + Home for Safe Mode… " + keys.safeLeft
                        color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.body }
             }
@@ -231,6 +231,7 @@ Window {
             if (gameOverlay.open) { gameOverlay.chosen = true; gameOverlay.hide() }   // the game stays behind
             recents.popup()
         }
+        function onToastOverApp(t, b, i) { appOverlay.showToast(t, b, i) }
         function onVolumeHud(overApp) {
             if (overApp) { volumeHud.shown = false; appOverlay.showVolume() }
             else { appOverlay.hideVolume(); volumeHud.poke() }
