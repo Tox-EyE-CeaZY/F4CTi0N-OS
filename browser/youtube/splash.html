@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YouTube</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f0f0f; color: #f1f1f1; overflow: hidden; cursor: none;
+               font: 28px/1 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; }
+  .logo { width: 150px; height: 106px; border-radius: 28px; background: #f00; position: relative; }
+  .logo::after { content: ""; position: absolute; left: 60px; top: 31px; border-left: 40px solid #fff;
+                 border-top: 22px solid transparent; border-bottom: 22px solid transparent; }
+  .dots { display: flex; gap: 14px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; background: #aaa; opacity: .3; animation: p 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: .2s } .dots i:nth-child(3) { animation-delay: .4s }
+  @keyframes p { 50% { opacity: 1 } }
+</style>
+<div class="logo"></div>
+<div class="dots"><i></i><i></i><i></i></div>
+<script>
+  // faction-youtube opens this page first and puts the real address in the fragment. Chromium keeps
+  // showing this page until the new page commits, so it replaces the blank gray window while
+  // youtube.com/tv loads. If the address is missing or isn't https, go to the default.
+  var target = decodeURIComponent(location.hash.slice(1));
+  if (!/^https:\/\//.test(target)) target = "https://www.youtube.com/tv";
+  // Two frames so the splash is painted before the (blocking) navigation starts.
+  requestAnimationFrame(function () { requestAnimationFrame(function () { location.replace(target); }); });
+</script>
