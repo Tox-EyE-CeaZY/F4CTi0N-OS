@@ -6,6 +6,8 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 ## Unreleased
 - new: Installing an app adds a card to Apps right away with its download progress (percent, which part, speed). If it fails, the card says why. Select it to retry.
 - fixed: Store installs retry on their own when the download drops, for example when YouTube starts streaming at the same time. A full disk or a missing app still fails straight away.
+- improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
+- improved: YouTube shows a splash screen while it loads instead of a blank gray window.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
 - improved: The App Store uses four centered app cards per row, with centered tabs and search.

@@ -13,6 +13,7 @@ from typing import Any
 
 from .events import (AbsRange, Button, Click, DeviceInfo, Ev, Key, Learnable, Pointer,
                      Scroll, Swipe)
+from .touchsmooth import OUT_HZ, TouchResampler
 
 PRESS_T, RELEASE_T = 0.6, 0.4          # stick hysteresis
 TRIG_PRESS, TRIG_RELEASE = 0.6, 0.3
@@ -64,6 +65,9 @@ class Mapper:
         self._t_steps = 0                                  # d-pad steps emitted during this touch
         self._t_clicked = False                            # the surface was clicked during it
         self.touch_pointer = False                         # shell: the app in front wants a mouse
+        self._t_ts: float | None = None                    # device timestamp of this frame (s)
+        self._rs = TouchResampler()                        # touch -> steady pointer motion
+        self._t_acc = [0.0, 0.0]                           # sub-pixel remainder of touch motion
 
     # ---------------------------------------------------------------- config
     @property
@@ -85,6 +89,9 @@ class Mapper:
     def feed(self, ev: Ev, now: float) -> list:
         if ev.type == "EV_MSC" and ev.code == "MSC_SCAN":
             self._scan, self._scan_used = ev.value, False
+            return []
+        if ev.type == "EV_MSC" and ev.code == "MSC_TIMESTAMP":
+            self._t_ts = ev.value / 1e6
             return []
         if ev.type == "EV_KEY":
             return self._key(ev, now)
@@ -168,7 +175,8 @@ class Mapper:
 
     def _out(self, action: str, value: int) -> list:
         if self._pointer_on() and action == "select":
-            return [Click("left", value)]
+            # the cursor trails the finger by a few ms: catch up so the click lands under it
+            return self._t_flush() + [Click("left", value)]
         return [Key(action, value)]
 
     def _out_tap(self, action: str) -> list:
@@ -264,6 +272,8 @@ class Mapper:
     def _touch_state(self, down: bool, now: float) -> list:
         out: list = []
         if down and not self._touching:
+            out += self._t_flush()                     # finish the last touch's trailing motion
+            self._rs.clear()
             self._touching, self._t_origin, self._t_start, self._t_last = True, None, None, None
             self._t_time, self._t_n, self._t_hist = now, 0, []
             self._t_steps, self._t_clicked = 0, False
@@ -288,7 +298,7 @@ class Mapper:
         if self._pointer_on():
             if (now - self._t_time < TAP_MAX_S and max(fx, fy) < TAP_MAX_MOVE
                     and not self._t_clicked and self._touch_cfg("tap_to_click", 1)):
-                out += [Click("left", 1), Click("left", 0)]
+                out += self._t_flush() + [Click("left", 1), Click("left", 0)]
             return out
         if quick and max(fx, fy) > self._touch_cfg("flick", DEFAULT_FLICK):
             direction = ("right" if dx > 0 else "left") if fx >= fy else ("down" if dy > 0 else "up")
@@ -313,13 +323,14 @@ class Mapper:
             return []
         if self._t_origin is None:
             self._t_origin, self._t_start, self._t_last = list(xy), list(xy), list(xy)
+            if self._pointer_on():
+                self._rs.add(xy[0], xy[1], now, self._t_ts)
             return []
         rx, ry = self._t_ranges()
         out: list = []
         if self._pointer_on():
-            scale = 1920 * 1.4 / rx * (self.pointer_speed / 1400.0)
-            out.append(Pointer(round((xy[0] - self._t_last[0]) * scale),
-                               round((xy[1] - self._t_last[1]) * scale)))
+            # not moved here: poll() plays the path back at a steady rate (touchsmooth.py)
+            self._rs.add(xy[0], xy[1], now, self._t_ts)
         else:
             step = self._touch_cfg("step", DEFAULT_STEP)
             dx, dy = xy[0] - self._t_origin[0], xy[1] - self._t_origin[1]
@@ -332,11 +343,37 @@ class Mapper:
         self._t_last = xy
         return out
 
+    def _t_motion(self, d: tuple[float, float]) -> list:
+        """Surface units -> whole pixels, keeping the remainder so slow moves aren't lost."""
+        rx, _ = self._t_ranges()
+        scale = 1920 * 1.4 / rx * (self.pointer_speed / 1400.0)
+        self._t_acc[0] += d[0] * scale
+        self._t_acc[1] += d[1] * scale
+        px, py = int(self._t_acc[0]), int(self._t_acc[1])
+        self._t_acc[0] -= px
+        self._t_acc[1] -= py
+        return [Pointer(px, py)] if px or py else []
+
+    def _t_flush(self) -> list:
+        if not self._is_touch() or not self._rs.pending():
+            return []
+        return self._t_motion(self._rs.flush())
+
+    def _t_playing(self) -> bool:
+        if not self._is_touch():
+            return False
+        if not self._pointer_on():
+            self._rs.clear()
+            return False
+        return self._rs.pending()
+
     # ---------------------------------------------------------------- timers
     def next_deadline(self, now: float) -> float | None:
         ds = [h[1] for h in self._hold.values() if not h[3]]
         if self.mode == "pointer" and self._stick_active():
             ds.append(now + 1.0 / POINTER_HZ)
+        if self._t_playing():
+            ds.append(now + 1.0 / OUT_HZ)
         return min(ds) if ds else None
 
     def _stick_active(self) -> bool:
@@ -353,6 +390,8 @@ class Mapper:
             if not h[3] and now >= h[1]:
                 h[3] = True
                 out += self._out_tap(h[2]["action"])
+        if self._t_playing():
+            out += self._t_motion(self._rs.step(now))
         if self.mode == "pointer" and self._stick_active():
             dt = min(0.1, now - self._last_poll) if self._last_poll else 1.0 / POINTER_HZ
             pc = self._pointer_cfg()
