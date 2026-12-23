@@ -109,5 +109,7 @@ Methods
 - `ShowOSK(context: s)` / `HideOSK()`
 - `Prompt(json: s) -> s` — generic confirm dialog (used by daemons for install/pair prompts)
 - `SwitchToDesktop()`
+- `OpenApp(id: s) -> b` — open a built-in tile as if pressed; only `faction.paramount` (after its Chrome install).
+  False when another app or a menu is on screen.
 - Signal `OSKChanged(open: b, value: s, hint: s)` (the shell also calls `org.faction.Remote.SetOSK` so phones mirror it)
 - `Prompt` shape: `{kind:"install", title, body, accept, cancel, path}` → `{accepted, choice[, duplicate]}`; deduped per path.

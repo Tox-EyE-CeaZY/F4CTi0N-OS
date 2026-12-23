@@ -1,4 +1,4 @@
-from faction.games.padroute import PadRouter, wanted
+from faction.games.padroute import PadRouter, wanted, wants_touch_pointer
 
 
 def test_wanted():
@@ -37,3 +37,12 @@ def test_browser_uses_directional_input_and_pluto_keeps_touch_pointer():
     r.resync()
     r.update_touch(None, False)
     assert sent == [False, True, False, False]
+
+
+def test_paramount_is_driven_like_the_browser():
+    # Chrome may run without the TV overlay: Menu toggles the pointer and the Siri touch
+    # surface is a trackpad, so the remote can click on the Paramount+ page.
+    assert wanted("builtin:paramount", False) == "browser"
+    assert wants_touch_pointer("builtin:paramount", False)
+    assert wanted("builtin:paramount", True) == "dpad"
+    assert not wants_touch_pointer("builtin:paramount", True)

@@ -405,6 +405,17 @@ def make_shell_interface(handler, loop):
             return await fut
 
         @method()
+        async def OpenApp(self, app_id: "s") -> "b":
+            """Open a built-in tile (e.g. faction.paramount) the way pressing it does. False when
+            another app is on screen or the id is unknown: the caller tells the user instead."""
+            fut = loop.create_future()
+
+            def resolve(ok: bool):
+                loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(bool(ok)))
+            on_qt(handler.open_app, app_id, resolve)
+            return await fut
+
+        @method()
         def SwitchToDesktop(self):
             on_qt(handler.switch_to_desktop)
 
