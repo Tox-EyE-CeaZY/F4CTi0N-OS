@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: Holding OK on YouTube now opens the video options menu (the TV UI never saw the key being held). Turn off with the setting youtube.longpress = off.
 - fixed: A remote button that got stuck (its release was lost) no longer blocks that button for every other remote; it is let go automatically.
 - improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
 - improved: YouTube shows a splash screen while it loads instead of a blank gray window.
