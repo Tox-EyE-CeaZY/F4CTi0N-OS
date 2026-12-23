@@ -74,7 +74,8 @@ def test_apple_ir_ring_is_a_dpad_and_menu_hold_is_home(store):
 def test_onn_remote(store):
     m = mk(store, fakes.onn())
     assert run(m, fakes.key("KEY_SELECT", 1)) == [Key("select", 1)]
-    assert run(m, fakes.key("KEY_BACK", 1)) == [Key("back", 1)]
+    assert run(m, fakes.key("KEY_BACK", 1), 0) == []                # hold Back = mouse mode
+    assert run(m, fakes.key("KEY_BACK", 0), 0.1) == [Key("back", 1), Key("back", 0)]
     assert run(m, fakes.key("KEY_ASSISTANT", 1)) == [Key("search", 1)]
     assert run(m, fakes.key("KEY_HOMEPAGE", 1), 0) == []            # hold-able
     assert run(m, fakes.key("KEY_HOMEPAGE", 0), 0.1) == [Key("home", 1), Key("home", 0)]

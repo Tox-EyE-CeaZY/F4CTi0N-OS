@@ -2,7 +2,7 @@
   "id": "onn-remote",
   "name": "onn Google TV remote",
   "extends": "generic-remote",
-  "comment": "Bluetooth HID remote shipped with onn 4K Google TV boxes. D-pad, OK, back, home, assistant, volume, mute and power are standard HID keys. The Input button opens the mode switcher (F4CTi0N / Steam / Desktop); the kernel name it arrives as is unconfirmed, so every likely 'input/source' key is bound. App buttons (YouTube, Netflix, ...) send vendor codes: pressing one raises Unbound and the shell offers to program it. Hold Home = quick menu.",
+  "comment": "Bluetooth HID remote shipped with onn 4K Google TV boxes. D-pad, OK, back, home, assistant, volume, mute and power are standard HID keys. The Input button opens the mode switcher (F4CTi0N / Steam / Desktop); the kernel name it arrives as is unconfirmed, so every likely 'input/source' key is bound. App buttons (YouTube, Netflix, ...) send vendor codes: pressing one raises Unbound and the shell offers to program it. Hold Home = quick menu. Hold Back = mouse mode (any app).",
   "match": {
     "name": "(onn|ONN|Google TV Remote|G10 Remote|G20 Remote|Smart TV Remote|RemoteB0)",
     "kinds": [
@@ -28,6 +28,10 @@
     "home": {
       "ms": 700,
       "action": "quick_menu"
+    },
+    "back": {
+      "ms": 700,
+      "action": "mouse_mode"
     }
   }
 }

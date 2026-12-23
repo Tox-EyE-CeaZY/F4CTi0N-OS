@@ -19,12 +19,14 @@ Methods
 - `ResetDevice(device_id: s)` — drop custom bindings.
 - `SetProfile(profile: s)` — `dpad|pointer|gamepad|keyboard|passthrough` (shell sets this on app focus).
 - `SetTouchPointer(on: b)` / `TouchPointer() -> b` — touch surfaces (Siri Remote) move the mouse instead of stepping arrows; other devices keep their mode. The shell turns it on while the browser is in front.
+- `SetMouseMode(on: b)` / `ToggleMouseMode()` / `MouseMode() -> b` — mouse mode in any app and in Faction: d-pad, sticks and touch surfaces move the cursor, OK clicks; controllers are taken back from a game while it is on. The action `mouse_mode` (default: hold Play/Pause on the Siri Remote, hold Back on the onn remote, right-stick click on controllers) toggles it. The shell turns it off when the app in front changes or a menu opens over it.
 - `InjectAction(action: s)` / `InjectText(text: s)` / `InjectPointer(dx: i, dy: i)` — used by phone remote & OSK.
 Signals
 - `Action(action: s, device_id: s)` — every normalized action (shell can use these, but primarily reads uinput keys).
 - `DevicesChanged(devices_json: s)`
 - `Learned(action: s, device_id: s, code: s)` — code is `hold:<code>` for a long-press binding
 - `LearnSkipped(action: s, device_id: s, code: s)`
+- `MouseModeChanged(on: b, source: s, hint: s)` — source is the device id, `api` or `auto`; hint names that device's toggle button ("hold Play/Pause", "" if none).
 - `NoInputDevices()` / `InputDeviceAvailable()`
 
 ## org.faction.Pairing  (faction-paird)

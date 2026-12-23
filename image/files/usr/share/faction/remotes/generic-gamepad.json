@@ -1,7 +1,7 @@
 {
   "id": "generic-gamepad",
   "name": "Game controller",
-  "comment": "Linux gamepad API layout (xpad, xpadneo, xone, hid-playstation, hid-nintendo, SDL-style). A=select, B=back, Guide=home, Start=menu, sticks/d-pad=nav, shoulders/triggers=prev/next.",
+  "comment": "Linux gamepad API layout (xpad, xpadneo, xone, hid-playstation, hid-nintendo, SDL-style). A=select, B=back, Guide=home, Start=menu, sticks/d-pad=nav, shoulders/triggers=prev/next. Right stick click = mouse mode (any app).",
   "keys": {
     "BTN_SOUTH": "select",
     "BTN_EAST": "back",
@@ -18,7 +18,8 @@
     "BTN_DPAD_UP": "up",
     "BTN_DPAD_DOWN": "down",
     "BTN_DPAD_LEFT": "left",
-    "BTN_DPAD_RIGHT": "right"
+    "BTN_DPAD_RIGHT": "right",
+    "BTN_THUMBR": "mouse_mode"
   },
   "axes": {
     "ABS_HAT0X": {
