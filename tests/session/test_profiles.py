@@ -87,3 +87,10 @@ def test_greetd_needs_passkey(tmp_path):
                         {"type": "success"}])
     with pytest.raises(GreetdError):
         Greetd(str(sock)).login("p1", ["x"])
+
+
+def test_parse_device_details():
+    from faction.session.network import parse_device_details
+    d = parse_device_details("GENERAL.HWADDR:AA\\:BB\\:CC\\:DD\\:EE\\:FF\nIP4.ADDRESS[1]:192.168.1.5/24\n"
+                             "IP4.GATEWAY:192.168.1.1\nIP4.DNS[1]:1.1.1.1\nIP4.DNS[2]:8.8.8.8\n")
+    assert d == {"dns": ["1.1.1.1", "8.8.8.8"], "ip": "192.168.1.5", "gateway": "192.168.1.1", "mac": "AA:BB:CC:DD:EE:FF"}
