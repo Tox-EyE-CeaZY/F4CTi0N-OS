@@ -35,9 +35,16 @@ if [ "${1:-}" = --remove ]; then
   exit 0
 fi
 
-# 1. Chrome itself (system install per docs/USERS.md; per-user fallback).
+# 1. Chrome itself, system-wide for every profile (docs/USERS.md). The TV user can't write the
+#    system installation (no polkit agent in the TV session), and its per-user installation has
+#    no Flathub remote, so install through the package service, like the Store does: same
+#    retries, an installing card in Apps, and the real reason when it fails.
 if ! flatpak info "$REF" >/dev/null 2>&1; then
-  flatpak install -y --noninteractive --system flathub "$REF" || flatpak install -y --noninteractive --user flathub "$REF"
+  if command -v faction-pkg >/dev/null; then
+    faction-pkg store-install "$REF" --name "Google Chrome"
+  else
+    flatpak install -y --noninteractive --system flathub "$REF"
+  fi
 fi
 
 # 2. Let the sandboxed browser start our native host on the host system.

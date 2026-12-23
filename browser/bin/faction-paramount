@@ -2,19 +2,21 @@
 # faction-paramount — the Paramount+ app: paramountplus.com full screen in Google Chrome.
 #
 #   faction-paramount [URL]     default https://www.paramountplus.com/
+#   faction-paramount --setup   install and wire up Chrome only (the first launch runs this detached)
 #
 # Paramount+ plays only with Widevine DRM. Fedora's Chromium has no Widevine, and Widevine can't
 # be shipped in the image (it's Google's proprietary CDM). Google Chrome includes it, so the first
 # launch installs the official Chrome from Flathub (com.google.Chrome downloads Google's own
-# package) and sets it up with faction-browser-chrome-setup. The user's Browser engine setting
-# is left as it was.
+# package) through the package service, in the background, and says when it's ready. The user's
+# Browser engine setting is left as it was.
 #
 # Settings (~/.config/faction/settings.json):
 #   paramount.hardware_decode  off|on   default off. Software decoding is reliable for Widevine
 #                                       on Linux Chrome; 1080p H.264 is easy for the CPU.
 set -euo pipefail
 
-URL="${1:-https://www.paramountplus.com/}"
+URL="https://www.paramountplus.com/"
+[ -n "${1:-}" ] && [ "$1" != --setup ] && URL="$1"
 CHROME_REF="com.google.Chrome"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/faction"
 
@@ -47,20 +49,44 @@ if ! command -v flatpak >/dev/null; then
 fi
 
 mkdir -p "$STATE"
+LOG="$STATE/paramount-setup.log"
+
+setup() { # install/wire up Chrome; on failure show the real reason
+  if ! faction-browser-chrome-setup --keep-engine >"$LOG" 2>&1; then
+    cat "$LOG" >&2
+    # The last "error:" line from flatpak / the package service, not a generic message.
+    reason="$(grep -i 'error:' "$LOG" | tail -n 1 | sed -E 's/^.*[Ee]rror: *//' | cut -c1-220)"
+    [ -n "$reason" ] || reason="$(grep -v '^\[' "$LOG" | grep . | tail -n 1 | cut -c1-220)"
+    notify "Paramount+ couldn't be set up" "Google Chrome didn't install: ${reason:-unknown error}. Details: $LOG" warning
+    return 1
+  fi
+  touch "$STATE/paramount-chrome-ready"
+}
+
 # One setup at a time: a second press during the install must not start a second one.
 exec 9>"$STATE/paramount.lock"
 if ! flock -n 9; then
-  notify "Paramount+" "Still setting up. It opens by itself when it's ready." info
+  notify "Paramount+" "Still installing Google Chrome. Open Paramount+ again when it's done." info
   exit 0
 fi
 
-if ! have_chrome || [ ! -e "$STATE/paramount-chrome-ready" ]; then
-  have_chrome || notify "Setting up Paramount+" "Installing Google Chrome for protected video. This takes a few minutes, once." download
-  if ! faction-browser-chrome-setup --keep-engine; then
-    notify "Paramount+ couldn't be set up" "Google Chrome didn't install. Check the network and try again." warning
-    exit 1
-  fi
-  touch "$STATE/paramount-chrome-ready"
+if [ "${1:-}" = --setup ]; then          # background install (below)
+  setup || exit 1
+  notify "Paramount+ is ready" "Google Chrome is installed. Open Paramount+ again to start watching." check
+  exit 0
+fi
+
+if ! have_chrome; then
+  # Installing Chrome takes minutes. Do it detached and return now: the shell (and gamescope's
+  # window watch, which gives up after 90 s) treats this launch as finished, and the user can
+  # keep using the TV. The install shows as a card in Apps, like a Store install.
+  notify "Setting up Paramount+" "Installing Google Chrome for protected video. This takes a few minutes, once. Progress shows in Apps." download
+  exec 9>&-
+  setsid -f "$0" --setup </dev/null >/dev/null 2>&1
+  exit 0
+fi
+if [ ! -e "$STATE/paramount-chrome-ready" ]; then
+  setup || exit 1                         # Chrome already there: wiring it up takes seconds
 fi
 exec 9>&-   # unlock; Chrome must not hold the lock
 
