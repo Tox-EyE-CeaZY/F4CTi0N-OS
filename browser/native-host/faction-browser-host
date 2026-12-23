@@ -138,6 +138,11 @@ class Host:
                 return emit(await self.prompt(msg.get("path"), msg.get("manifest") or {}))
             if t == "install":
                 return await self.install(msg.get("path"), emit)
+            if t == "mouse":
+                # the system mouse mode: the remote's touch surface becomes a real trackpad
+                inp = await self.iface("Input")
+                await inp.call_set_mouse_mode(bool(msg.get("on", True)))
+                return emit({"t": "mouse", "ok": True})
             if t == "install-website":
                 pk = await self.iface("Packages")
                 async def start():

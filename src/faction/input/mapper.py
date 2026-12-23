@@ -22,7 +22,17 @@ POINTER_HZ = 60.0
 TOUCH_SETTLE_FRAMES = 2     # landing frames are noisy: the gesture origin starts after them
 TOUCH_LIFT_FRAMES = 2       # ... and so are the frames before the lift: the end point is older
 TAP_MAX_S, TAP_MAX_MOVE = 0.30, 0.04      # a tap: short touch, barely moved (fractions of the pad)
-DEFAULT_STEP, DEFAULT_FLICK, DEFAULT_EDGE = 0.10, 0.05, 0.5
+TAP_MAX_SPREAD = 0.06                     # ... and never wandered, landing frames included
+DEFAULT_STEP, DEFAULT_FLICK, DEFAULT_EDGE = 0.18, 0.06, 0.5
+# Swipes. A thumb landing on the glass drags the contact point for ~80 ms, often away from where
+# the swipe then goes (measured: 550 units down before a swipe up). So no step fires in the first
+# SWIPE_HOLDOFF_S, and each axis measures from where the finger last turned around, not from where
+# it landed: the landing drag and the swipe after it count as two runs, and only the second steps.
+SWIPE_HOLDOFF_S = 0.08
+SWIPE_TURN = 0.05            # a move back this far (fraction of the pad) starts a new run
+POINTER_SETTLE_FRAMES = 4    # trackpad: let the landing drag pass before the cursor follows
+# Trackpad acceleration: slow moves are fine, quick ones cross the screen (gain on the base scale)
+POINTER_GAIN_MIN, POINTER_GAIN_MAX, POINTER_GAIN_V = 0.6, 2.2, 1.5    # V: pad widths per second
 OPP = {"left": "right", "right": "left", "up": "down", "down": "up"}
 PAD_BUTTONS = {"BTN_SOUTH": "a", "BTN_EAST": "b", "BTN_WEST": "x", "BTN_NORTH": "y",
                "BTN_TL": "lb", "BTN_TR": "rb", "BTN_MODE": "guide", "BTN_START": "start",
@@ -68,6 +78,10 @@ class Mapper:
         self._t_ts: float | None = None                    # device timestamp of this frame (s)
         self._rs = TouchResampler()                        # touch -> steady pointer motion
         self._t_acc = [0.0, 0.0]                           # sub-pixel remainder of touch motion
+        self._t_peak: list[int] = [0, 0]                   # furthest point of each axis' current run
+        self._t_box: list[int] | None = None               # min x, min y, max x, max y this touch
+        self._t_step_at: float | None = None               # last trackpad step (for its speed)
+        self._t_gain = 1.0
 
     # ---------------------------------------------------------------- config
     @property
@@ -277,6 +291,7 @@ class Mapper:
             self._touching, self._t_origin, self._t_start, self._t_last = True, None, None, None
             self._t_time, self._t_n, self._t_hist = now, 0, []
             self._t_steps, self._t_clicked = 0, False
+            self._t_box, self._t_step_at, self._t_gain = None, None, 1.0
         elif not down and self._touching:
             self._touching = False
             out += self._touch_end(now)
@@ -293,21 +308,26 @@ class Mapper:
         rx, ry = self._t_ranges()
         dx, dy = end[0] - self._t_start[0], end[1] - self._t_start[1]
         fx, fy = abs(dx) / rx, abs(dy) / ry
+        box = self._t_box or [0, 0, 0, 0]
+        still = (max(fx, fy) < TAP_MAX_MOVE and (box[2] - box[0]) / rx < TAP_MAX_SPREAD
+                 and (box[3] - box[1]) / ry < TAP_MAX_SPREAD)
+        tap = now - self._t_time < TAP_MAX_S and still and not self._t_clicked
         quick = now - self._t_time < 0.6
         out: list = []
         if self._pointer_on():
-            if (now - self._t_time < TAP_MAX_S and max(fx, fy) < TAP_MAX_MOVE
-                    and not self._t_clicked and self._touch_cfg("tap_to_click", 1)):
+            if tap and self._touch_cfg("tap_to_click", 1):
                 out += self._t_flush() + [Click("left", 1), Click("left", 0)]
             return out
-        if quick and max(fx, fy) > self._touch_cfg("flick", DEFAULT_FLICK):
-            direction = ("right" if dx > 0 else "left") if fx >= fy else ("down" if dy > 0 else "up")
-            if max(fx, fy) > 0.3:
-                out.append(Swipe(direction))
-            if not self._t_steps:
-                out += self._out_tap(direction)
-        elif (now - self._t_time < TAP_MAX_S and max(fx, fy) < TAP_MAX_MOVE
-              and not self._t_clicked and not self._t_steps):
+        # the last run (since the last turn or step) decides a flick's direction
+        rdx, rdy = end[0] - self._t_origin[0], end[1] - self._t_origin[1]
+        rfx, rfy = abs(rdx) / rx, abs(rdy) / ry
+        if max(fx, fy) > 0.3 and quick:
+            out.append(Swipe(("right" if dx > 0 else "left") if fx >= fy else ("down" if dy > 0 else "up")))
+        if quick and not self._t_steps and max(rfx, rfy) > self._touch_cfg("flick", DEFAULT_FLICK):
+            out += self._out_tap(("right" if rdx > 0 else "left") if rfx >= rfy
+                                 else ("down" if rdy > 0 else "up"))
+        elif tap and not self._t_steps and self._touch_cfg("tap_edges", 0):
+            # off by default: a thumb touching down to start a swipe reads as a tap on that edge
             zone = self._zone(self._t_start)
             if zone and zone != "select":
                 out += self._out_tap(zone)
@@ -319,10 +339,14 @@ class Mapper:
         xy = [int(self._t_xy[0]), int(self._t_xy[1])]  # type: ignore[arg-type]
         self._t_n += 1
         self._t_hist = (self._t_hist + [xy])[-(TOUCH_LIFT_FRAMES + 1):]
-        if self._t_n <= TOUCH_SETTLE_FRAMES:
+        b = self._t_box
+        self._t_box = (xy + xy) if b is None else [min(b[0], xy[0]), min(b[1], xy[1]),
+                                                   max(b[2], xy[0]), max(b[3], xy[1])]
+        if self._t_n <= (POINTER_SETTLE_FRAMES if self._pointer_on() else TOUCH_SETTLE_FRAMES):
             return []
         if self._t_origin is None:
             self._t_origin, self._t_start, self._t_last = list(xy), list(xy), list(xy)
+            self._t_peak = list(xy)
             if self._pointer_on():
                 self._rs.add(xy[0], xy[1], now, self._t_ts)
             return []
@@ -332,21 +356,46 @@ class Mapper:
             # not moved here: poll() plays the path back at a steady rate (touchsmooth.py)
             self._rs.add(xy[0], xy[1], now, self._t_ts)
         else:
-            step = self._touch_cfg("step", DEFAULT_STEP)
-            dx, dy = xy[0] - self._t_origin[0], xy[1] - self._t_origin[1]
-            if abs(dx) / rx >= step and abs(dx) / rx >= abs(dy) / ry:
-                out += self._out_tap("right" if dx > 0 else "left")
-                self._t_origin, self._t_steps = list(xy), self._t_steps + 1
-            elif abs(dy) / ry >= step:
-                out += self._out_tap("down" if dy > 0 else "up")
-                self._t_origin, self._t_steps = list(xy), self._t_steps + 1
+            out += self._swipe_frame(xy, now)
         self._t_last = xy
         return out
 
-    def _t_motion(self, d: tuple[float, float]) -> list:
-        """Surface units -> whole pixels, keeping the remainder so slow moves aren't lost."""
-        rx, _ = self._t_ranges()
-        scale = 1920 * 1.4 / rx * (self.pointer_speed / 1400.0)
+    def _swipe_frame(self, xy: list[int], now: float) -> list:
+        rng = self._t_ranges()
+        origin, peak = self._t_origin, self._t_peak
+        for i in (0, 1):
+            run = peak[i] - origin[i]
+            back = xy[i] - peak[i]
+            if run == 0 or (back > 0) == (run > 0):
+                if abs(xy[i] - origin[i]) > abs(run):
+                    peak[i] = xy[i]                     # still going the same way
+            elif abs(back) / rng[i] >= SWIPE_TURN:
+                origin[i], peak[i] = peak[i], xy[i]     # turned around: a new run starts there
+        if now - self._t_time < SWIPE_HOLDOFF_S:
+            return []
+        step = self._touch_cfg("step", DEFAULT_STEP)
+        fx, fy = abs(xy[0] - origin[0]) / rng[0], abs(xy[1] - origin[1]) / rng[1]
+        if fx >= step and fx >= fy:
+            d = "right" if xy[0] > origin[0] else "left"
+        elif fy >= step:
+            d = "down" if xy[1] > origin[1] else "up"
+        else:
+            return []
+        self._t_origin, self._t_peak, self._t_steps = list(xy), list(xy), self._t_steps + 1
+        return self._out_tap(d)
+
+    def _t_motion(self, d: tuple[float, float], now: float | None = None) -> list:
+        """Surface units -> whole pixels, keeping the remainder so slow moves aren't lost.
+        Accelerated like a laptop trackpad: the faster the finger, the further per unit."""
+        rx, ry = self._t_ranges()
+        if now is not None:
+            dt = now - self._t_step_at if self._t_step_at is not None else 0.0
+            self._t_step_at = now
+            if 0 < dt < 0.1:
+                v = math.hypot(d[0] / rx, d[1] / ry) / dt
+                g = POINTER_GAIN_MIN + (POINTER_GAIN_MAX - POINTER_GAIN_MIN) * min(1.0, v / POINTER_GAIN_V)
+                self._t_gain += (g - self._t_gain) * 0.35          # eased: no sudden jumps in speed
+        scale = 1920 * 1.4 / rx * (self.pointer_speed / 1400.0) * self._t_gain
         self._t_acc[0] += d[0] * scale
         self._t_acc[1] += d[1] * scale
         px, py = int(self._t_acc[0]), int(self._t_acc[1])
@@ -391,7 +440,7 @@ class Mapper:
                 h[3] = True
                 out += self._out_tap(h[2]["action"])
         if self._t_playing():
-            out += self._t_motion(self._rs.step(now))
+            out += self._t_motion(self._rs.step(now), now)
         if self.mode == "pointer" and self._stick_active():
             dt = min(0.1, now - self._last_poll) if self._last_poll else 1.0 / POINTER_HZ
             pc = self._pointer_cfg()

@@ -2,7 +2,7 @@
   "id": "apple-siri-remote",
   "name": "Apple TV Remote (Siri Remote, touch surface)",
   "extends": "generic-remote",
-  "comment": "Gen 1 (2015, glass touch surface) has no Linux input driver: faction-inputd reads its hidraw node, unlocks it and decodes it (siri.py), feeding these key names. Touch surface: swipe = d-pad steps (a short flick = one step), click the middle = select, click or tap an edge = that arrow, pointer mode (browser) = trackpad with tap-to-click. Menu = back, hold Menu = home, TV button = home, hold TV = menu. Siri = search. Hold Play/Pause = mouse mode (any app).",
+  "comment": "Gen 1 (2015, glass touch surface) has no Linux input driver: faction-inputd reads its hidraw node, unlocks it and decodes it (siri.py), feeding these key names. Touch surface: swipe = d-pad steps (a short flick = one step, a longer swipe one step per ~18% of the pad, measured from where the finger last turned so the landing drag can't step backwards), click the middle = select, click an edge = that arrow (tap_edges: 1 makes a light tap on an edge an arrow too), pointer mode (browser) = trackpad with tap-to-click. Menu = back, hold Menu = home, TV button = home, hold TV = menu. Siri = search. Hold Play/Pause = mouse mode (any app).",
   "match": {
     "name": "(Siri Remote|Apple TV Remote|Apple Remote$)",
     "kinds": [
@@ -37,9 +37,10 @@
     }
   },
   "touch": {
-    "step": 0.1,
-    "flick": 0.05,
+    "step": 0.18,
+    "flick": 0.06,
     "edge": 0.5,
+    "tap_edges": 0,
     "tap_to_click": 1
   },
   "pointer": {

@@ -203,7 +203,7 @@ def test_siri_landing_noise_is_not_a_swipe(store):
 def test_siri_long_drag_keeps_stepping(store):
     m, dec = siri_mapper(store)
     out, _ = drag(m, dec, line(-1700, 200, -300, 200, n=40))
-    assert out.count(Key("right", 1)) >= 6
+    assert 3 <= out.count(Key("right", 1)) <= 5           # one step per ~18% of the pad
 
 
 def test_siri_click_edges_are_arrows_center_is_select(store):
@@ -220,9 +220,13 @@ def test_siri_click_edges_are_arrows_center_is_select(store):
         assert not arrows(out)
 
 
-def test_siri_tap_on_edge_is_one_arrow_center_tap_does_nothing(store):
+def test_siri_tap_on_edge_is_off_by_default_and_one_arrow_when_on(store):
     m, dec = siri_mapper(store)
     out, _ = drag(m, dec, [(-250, 225)] * 8)                         # 80 ms tap on the right edge
+    assert not arrows(out)
+    m, dec = siri_mapper(store)
+    m.profile = {**m.profile, "touch": {**m.profile["touch"], "tap_edges": 1}}
+    out, _ = drag(m, dec, [(-250, 225)] * 8)
     assert out.count(Key("right", 1)) == 1
     m, dec = siri_mapper(store)
     out, _ = drag(m, dec, [(-1000, 225)] * 8)
@@ -295,11 +299,15 @@ def test_siri_pointer_is_steady_when_bluetooth_bunches_reports(store):
     out = polled(m, dec, reps, 1.5, tl)
     moves = [o.dx for o in out if isinstance(o, Pointer)]
     assert all(o.dy == 0 for o in out if isinstance(o, Pointer))
-    # every surface unit arrives: 20 units/report over the frames after the 2 settle frames
-    scale = 1920 * 1.4 / (siri.X_RANGE.max - siri.X_RANGE.min)
-    assert abs(sum(moves) - 20 * (n - 3) * scale) <= 1
+    # all the motion arrives (after the 4 landing frames), accelerated for this speed
+    from faction.input.mapper import POINTER_GAIN_MAX, POINTER_GAIN_MIN
+    base = 20 * (n - 5) * 1920 * 1.4 / (siri.X_RANGE.max - siri.X_RANGE.min)
+    assert base * POINTER_GAIN_MIN < sum(moves) < base * POINTER_GAIN_MAX
+    rx = siri.X_RANGE.max - siri.X_RANGE.min
+    gain = POINTER_GAIN_MIN + (POINTER_GAIN_MAX - POINTER_GAIN_MIN) * min(1, 2000 / rx / 1.5)
+    scale = 1920 * 1.4 / rx * gain
     # cursor position against time is a straight line while the finger moves (no stair steps):
-    # the raw reports would give 2 x 32 px every 20 ms instead
+    # the raw reports would give 2 x ~60 px every 20 ms instead
     pos, track = 0, []
     for t, o in tl:
         pos += sum(p.dx for p in o if isinstance(p, Pointer))
@@ -307,8 +315,8 @@ def test_siri_pointer_is_steady_when_bluetooth_bunches_reports(store):
     mid = [(t, p) for t, p in track if 0.12 <= t <= 0.55]
     (t0, p0), (t1, p1) = mid[0], mid[-1]
     v = (p1 - p0) / (t1 - t0)
-    assert abs(v - 2000 * scale) < 0.05 * 2000 * scale        # 20 units per 10 ms
-    assert max(abs(p - (p0 + v * (t - t0))) for t, p in mid) <= 2
+    assert abs(v - 2000 * scale) < 0.08 * 2000 * scale        # 20 units per 10 ms
+    assert max(abs(p - (p0 + v * (t - t0))) for t, p in mid) <= 4      # stairs would be ~60
     # and at most two report intervals behind (link here: 10 ms late every other report)
     last_move = max(t for t, o in tl if any(isinstance(p, Pointer) for p in o))
     assert last_move - reps[-1][0] <= 0.021
@@ -336,9 +344,8 @@ def test_siri_click_in_pointer_mode_lands_where_the_finger_is(store):
     click = run(m, dec.feed(stamped(-800, 200, 20 * len(pts)) [:2] + bytes([0x80]) +
                 stamped(-800, 200, 20 * len(pts))[3:], 0.2), 0.2)
     i = click.index(Click("left", 1))
-    moved = sum(o.dx for o in out + click[:i] if isinstance(o, Pointer))
-    scale = 1920 * 1.4 / (siri.X_RANGE.max - siri.X_RANGE.min)
-    assert abs(moved - (-800 - pts[2][0]) * scale) <= 1     # caught up before the click
+    assert any(isinstance(o, Pointer) for o in click[:i])    # caught up before the click...
+    assert m._rs.flush() == (0.0, 0.0)                        # ... with nothing left to play
 
 
 def test_link_stats():
@@ -346,3 +353,23 @@ def test_link_stats():
     line_ = siri.link_stats(arr)
     assert "remote every 10 ms" in line_ and "51% bunched" in line_ and "max 20 ms" in line_
     assert siri.link_stats(arr[:5]) is None
+
+
+def test_siri_landing_drag_does_not_step_the_wrong_way(store):
+    """A real swipe up (open-appleremote capture): the thumb lands and drags 550 units DOWN for
+    80 ms before swiping up. That used to step down first; now only up."""
+    ys = [-148, 46, 165, 257, 318, 357, 379, 391, 398, 397, 387, 321, 232, 119, -11, -207, -294,
+          -351, -429]
+    xs = [-1018, -912, -883, -879, -889, -900, -908, -913, -916, -919, -933, -955, -975, -995,
+          -1021, -1071, -1098, -1126, -1174]
+    m, dec = siri_mapper(store)
+    out, _ = drag(m, dec, list(zip(xs, ys)))
+    assert Key("down", 1) not in out
+    assert 1 <= out.count(Key("up", 1)) <= 3
+
+
+def test_siri_quick_flick_is_one_step(store):
+    m, dec = siri_mapper(store)
+    xs = [-1718, -1686, -1593, -1441, -1238, -916, -572, -438]       # captured flick, 70 ms
+    out, _ = drag(m, dec, [(x, 300) for x in xs])
+    assert arrows(out) == [Key("right", 1), Key("right", 0)]
