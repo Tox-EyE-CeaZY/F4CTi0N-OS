@@ -318,6 +318,21 @@ class Session:
                     frontier.append(k)
         return pids
 
+    @staticmethod
+    def _inner_pid(pid: int) -> int | None:
+        """The pid a process sees for itself inside its own PID namespace, or None outside one.
+        Flatpak apps (Google Chrome for Paramount+) run in a bwrap PID namespace and put that
+        inner pid in _NET_WM_PID, so it never matches the host pids of the launch's tree."""
+        try:
+            with open(f"/proc/{pid}/status") as f:
+                for line in f:
+                    if line.startswith("NSpid:"):
+                        ids = line.split()[1:]
+                        return int(ids[-1]) if len(ids) > 1 else None
+        except (OSError, ValueError):
+            pass
+        return None
+
     def _app(self, key=None) -> App | None:
         if isinstance(key, App):
             return key
@@ -336,6 +351,10 @@ class Session:
         if app is None or not self.available() or app.entry.get("source") == "steam" or is_steam_client(app.entry):
             return 0
         pids = self._tree_pids(app.proc.pid) if app.proc is not None else set()
+        # Sandboxed (Flatpak) processes of this launch, by the pid they report from inside their
+        # namespace. Those numbers are small and repeat across sandboxes, so they only count for
+        # windows that appeared after the launch.
+        inner = {i for i in map(self._inner_pid, pids) if i is not None}
         handed_off = app.entry.get("kind") == "app" and not app.proc_alive()
         # one browser process can own the windows of several open apps: never take another's
         others = {a.appid for a in self.apps.values() if a is not app}
@@ -350,7 +369,7 @@ class Session:
             p = self.props(wid, "STEAM_GAME", "_NET_WM_PID")
             if p.get("STEAM_GAME") in others:
                 continue
-            mine = p.get("_NET_WM_PID") in pids
+            mine = p.get("_NET_WM_PID") in pids or (p.get("_NET_WM_PID") in inner and wid not in app.snapshot)
             adopt = (handed_off and not mine and wid not in app.snapshot and p.get("STEAM_GAME") is None
                      and (w == 0 or (w >= 320 and h >= 240)))
             if mine or adopt:
