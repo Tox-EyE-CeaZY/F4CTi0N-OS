@@ -123,14 +123,17 @@ def test_tick_runs_repairs(tmp_path, monkeypatch):
     usb = tmp_path / "usb"
     for f, v in (("bInterfaceClass", "e0"), ("bInterfaceSubClass", "01"), ("bInterfaceProtocol", "01")):
         _w(usb / "1-3:1.0" / f, v)
-    _w(usb / "1-3" / "authorized", "1")
+    _w(tmp_path / "ports" / "usb1-port3" / "disable", "0")
+    (usb / "1-3").mkdir(exist_ok=True)
+    (usb / "1-3" / "port").symlink_to(tmp_path / "ports" / "usb1-port3")
     ran = []
 
     async def run(cmd):
         ran.append(cmd)
         return 0
     t = [0.0]
-    g = bg.Guard(run=run, clock=lambda: t[0], sys_rfkill=rf, sys_bt=tmp_path / "bt", sys_usb=usb)
+    g = bg.Guard(run=run, clock=lambda: t[0], sys_rfkill=rf, sys_bt=tmp_path / "bt", sys_usb=usb,
+                 bluez_state=tmp_path / "lib")
     state = {"v": (True, "/org/bluez/hci0", False)}
 
     async def bluez():
@@ -149,5 +152,38 @@ def test_tick_runs_repairs(tmp_path, monkeypatch):
         t[0] = 40
         state["v"] = (True, "/org/bluez/hci0", True)
         assert await g.tick() == "reset"
-        assert (usb / "1-3" / "authorized").read_text() == "1"
+        assert (tmp_path / "ports" / "usb1-port3" / "disable").read_text() == "0"
+        assert ran[-1][0] == "systemctl"                  # no btusb reload: the port cycle worked
+        # A chip whose firmware is hung: stop after MAX_RESETS, don't keep hammering it.
+        for _ in range(bg.MAX_RESETS + 3):
+            await g._do_reset(None)
+        assert g.resets > bg.MAX_RESETS
     asyncio.run(go())
+
+
+def test_known_controller(tmp_path):
+    assert not bg.known_controller(tmp_path / "missing")
+    (tmp_path / "lib" / "98:01:A7:9B:FE:1A").mkdir(parents=True)
+    assert bg.known_controller(tmp_path / "lib")
+    # boot where the chip never showed up at all: still repaired, because it existed before
+    l = bg.Ladder()
+    acts = walk(l, obs(adapter=None, powered=False, hcis=[], usb_present=False, known=True), until=60)
+    assert [a for _, a in acts][:2] == ["restart", "reset"]
+
+
+def test_shutdown_closes_controller(tmp_path):
+    drv = tmp_path / "btusb"
+    for n in ("1-3:1.2", "1-3:1.3"):
+        (drv / n).mkdir(parents=True)
+    g = bg.Guard(btusb=drv)
+    powered = []
+
+    async def bluez():
+        return True, "/org/bluez/hci0", True
+
+    async def setp(a, on, timeout=10.0):
+        powered.append(on)
+    g._bluez_state, g._set_powered = bluez, setp
+    asyncio.run(g.shutdown())
+    assert powered == [False]
+    assert (drv / "unbind").read_text() == "1-3:1.3"   # last write wins in a plain file

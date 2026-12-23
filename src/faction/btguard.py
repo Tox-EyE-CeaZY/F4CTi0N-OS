@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,7 @@ log = logging.getLogger("faction.btguard")
 SYS_RFKILL = Path("/sys/class/rfkill")
 SYS_BT = Path("/sys/class/bluetooth")
 SYS_USB = Path("/sys/bus/usb/devices")
+BLUEZ_STATE = Path("/var/lib/bluetooth")   # one dir per controller BlueZ has ever run
 
 POLL_S = 10.0
 GRACE_S = 4.0             # let BlueZ / paird fix a short blip themselves before acting
@@ -42,6 +44,8 @@ STEP_WAIT_S = {"unblock": 3.0, "power": 5.0, "restart": 10.0, "reset": 20.0}
 BACKOFF_S = (30.0, 60.0, 120.0, 300.0, 600.0)
 TIMEOUTS_TO_RESET = 3     # "tx timeout" lines within TIMEOUT_WINDOW_S that mean a dead controller
 TIMEOUT_WINDOW_S = 60.0
+MAX_RESETS = 3            # per boot: a chip whose firmware is hung needs a cold power-off instead
+PORT_OFF_S = 5.0
 
 # Kernel lines that mean the controller stopped answering.
 FATAL_RE = re.compile(r"Bluetooth: hci\d+: (?:.*Reset failed|Hardware error|"
@@ -58,6 +62,7 @@ class Obs:
     adapter: str | None = None                               # BlueZ adapter object path
     powered: bool = False
     usb_present: bool = False                                # a BT controller is on USB at all
+    known: bool = False          # BlueZ ran a controller on this machine before (any boot)
 
     @property
     def healthy(self) -> bool:
@@ -110,7 +115,7 @@ class Ladder:
                 self.hard_logged = True
                 log.warning("Bluetooth is hard-blocked (hardware switch/firmware); can't fix that")
             return None
-        if o.hcis or o.usb_present:
+        if o.hcis or o.usb_present or o.known:
             self.seen = True
         if not self.seen:
             return None            # no Bluetooth controller (yet): nothing to repair
@@ -177,6 +182,15 @@ def read_hcis(root: Path = SYS_BT) -> list[str]:
         return []
 
 
+def known_controller(root: Path = BLUEZ_STATE) -> bool:
+    """True if BlueZ has stored state for a controller: this machine has Bluetooth, so a boot
+    where no controller shows up at all is a failure to repair, not a machine without one."""
+    try:
+        return any(re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", p.name) for p in root.iterdir())
+    except OSError:
+        return False
+
+
 def bt_usb_devices(root: Path = SYS_USB) -> list[Path]:
     """USB devices with a Bluetooth HCI interface (class e0/01/01), e.g. the MacBook's 05ac:8290."""
     found = []
@@ -202,18 +216,24 @@ def bt_usb_devices(root: Path = SYS_USB) -> list[Path]:
 
 class Guard:
     def __init__(self, bus=None, run=None, clock=time.monotonic,
-                 sys_rfkill: Path = SYS_RFKILL, sys_bt: Path = SYS_BT, sys_usb: Path = SYS_USB):
+                 sys_rfkill: Path = SYS_RFKILL, sys_bt: Path = SYS_BT, sys_usb: Path = SYS_USB,
+                 bluez_state: Path = BLUEZ_STATE, btusb: Path = Path("/sys/bus/usb/drivers/btusb")):
         self.bus = bus
         self.run = run or _run
         self.clock = clock
         self.sys_rfkill, self.sys_bt, self.sys_usb = sys_rfkill, sys_bt, sys_usb
+        self.bluez_state = bluez_state
+        self.btusb = btusb
         self.ladder = Ladder()
+        self.resets = 0
+        self.ports: set[Path] = set()      # hub ports the controller sat on (it vanishes on reset)
         self.wake = asyncio.Event()
 
     async def observe(self) -> Obs:
         soft, hard = read_rfkill(self.sys_rfkill)
         o = Obs(soft_blocked=soft, hard_blocked=hard, hcis=read_hcis(self.sys_bt),
-                usb_present=bool(bt_usb_devices(self.sys_usb)))
+                usb_present=bool(bt_usb_devices(self.sys_usb)),
+                known=known_controller(self.bluez_state))
         o.bluez, o.adapter, o.powered = await self._bluez_state()
         return o
 
@@ -257,35 +277,74 @@ class Guard:
             (d / "soft").write_text("0")
 
     async def _do_power(self, o: Obs) -> None:
+        await self._set_powered(o.adapter, True)
+
+    async def _set_powered(self, adapter: str, on: bool, timeout: float = 10.0) -> None:
         from dbus_fast import Message, Variant
         reply = await asyncio.wait_for(self.bus.call(Message(
-            destination="org.bluez", path=o.adapter, interface="org.freedesktop.DBus.Properties",
+            destination="org.bluez", path=adapter, interface="org.freedesktop.DBus.Properties",
             member="Set", signature="ssv", body=["org.bluez.Adapter1", "Powered",
-                                                  Variant("b", True)])), 10.0)
+                                                  Variant("b", on)])), timeout)
         if reply.error_name:
-            log.warning("power on refused: %s %s", reply.error_name, reply.body)
+            log.warning("power %s refused: %s %s", "on" if on else "off", reply.error_name,
+                        reply.body)
 
     async def _do_restart(self, o: Obs) -> None:
         await self.run(["systemctl", "restart", "bluetooth.service"])
 
     async def _do_reset(self, o: Obs) -> None:
-        devs = bt_usb_devices(self.sys_usb)
+        self.resets += 1
+        if self.resets > MAX_RESETS:
+            if self.resets == MAX_RESETS + 1:
+                log.error("Bluetooth controller still dead after %d resets: its firmware is hung and "
+                          "needs a cold power-off (shut down, unplug, wait, SMC reset). Not touching "
+                          "it again this boot.", MAX_RESETS)
+            return
+        for dev in bt_usb_devices(self.sys_usb):
+            port = dev / "port"
+            if port.exists():
+                self.ports.add(port.resolve())
         done = False
-        for dev in devs:
-            auth = dev / "authorized"
+        for port in sorted(self.ports):
+            # Disabling the hub port drops the device and re-enumerates it on enable. (Toggling
+            # `authorized` instead makes the kernel re-send SET_CONFIGURATION to the hung chip,
+            # which times out (-110) and leaves it with no interfaces at all: seen on the MBP.)
             try:
-                log.warning("re-plugging Bluetooth controller %s on USB", dev.name)
-                auth.write_text("0")
-                await asyncio.sleep(1.0)
-                auth.write_text("1")
+                log.warning("power-cycling USB port %s (Bluetooth controller)", port.name)
+                (port / "disable").write_text("1")
+                await asyncio.sleep(PORT_OFF_S)
+                (port / "disable").write_text("0")
                 done = True
             except OSError as e:
-                log.warning("USB reset of %s failed: %s", dev.name, e)
+                log.warning("port power-cycle of %s failed: %s", port.name, e)
         if not done:
             log.warning("reloading btusb")
             await self.run(["modprobe", "-r", "btusb"])
             await asyncio.sleep(1.0)
             await self.run(["modprobe", "btusb"])
+
+    async def shutdown(self) -> None:
+        """Before a restart: power the controller off and detach btusb, so the chip is idle and
+        clean when the machine resets. The MBP's chip comes up hung after about 1 in 3 warm
+        restarts (tx timeout on HCI Reset ~10 s into the next boot); a clean close is the cheapest
+        thing that may prevent that."""
+        _, adapter, powered = await self._bluez_state()
+        if adapter and powered:
+            try:
+                await self._set_powered(adapter, False, timeout=3.0)
+            except Exception as e:
+                log.info("power off before restart: %s", e)
+        drv = self.btusb
+        try:
+            ifaces = sorted(p.name for p in drv.iterdir() if ":" in p.name)
+        except OSError:
+            ifaces = []
+        for name in ifaces:
+            try:
+                (drv / "unbind").write_text(name)
+            except OSError as e:
+                log.info("unbind %s: %s", name, e)
+        log.info("Bluetooth controller closed for restart (%s)", ", ".join(ifaces) or "none bound")
 
     # -- loops ---------------------------------------------------------------------------------
     async def poll(self) -> None:
@@ -367,6 +426,9 @@ async def main() -> None:
     from dbus_fast.aio import MessageBus
     bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
     g = Guard(bus)
+    if "--shutdown" in sys.argv[1:]:
+        await g.shutdown()
+        return
     try:
         await g.watch_bluez()
     except Exception as e:
