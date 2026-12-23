@@ -621,6 +621,42 @@ def test_double_tap_home_opens_recents(qapp, tmp_path):
     assert closed == [1] and asked == [1]
 
 
+def test_double_tap_home_uses_arrival_time_and_drops_stale_menu(qapp, tmp_path):
+    """Off the main Home screen the first tap switches pages; the Qt thread was busy for that and
+    timed the second tap late, so it never counted as a double-tap. The bus thread stamps each
+    press; the first tap's late game-menu answer must not land over the switcher."""
+    sh = make_shell(tmp_path)
+    asked, guide, pending = [], [], []
+    sh.providers.focus_shell = lambda cb=lambda _r: None: cb(True)
+    sh.providers.running_apps = lambda cb: cb([])
+    sh.providers.game_overlay = lambda cb, over_ok=False: pending.append(cb)   # answers later
+    sh.recentsRequested.connect(lambda: asked.append(1))
+    sh.gameOverlay.connect(lambda acts, over: guide.append(acts))
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r", 100.0])
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r", 100.4])     # handled late, arrived in time
+    assert asked == [1]
+    pending[0]([{"id": "quit", "label": "Quit"}], False)                    # the first tap's answer
+    assert guide == []
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r", 200.0])
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r", 201.0])     # too slow: two single taps
+    assert asked == [1]
+    pending[-1]([{"id": "quit", "label": "Quit"}], False)
+    assert guide == [[{"id": "quit", "label": "Quit"}]]
+
+
+def test_bus_stamps_input_actions():
+    from types import SimpleNamespace
+    from faction_shell.bus import Bus, MessageType
+    b = Bus(connect=False)
+    got = []
+    b._sig.disconnect()
+    b._sig.connect(lambda c, m, a: got.append(a))
+    msg = SimpleNamespace(message_type=MessageType.SIGNAL, member="Action", interface="org.faction.Input",
+                          path="/org/faction/Input", body=["home", "r"])
+    b._on_message("system", msg)
+    assert got[0][:2] == ["home", "r"] and isinstance(got[0][2], float)
+
+
 def test_recents_switch_and_close(qapp, tmp_path):
     sh = make_shell(tmp_path)
     switched, quit_ = [], []

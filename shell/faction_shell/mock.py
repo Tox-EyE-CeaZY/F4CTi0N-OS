@@ -22,7 +22,7 @@ def color_for(key: str) -> str:
 
 def running_apps():
     """Recents in --mock: a few open apps so the switcher has something to show."""
-    return [{"id": "builtin:youtube", "title": "YouTube", "kind": "app", "front": False},
+    return [{"id": "builtin:youtube", "title": "YouTube", "kind": "app", "front": True},
             {"id": "steam:bigpicture", "title": "Steam", "kind": "game", "icon": "gamepad", "front": False},
             {"id": "builtin:browser", "title": "Browser", "kind": "app", "front": False}]
 

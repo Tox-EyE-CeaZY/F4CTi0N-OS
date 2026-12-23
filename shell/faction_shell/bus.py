@@ -17,6 +17,7 @@ import itertools
 import json
 import logging
 import threading
+import time
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal, Slot, QTimer
@@ -185,6 +186,10 @@ class Bus(QObject):
         body = [unvariant(b) for b in msg.body]
         if msg.path and msg.path.startswith("/org/faction/"):
             comp = msg.path.rsplit("/", 1)[-1]
+            if comp == "Input" and msg.member == "Action":
+                # When it arrived, taken here on the bus thread: the Qt thread can be busy for a
+                # moment (a page switch on Home), and timing presses there missed double-taps.
+                body.append(time.monotonic())
             if comp != "Shell":
                 self._sig.emit(comp, msg.member, body)
         elif kind == "system":
