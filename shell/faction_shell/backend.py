@@ -1717,6 +1717,7 @@ class Shell(QObject):
     quitRequested = Signal()
     button = Signal(str, str)            # raw gamepad button (passkeys): a b x y lb rb up down left right guide...
     remoteAction = Signal(str, str)      # org.faction.Input.Action passthrough (swipe:*, etc.)
+    desktopPicker = Signal("QVariantList", bool)   # desktop environments to choose from (first Switch to Desktop, or Settings)
     volumeHud = Signal(bool)             # show the volume HUD; True = over a running app (overlay window)
 
     def __init__(self, bus, tier: str, use_mock: bool, providers, pins_file=None, greeter=False,
@@ -2213,6 +2214,46 @@ class Shell(QObject):
         self.bus.call_system("org.freedesktop.login1", "/org/freedesktop/login1",
                              "org.freedesktop.login1.Manager", member, "b", [False],
                              cb=lambda r, e: e and self.toast.emit("Power", e, "warning"))
+
+    @Slot(bool)
+    def requestDesktop(self, forcePicker):
+        """Switch to Desktop, asking which desktop first if none was chosen yet (or forcePicker)."""
+        def done(res, err):
+            try:
+                info = json.loads(res) if res and not err else None
+            except ValueError:
+                info = None
+            if info is None:      # service unavailable: keep the old behaviour (default desktop)
+                if not forcePicker:
+                    self.switchToDesktop()
+                else:
+                    self.toast.emit("Desktop", err or "Desktop choice isn't available", "warning")
+                return
+            if info.get("chosen") and not forcePicker:
+                self.switchToDesktop()
+            else:
+                self.desktopPicker.emit(info.get("options", []), not forcePicker)
+        self.bus.call("Desktop", "Options", cb=done)
+
+    @Slot(str, bool)
+    def chooseDesktop(self, desktop, thenSwitch):
+        """Save the choice. Image variants/layered desktops need a restart before they exist."""
+        def done(res, err):
+            try:
+                info = json.loads(res) if res and not err else None
+            except ValueError:
+                info = None
+            if info is None:
+                self.toast.emit("Couldn't change desktop", str(err or "unknown error"), "warning")
+                return
+            if info.get("reboot_required"):
+                self.toast.emit(info.get("name", "Desktop"), "Chosen. Restart to finish installing it, then switch to Desktop.", "desktop")
+            elif thenSwitch:
+                self.switchToDesktop()
+            else:
+                self.toast.emit(info.get("name", "Desktop"), "Desktop environment saved", "desktop")
+        self.toast.emit("Desktop", "Setting up your choice. This can take a while.", "desktop")
+        self.bus.call("Desktop", "Choose", desktop, cb=done)
 
     @Slot()
     def switchToDesktop(self):

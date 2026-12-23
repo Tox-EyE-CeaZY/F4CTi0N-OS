@@ -913,3 +913,22 @@ def test_android_setup_state_and_failure_text(tmp_path):
     assert android_initialized(cfg)
     assert "allowed" in android_failure("Failed to start: Access denied")
     assert "network" in android_failure("Job failed")
+
+
+def test_desktop_choice_asked_first_then_remembered(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    switched, pickers = [], []
+    sh.switchToDesktop = lambda: switched.append(1)
+    sh.desktopPicker.connect(lambda o, t: pickers.append((o, t)))
+    sh.requestDesktop(False)
+    spin(qapp)
+    assert switched == [] and pickers and {o["id"] for o in pickers[0][0]} >= {"kde", "gnome"} and pickers[0][1]
+    sh.chooseDesktop("kde", True)
+    spin(qapp)
+    assert switched == [1]
+    sh.requestDesktop(False)
+    spin(qapp)
+    assert switched == [1, 1] and len(pickers) == 1
+    sh.requestDesktop(True)
+    spin(qapp)
+    assert len(pickers) == 2 and pickers[1][1] is False
