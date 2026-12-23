@@ -42,7 +42,7 @@ Item {
                     Rectangle { width: 56; height: 56; radius: 18; color: modelData.icon === "warning" ? Theme.bad : Theme.accent
                         anchors.verticalCenter: parent.verticalCenter
                         Icon { anchors.centerIn: parent; size: 32
-                               name: ["usb","media","download","warning","check","wifi","phone","gamepad","remote","keyboard","power","desktop","user","info"].indexOf(modelData.icon) >= 0 ? modelData.icon
+                               name: ["usb","media","download","warning","check","wifi","phone","gamepad","remote","keyboard","power","desktop","user","info","browser","bell"].indexOf(modelData.icon) >= 0 ? modelData.icon
                                      : (modelData.icon === "gamepad" ? "gamepad" : "info") } }
                     Column { id: tcol; width: 440; anchors.verticalCenter: parent.verticalCenter
                         Text { text: modelData.title; width: parent.width; elide: Text.ElideRight; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold }
