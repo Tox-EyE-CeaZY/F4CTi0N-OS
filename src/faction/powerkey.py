@@ -8,6 +8,8 @@ shell (Sleep).
 - Hold HOLD_S: clean restart (`systemctl reboot`).
 - If the machine is still up GRACE_S later (a stuck shutdown), or Power is held FORCE_S: forced
   restart through the kernel (sysrq: sync, remount read-only, reboot). Needs only the kernel.
+  A second hold during the restart forces too. A device that vanishes mid-hold (Bluetooth remote
+  during shutdown) no longer counts as held. Bluetooth is detached before sysrq.
 - ACPI power buttons report press and release together, so they can't be held; on those,
   TRIPLE_N presses within TRIPLE_S do the same as a hold.
 
@@ -29,8 +31,12 @@ from typing import Callable
 log = logging.getLogger("faction.powerkey")
 
 HOLD_S = 3.0
-FORCE_S = 8.0
-GRACE_S = 20.0
+# Forcing skips every driver's shutdown: the 2015 MBP's Bluetooth chip, reset that way with a live
+# remote link, comes back hung until a cold power-off. So forcing needs a clear signal: a 15 s hold,
+# a second deliberate hold during the restart, or a shutdown that is really stuck (GRACE_S; a staged
+# OS update is finalized during shutdown and can take a while).
+FORCE_S = 15.0
+GRACE_S = 90.0
 TRIPLE_N = 3
 TRIPLE_S = 2.5
 INSTANT_S = 0.05          # press+release closer than this = a button that can't be held (ACPI)
@@ -47,12 +53,16 @@ class HoldWatcher:
         self.reboot_at: float | None = None
         self.forced = False
 
+    def lost(self, dev: str) -> None:
+        """The device went away (a Bluetooth remote drops off when bluetoothd stops during the
+        restart): no release will ever come, so it isn't held any more."""
+        self.down.pop(dev, None)
+
     def feed(self, dev: str, value: int, now: float | None = None) -> str | None:
         now = self.clock() if now is None else now
         if value == 1:
-            self.down[dev] = now
-            if self.reboot_at is not None:           # pressed again while restarting: don't wait
-                return self._force()
+            if dev not in self.down:                 # ignore autorepeat-style duplicate presses
+                self.down[dev] = now
             return None
         if value == 0 and dev in self.down:
             pressed = self.down.pop(dev)
@@ -72,6 +82,8 @@ class HoldWatcher:
                 return self._force()
             if held >= HOLD_S and self.reboot_at is None:
                 return self._reboot(now)
+            if held >= HOLD_S and self.reboot_at is not None and pressed > self.reboot_at:
+                return self._force()                # a second hold while restarting: don't wait
         if self.reboot_at is not None and now - self.reboot_at >= GRACE_S:
             return self._force()
         return None
@@ -80,7 +92,9 @@ class HoldWatcher:
         now = self.clock() if now is None else now
         ds = []
         for pressed in self.down.values():
-            ds.append(pressed + (HOLD_S if self.reboot_at is None else FORCE_S))
+            if self.reboot_at is None or pressed > self.reboot_at:
+                ds.append(pressed + HOLD_S)
+            ds.append(pressed + FORCE_S)
         if self.reboot_at is not None and not self.forced:
             ds.append(self.reboot_at + GRACE_S)
         return max(0.0, min(ds) - now) if ds else None
@@ -112,9 +126,29 @@ def clean_reboot() -> None:
         force_reboot()
 
 
-def force_reboot(sysrq: str = SYSRQ, sleep: Callable[[float], None] = time.sleep) -> None:
+BTUSB = "/sys/bus/usb/drivers/btusb"
+
+
+def close_bluetooth(btusb: str = BTUSB) -> None:
+    """Detach the Bluetooth controller so the kernel closes it before a forced restart (sysrq
+    skips driver shutdown). Kernel-only, quick, harmless if there is none."""
+    try:
+        ifaces = sorted(n for n in os.listdir(btusb) if ":" in n)
+    except OSError:
+        return
+    for name in ifaces:
+        try:
+            with open(os.path.join(btusb, "unbind"), "w") as f:
+                f.write(name)
+        except OSError as e:
+            log.error("btusb unbind %s failed: %s", name, e)
+
+
+def force_reboot(sysrq: str = SYSRQ, sleep: Callable[[float], None] = time.sleep,
+                 btusb: str = BTUSB) -> None:
     """Emergency sync, remount read-only, reboot. Works with userspace wedged."""
     log.warning("forcing a restart through the kernel")
+    close_bluetooth(btusb)
     for key, wait in (("s", 1.5), ("u", 1.0), ("b", 0.0)):
         try:
             with open(sysrq, "w") as f:
@@ -183,6 +217,8 @@ def run() -> int:
         now = time.monotonic()
         if now - last_scan >= RESCAN_S:
             _power_devices(devices)
+            for gone in [d for d in w.down if d not in devices]:
+                w.lost(gone)
             last_scan = now
         timeout = w.next_deadline()
         timeout = RESCAN_S if timeout is None else min(RESCAN_S, timeout + 0.01)
@@ -200,6 +236,7 @@ def run() -> int:
                         act(w.feed(path, ev.value))
             except OSError:
                 devices.pop(path, None)
+                w.lost(path)
         act(w.poll())
 
 
