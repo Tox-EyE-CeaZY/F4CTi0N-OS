@@ -1725,6 +1725,12 @@ class Shell(QObject):
         self.clock = Clock(bus, self)
         from .player import Player
         self.player = Player(use_mock, self)
+        from .pip import Pip, APP_ID as PIP_APP
+        self.pip = Pip(parent=self)
+        self.pip.expandRequested.connect(self.switchToApp)
+        self._pip_app = PIP_APP
+        self._front_id = None                     # app on screen at the last pad-routing poll
+        self._pip_at = -1e9
         self.volume = Volume(mock=use_mock, parent=self)
         self._volume_pending = False
         self.volume.changed.connect(self._volume_read)
@@ -1802,6 +1808,8 @@ class Shell(QObject):
                 if tick <= getattr(self, "_last_pad_reply", 0):
                     return
                 self._last_pad_reply = tick
+                self._front_id = aid
+                self._pip_follow(aid)
                 browser_app = any(a.get("kind") == "website" and aid == "app:" + a["id"]
                                   for a in self.apps.apps) if aid and aid.startswith("app:") else False
                 self._pads.update("builtin:browser" if browser_app else aid, self._overlay_shown)
@@ -1813,6 +1821,18 @@ class Shell(QObject):
                 self._pads.update_touch(aid, self._overlay_shown)
 
             self.providers.front_app_id(route)
+
+    PIP_GRACE_S = 2.5        # Home just started picture-in-picture: YouTube may still read as in front
+
+    def _pip_follow(self, aid):
+        """An app came to the front while picture-in-picture shows: YouTube itself = just hide it;
+        anything else = close it (pause), so YouTube doesn't keep playing unseen behind a game."""
+        if not aid or not self.pip.active or time.monotonic() - self._pip_at < self.PIP_GRACE_S:
+            return
+        if aid == self._pip_app:
+            self.pip.stop()
+        else:
+            self.pip.close()
 
     def _call_failed(self, what, err):
         now = time.monotonic()
@@ -1857,6 +1877,10 @@ class Shell(QObject):
             elif self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
             else:
+                if self._front_id == self._pip_app and not self._greeter:
+                    self._pip_at = now
+                    self.pip.start()            # YouTube video keeps playing in a corner of Home
+                self._front_id = None
                 self.providers.game_overlay(self._guide, over_ok=self.appOverlayReady)
         if member == "Button":
             self.button.emit(args[0], args[1])
@@ -1868,7 +1892,8 @@ class Shell(QObject):
             if a.startswith("launch:") and not self._greeter:
                 self.launchApp(a.split(":", 1)[1])
             if a in ("play_pause", "next", "prev") and not self._greeter and self._media_keys_ours():
-                self.player.remote(a)
+                if not (self.player.kind != "video" and self.pip.remote(a)):
+                    self.player.remote(a)
             self.remoteAction.emit(a, args[1])
 
     def _media_keys_ours(self) -> bool:

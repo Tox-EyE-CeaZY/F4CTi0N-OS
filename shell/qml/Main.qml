@@ -48,6 +48,8 @@ Window {
                 onLoaded: item.forceActiveFocus()
             }
             Component { id: mainComp; MainView { revealed: boot.done || boot.phase === "fly" } }
+            // YouTube picture-in-picture after Home (under the overlays, over every page)
+            PipWindow { id: pipWindow }
             Component { id: greeterComp; GreeterView { setup: !!Launch.setup; preselect: Launch.preselect || "" } }
 
             // ---- overlays ----

@@ -56,6 +56,11 @@ The remote drives it the way YouTube on a TV is driven: arrows, OK, Back (= Esca
   pages flat gray. Without it, YouTube's Exit doesn't close the app; use Home.
 - Settings: `youtube.engine` = `auto|builtin|vacuumtube`; `youtube.user_agent` overrides the UA if YouTube stops
   accepting the default (e.g. `Mozilla/5.0 (PS4; Leanback Shell) Cobalt/25.lts.40.1035033; compatible;`).
+- **Picture-in-picture on Home** (`youtube.pip`, on by default; builtin engine only): Chromium runs under
+  `faction-devtools-relay`, which relays `--remote-debugging-pipe` to `$XDG_RUNTIME_DIR/faction/youtube-devtools.sock`
+  (mode 0600, no network port). On Home the shell (`shell/faction_shell/pip.py`) reads the page's frames with
+  `Page.startScreencast` and draws them in a corner; YouTube itself keeps playing behind the shell. Gamescope can only
+  show one app, and a small overlay window is scaled to full screen, so the shell has to draw the picture itself.
 - Sign-in: YouTube shows a code; enter it at youtube.com/activate on a phone.
 
 ## Downloads
