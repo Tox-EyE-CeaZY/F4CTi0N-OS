@@ -31,7 +31,7 @@ try:
     from faction.common.bus import SYSTEM_COMPONENTS
 except Exception:  # keep the shell importable without src/ (or without dbus-fast)
     SYSTEM_COMPONENTS = {"Input", "Pairing", "Media", "Remote", "Updater", "Accounts", "Packages", "Network"}
-SYSTEM_COMPONENTS = set(SYSTEM_COMPONENTS) | {"Accounts", "Network", "Power", "Clock", "Console"}
+SYSTEM_COMPONENTS = set(SYSTEM_COMPONENTS) | {"Accounts", "Network", "Power", "Clock", "Console", "Desktop"}
 
 HAVE_DBUS = True
 try:
