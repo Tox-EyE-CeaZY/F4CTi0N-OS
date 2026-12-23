@@ -1,6 +1,8 @@
 """The YouTube app (browser/youtube): launcher flags, extension package, and in a real Chromium
 that the page and every request describe the same TV device (youtube.com/tv turns others away)."""
 import functools
+import os
+import sys
 import http.server
 import json
 import shutil
@@ -200,18 +202,51 @@ def test_software_fallback(tmp_path):
     assert not any("AcceleratedVideoDecodeLinuxGL" in arg for arg in args)
 
 
-LONGPRESS = APP / "longpress"
+LONGPRESS = APP / "longpress.js"
+RELAY = APP / "bin/faction-devtools-relay"
 
 
-def test_longpress_extension_package():
-    m = json.loads((LONGPRESS / "manifest.json").read_text())
-    assert m["manifest_version"] == 3 and "permissions" not in m
-    cs = m["content_scripts"][0]
-    assert cs["world"] == "MAIN" and cs["run_at"] == "document_start"
-    assert all((LONGPRESS / f).is_file() for f in cs["js"])
+def test_longpress_is_injected_not_an_extension():
     launcher = LAUNCHER.read_text()
-    assert "youtube.longpress" in launcher and "LONGPRESS_DIR" in launcher
-    assert "longpress" in (ROOT / "browser/install.sh").read_text()
+    assert "FACTION_DEVTOOLS_INJECT" in launcher and "youtube.longpress" in launcher
+    assert "longpress" not in (EXT / "manifest.json").read_text()
+    assert not (APP / "longpress").exists()          # no second extension: extensions caused the gray screen
+    assert "longpress.js" in (ROOT / "browser/install.sh").read_text()
+
+
+def test_relay_injects_script_into_pages_and_hides_its_answers(tmp_path):
+    script = tmp_path / "inject.js"
+    script.write_text("/*marker*/")
+    fake = tmp_path / "chromium"
+    fake.write_text(r"""#!/usr/bin/python3
+import json, os, sys
+r, w = os.fdopen(3, "rb", 0), os.fdopen(4, "wb", 0)
+buf = b""
+def get():
+    global buf
+    while b"\0" not in buf:
+        d = r.read(65536)
+        if not d: return None
+        buf += d
+    m, buf = buf.split(b"\0", 1)
+    return json.loads(m)
+first = get()                       # Target.setAutoAttach
+w.write(json.dumps({"id": first["id"], "result": {}}).encode() + b"\0")
+w.write(json.dumps({"method": "Target.attachedToTarget", "params": {"sessionId": "S1", "targetInfo": {"type": "page"}}}).encode() + b"\0")
+got = [first["method"]]
+for _ in range(2):
+    m = get(); got.append((m["method"], m.get("sessionId"), "marker" in json.dumps(m)))
+open(sys.argv[1], "w").write(json.dumps(got))
+""")
+    fake.chmod(0o755)
+    out = tmp_path / "got.json"
+    sock = tmp_path / "s.sock"
+    env = {**os.environ, "FACTION_DEVTOOLS_INJECT": str(script)}
+    subprocess.run([sys.executable, str(RELAY), str(sock), "--", str(fake), str(out)], env=env, timeout=20, check=False)
+    got = json.loads(out.read_text())
+    assert got[0] == "Target.setAutoAttach"
+    assert got[1] == ["Page.addScriptToEvaluateOnNewDocument", "S1", True]
+    assert got[2] == ["Runtime.evaluate", "S1", True]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
@@ -219,7 +254,9 @@ def test_longpress_synthesises_repeats_only_for_a_hold(tmp_path):
     harness = tmp_path / "t.js"
     harness.write_text(r"""
 const L = {}; const seen = [];
-global.window = { addEventListener: (t, f) => (L[t] = L[t] || []).push(f) };
+global.window = global; global.addEventListener = (t, f) => (L[t] = L[t] || []).push(f);
+global._w = { addEventListener: (t, f) => (L[t] = L[t] || []).push(f) };
+global.location = { hostname: "www.youtube.com" };
 global.document = { activeElement: null, body: { isConnected: true, dispatchEvent: (e) => seen.push(e) } };
 global.KeyboardEvent = class { constructor(t, i) { Object.assign(this, i, { type: t }); } };
 require(process.argv[2]);
@@ -237,7 +274,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log("ok");
 })();
 """)
-    r = subprocess.run(["node", str(harness), str(LONGPRESS / "longpress.js")], capture_output=True, text=True)
+    r = subprocess.run(["node", str(harness), str(LONGPRESS)], capture_output=True, text=True)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr
 
 

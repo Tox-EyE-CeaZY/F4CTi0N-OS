@@ -13,12 +13,60 @@ whole messages only, so a client never starts mid-message. Exits with Chromium's
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import selectors
 import signal
 import socket
 import subprocess
 import sys
+
+
+INJECT_BASE = 1_000_000_000      # ids of our own commands; the shell's ids never get this high
+
+
+class Injector:
+    """Optional: runs a script in every page of this Chromium (FACTION_DEVTOOLS_INJECT=file),
+    over the same pipe and without an extension. Best effort and fire-and-forget: it never waits
+    for a page (no waitForDebuggerOnStart), so a failure here can't hold up YouTube loading."""
+
+    def __init__(self, path: str | None):
+        self.source = ""
+        try:
+            if path:
+                self.source = open(path, encoding="utf-8").read()
+        except OSError as e:
+            print(f"faction-devtools-relay: can't read {path}: {e}", file=sys.stderr)
+        self.next_id = INJECT_BASE
+        self.out: list[bytes] = []          # messages waiting for a gap between the client's
+
+    def start(self) -> None:
+        if self.source:
+            self._send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True})
+
+    def _send(self, method: str, params: dict, session: str | None = None) -> None:
+        self.next_id += 1
+        msg = {"id": self.next_id, "method": method, "params": params}
+        if session:
+            msg["sessionId"] = session
+        self.out.append(json.dumps(msg).encode() + b"\0")
+
+    def filter(self, raw: bytes) -> bool:
+        """Look at one whole message from Chromium. True = forward it to the client."""
+        if not self.source:
+            return True
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return True
+        if isinstance(msg.get("id"), int) and msg["id"] > INJECT_BASE:
+            return False                     # an answer to us
+        if msg.get("method") == "Target.attachedToTarget":
+            p = msg.get("params") or {}
+            if (p.get("targetInfo") or {}).get("type") == "page" and p.get("sessionId"):
+                self._send("Page.addScriptToEvaluateOnNewDocument", {"source": self.source}, p["sessionId"])
+                self._send("Runtime.evaluate", {"expression": self.source}, p["sessionId"])
+        return True
 
 
 def _high(fd: int) -> int:
@@ -75,6 +123,18 @@ def main(argv: list[str]) -> int:
         print(f"faction-devtools-relay: can't listen on {path}: {e}", file=sys.stderr)
         server = None
 
+    inj = Injector(os.environ.get("FACTION_DEVTOOLS_INJECT"))
+    inj.start()
+    client_pending = b""   # the client's output not yet ended by NUL: forwarded in whole messages only
+
+    def flush_out():
+        while inj.out:
+            try:
+                os.write(to_chrome_w, inj.out.pop(0))
+            except OSError:
+                inj.out.clear()
+
+    flush_out()
     sel = selectors.DefaultSelector()
     sel.register(from_chrome_r, selectors.EVENT_READ, "chrome")
     if server is not None:
@@ -102,6 +162,7 @@ def main(argv: list[str]) -> int:
                     except OSError:
                         continue
                     drop_client()
+                    client_pending = b""
                     conn.setblocking(True)
                     client = conn
                     sel.register(client, selectors.EVENT_READ, "client")
@@ -113,10 +174,14 @@ def main(argv: list[str]) -> int:
                     if not data:
                         drop_client()
                         continue
-                    try:
-                        os.write(to_chrome_w, data)
-                    except OSError:      # Chromium is gone; the wait below ends the loop
-                        drop_client()
+                    client_pending += data
+                    end = client_pending.rfind(b"\0")
+                    if end >= 0:
+                        whole, client_pending = client_pending[:end + 1], client_pending[end + 1:]
+                        try:
+                            os.write(to_chrome_w, whole)
+                        except OSError:      # Chromium is gone; the wait below ends the loop
+                            drop_client()
                 elif what == "chrome":
                     try:
                         data = os.read(from_chrome_r, 1 << 20)
@@ -130,7 +195,10 @@ def main(argv: list[str]) -> int:
                     if end < 0:
                         continue
                     whole, pending = pending[:end + 1], pending[end + 1:]
-                    if client is not None:
+                    if inj.source:
+                        whole = b"".join(m + b"\0" for m in whole.split(b"\0")[:-1] if inj.filter(m))
+                        flush_out()
+                    if client is not None and whole:
                         try:
                             client.sendall(whole)
                         except OSError:

@@ -1,4 +1,4 @@
-/* Holding OK on YouTube's TV UI opens its options menu for the focused item. YouTube's TV client
+/* Injected over DevTools by faction-devtools-relay (no extension). Holding OK on YouTube's TV UI opens its options menu for the focused item. YouTube's TV client
  * recognises a hold from repeated key-downs (event.repeat) while OK stays down. Whatever sits
  * between inputd and the page (uinput, gamescope/Xwayland) doesn't always deliver them, so the
  * page may see one key-down then a key-up. This supplies the repeats: after HOLD_MS with OK still
@@ -6,6 +6,8 @@
  * Real repeats (when they do arrive) switch it off, so nothing doubles. A normal tap is untouched. */
 (function () {
   "use strict";
+  if (window.__factionLongPress || !/(^|\.)youtube\.com$/.test(location.hostname)) return;   // injected into every page and again on reload
+  window.__factionLongPress = true;
   const HOLD_MS = 500, EVERY_MS = 100;
   let down = null, timer = 0, sawRepeat = false;
 
