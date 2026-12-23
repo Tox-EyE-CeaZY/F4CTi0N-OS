@@ -1872,6 +1872,7 @@ class Shell(QObject):
     button = Signal(str, str)            # raw gamepad button (passkeys): a b x y lb rb up down left right guide...
     remoteAction = Signal(str, str)      # org.faction.Input.Action passthrough (swipe:*, etc.)
     desktopPicker = Signal("QVariantList", bool)   # desktop environments to choose from (first Switch to Desktop, or Settings)
+    toastOverApp = Signal(str, str, str)  # a notification while an app is in front: drawn in the overlay window
     volumeHud = Signal(bool)             # show the volume HUD; True = over a running app (overlay window)
 
     def __init__(self, bus, tier: str, use_mock: bool, providers, pins_file=None, greeter=False,
@@ -1949,6 +1950,7 @@ class Shell(QObject):
         from .profiles import Profiles, Changelog
         self.profiles = Profiles(bus, greeter, parent=self)
         self.profiles.toast.connect(self.toast)
+        self.toast.connect(self._route_toast)
         self.changelog = Changelog(self.settings, use_mock, parent=self)
         bus.factionSignal.connect(self._on_input)
         self._failed_at = {}
@@ -2524,6 +2526,12 @@ class Shell(QObject):
         self._overlay_shown = bool(shown and focus)
         if self._overlay_wid:
             self.providers.show_overlay(self._overlay_wid, bool(shown), bool(focus))
+
+    def _route_toast(self, title, body, icon):
+        """Notifications go in the shell window; with an app in front that window is hidden behind it,
+        so the overlay window shows a copy over the app (no input focus)."""
+        if self.appOverlayReady and not self._greeter:
+            self.providers.app_in_front(lambda front: front and self.toastOverApp.emit(title, body, icon))
 
     def _show_volume(self):
         if not self.volume._known:

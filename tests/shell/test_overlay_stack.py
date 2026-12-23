@@ -136,3 +136,13 @@ def test_keyboard_takes_the_remote_back_from_plain_items(qapp, scene):
     call(scene, "grabPage")
     spin(qapp, 50)
     assert call(scene, "focusName") == "oskKeys"
+
+
+def test_notifications_sit_above_every_shell_layer():
+    """A toast must never be drawn under the launch splash, menus or the safe-mode hint."""
+    import re
+    z = lambda f: int(re.search(r"^\s*z:\s*(\d+)", (QML_DIR / "Faction" / f).read_text(), re.M).group(1))
+    for other in ("LaunchingOverlay.qml", "Keyboard.qml", "Recents.qml", "QuickMenu.qml", "Overlay.qml", "PipWindow.qml"):
+        assert z("Toasts.qml") > z(other), other
+    assert z("VolumeHud.qml") > z("LaunchingOverlay.qml")
+    assert z("Toasts.qml") > 998 - 1   # safe-mode hint in Main.qml is 998
