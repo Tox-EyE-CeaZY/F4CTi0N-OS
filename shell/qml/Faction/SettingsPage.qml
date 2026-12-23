@@ -494,6 +494,9 @@ FocusScope {
                          onClicked: Clock.setNtp(!checked) }
             SettingRow { label: "Switch to Desktop"; icon: "desktop"; detail: "Full desktop. TV mode stops completely until you return."
                          onClicked: Nav.go("confirmDesktop") }
+            SettingRow { label: "Desktop environment"; icon: "desktop"; chevron: true
+                         detail: "Choose KDE Plasma, GNOME or another desktop for Desktop mode"
+                         onClicked: Shell.requestDesktop(true) }
             SettingRow { label: Shell.safeMode ? "Leave Safe Mode" : "Safe Mode"; icon: "shield"
                          detail: Shell.safeMode ? "Customizations are off" : "Restart with all customizations off (or hold Back + Home for 10 s)"
                          onClicked: Shell.safeMode ? Shell.leaveSafeMode() : Shell.enterSafeMode() }

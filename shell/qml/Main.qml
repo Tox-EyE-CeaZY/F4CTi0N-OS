@@ -67,7 +67,8 @@ Window {
             ContextMenu {
                 id: confirm
                 onChosen: (id, t) => {
-                    if (id === "desktop") Shell.switchToDesktop()
+                    if (id === "desktop") Shell.requestDesktop(false)
+                    else if (id.indexOf("de:") === 0) Shell.chooseDesktop(id.substring(3), t && t.thenSwitch)
                     else if (id === "rollback") Updates.rollback()
                     else if (id === "forget") Devices.forget(t.id)
                     else if (id === "reset") Devices.resetDevice(t.id)
@@ -235,6 +236,15 @@ Window {
         function onHomeChanged() { if (Shell.home.length) boot.ready = true }
     }
     // picking a song opens the player (music plays in Faction, not in a separate window)
+    Connections {
+        target: Shell
+        function onDesktopPicker(opts, thenSwitch) {
+            var acts = opts.map(o => ({id: "de:" + o.id, icon: "desktop",
+                label: o.name + (o.recommended ? " (recommended)" : "") + (o.current ? " \u2713" : "") + (o.method === "layer" ? " \u2022 advanced" : "")}))
+            acts.push({id: "cancel", label: "Cancel"})
+            confirm.popup({thenSwitch: thenSwitch}, acts, "Which desktop do you want?")
+        }
+    }
     Connections { target: Player; function onOpenRequested() { if (!Shell.greeter) nowPlaying.show() } }
     Connections {
         target: Modes

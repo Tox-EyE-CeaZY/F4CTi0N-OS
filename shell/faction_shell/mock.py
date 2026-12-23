@@ -511,8 +511,28 @@ class Clock(MockService):
         return True
 
 
+class Desktop(MockService):
+    component = "Desktop"
+
+    def __init__(self, emit):
+        super().__init__(emit)
+        self._chosen = ""
+
+    def Options(self):
+        opts = [("kde", "KDE Plasma", "image", "Best with gamescope and Steam"),
+                ("gnome", "GNOME", "image", "Full image variant"),
+                ("xfce", "Xfce", "layer", "Advanced: added on top of the system; updates take longer")]
+        return json.dumps({"chosen": bool(self._chosen), "options": [
+            {"id": i, "name": n, "method": m, "recommended": i == "kde", "note": note,
+             "current": i == (self._chosen or "kde")} for i, n, m, note in opts]})
+
+    def Choose(self, desktop):
+        self._chosen = desktop
+        return json.dumps({"desktop": desktop, "name": desktop, "reboot_required": False})
+
+
 def build_all(emit):
-    return {cls.component: cls(emit) for cls in (Input, Pairing, Media, Packages, Remote, Updater, Accounts, Network, Power, Clock)}
+    return {cls.component: cls(emit) for cls in (Input, Pairing, Media, Packages, Remote, Updater, Accounts, Network, Power, Clock, Desktop)}
 
 
 MOCK_PASSKEY = "a b x y up down"  # mock greeter accepts this sequence for p1
