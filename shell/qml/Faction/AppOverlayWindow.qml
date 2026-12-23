@@ -25,13 +25,15 @@ Window {
     // quiet: leave the app where it is (the recents switcher is about to bring Faction forward)
     function closeAll(quiet) { if (quiet) sidebar.chosen = true; sidebar.hide(); quick.hide(); switcher.hide() }
     // volume HUD: drawn over the app, but the app keeps the remote (no input focus, no activate)
-    function showVolume() {
+    function showVolume() { _passive(); hud.poke() }
+    // notification over the app: same, no input focus
+    function showToast(t, b, i) { _passive(); toasts.push(t, b, i) }
+    function _passive() {
         hideLater.stop()
         if (!visible) {
             Shell.setAppOverlay(true, false)
             visibility = Launch.windowed ? Window.Windowed : Window.FullScreen
         }
-        hud.poke()
     }
     function hideVolume() { if (hud.shown) hud.shown = false }
 
@@ -47,12 +49,13 @@ Window {
     // after the last menu's fade-out: give the keys back to the app, and unmap unless the HUD is up
     onBusyChanged: if (busy) hideLater.stop(); else hideLater.restart()
     Connections { target: hud; function onShownChanged() { if (!hud.shown) hideLater.restart() } }
+    Connections { target: toasts; function onActiveChanged() { if (!toasts.active) hideLater.restart() } }
     Timer {
         id: hideLater
         interval: Theme.normal + 60
         onTriggered: {
             if (ow.busy || !ow.visible) return
-            if (hud.shown) {
+            if (hud.shown || toasts.active) {
                 if (ow.hasKeys) { Shell.setAppOverlay(true, false); ow.hasKeys = false }
                 return
             }
@@ -74,5 +77,6 @@ Window {
             ModeSwitcher { id: switcher }
         }
         VolumeHud { id: hud }
+        Toasts { id: toasts; showJobs: false }
     }
 }

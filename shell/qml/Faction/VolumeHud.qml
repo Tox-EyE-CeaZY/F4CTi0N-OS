@@ -11,7 +11,7 @@ Item {
     readonly property bool silent: muted || level === 0
     width: 520; height: 104
     anchors { top: parent.top; right: parent.right; topMargin: 56; rightMargin: Theme.margin - 24 }
-    z: 97
+    z: 999
     enabled: false                      // never grabs the remote or the mouse
 
     function poke() {

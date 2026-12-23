@@ -21,9 +21,10 @@ log = logging.getLogger(__name__)
 # System actions beyond common.actions.ACTIONS. They have no standard key, so they are delivered
 # only as Action signals (system bus), which the shell/greeter/session see even while Steam or the
 # desktop has focus. "none" unbinds a button.
-SYSTEM_ACTIONS = ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu", "none")
+SYSTEM_ACTIONS = ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu", "mouse_mode",
+                  "none")
 SIGNAL_ONLY_PREFIXES = ("launch:", "switch:")
-SIGNAL_ONLY = {"mode_switch", "quick_menu"}
+SIGNAL_ONLY = {"mode_switch", "quick_menu", "mouse_mode"}
 # On a text console (tty2.., Claude Remote Control on tty8) the shell isn't on screen, so these
 # buttons send "console_return" instead; faction-system switches back to the TV's VT.
 CONSOLE_RETURN_FROM = {"mode_switch", "quick_menu", "switch:tv"}
@@ -46,7 +47,7 @@ def action_catalog() -> list[dict[str, str]]:
               "vol_down": "Volume down", "mute": "Mute", "power": "Power / sleep", "search": "Search",
               "keyboard": "On-screen keyboard", "mode_switch": "Mode switcher (F4CTi0N / Steam / Desktop)",
               "switch:tv": "Go to F4CTi0N", "switch:steam": "Go to Steam", "switch:desktop": "Go to Desktop",
-              "quick_menu": "Quick menu", "none": "Do nothing"}
+              "quick_menu": "Quick menu", "mouse_mode": "Mouse mode (on / off)", "none": "Do nothing"}
     return [{"action": a, "label": labels.get(a, a)} for a in (*ACTIONS, *SYSTEM_ACTIONS)]
 
 
@@ -58,6 +59,20 @@ HOLD_MS = 700           # the long-press time stored for such a binding
 PASSTHROUGH_MODES = ("gamepad", "passthrough")
 BROWSER_DIRECTIONS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
 BROWSER_POINTER_INTERVAL = 1 / 60
+# How the mouse-mode toast names a button: action-keyed hold rules use the action, others the key.
+_BUTTON_NAMES = {"play_pause": "Play/Pause", "back": "Back", "home": "Home", "menu": "Menu",
+                 "select": "OK", "search": "Search", "BTN_THUMBR": "the right stick",
+                 "BTN_THUMBL": "the left stick", "BTN_START": "Menu", "BTN_SELECT": "View",
+                 "BTN_MODE": "Guide", "KEY_PLAYPAUSE": "Play/Pause", "KEY_BACK": "Back", "KEY_MENU": "Menu"}
+
+
+def _button_name(code: str) -> str:
+    if code in _BUTTON_NAMES:
+        return _BUTTON_NAMES[code]
+    c = code.split(":", 1)[-1]
+    for pre in ("BTN_", "KEY_"):
+        c = c[len(pre):] if c.startswith(pre) else c
+    return c.replace("_", " ").title()
 
 
 class Handle(Protocol):
@@ -99,7 +114,7 @@ class InputCore:
         self.settings = settings or {}
         self.devices: dict[str, Dev] = {}
         self.mode = "dpad"
-        self.browser_pointer = False
+        self.mouse = False               # mouse mode: arrows / sticks / touch move a cursor, OK clicks
         self._browser_held: dict[tuple[str, str], tuple[float, float]] = {}
         self.touch_pointer = False       # touch surfaces act as a mouse (browser in front)
         self.learning: tuple[str, str, float] | None = None   # action, device_id ("" any), deadline
@@ -119,7 +134,7 @@ class InputCore:
         mapper = Mapper(info, kind, self.store.resolve(info, kind),
                         pointer_speed=float(self.settings.get("input.pointer_speed", 1400)),
                         scroll_speed=float(self.settings.get("input.scroll_speed", 12)))
-        mapper.mode = "pointer" if self.browser_pointer else self.mode
+        mapper.mode = "pointer" if self.mouse else self.mode
         mapper.touch_pointer = self.touch_pointer
         dev = Dev(info, kind, mapper, handle)
         if dev.id in self.devices and self.devices[dev.id].info.path != info.path:
@@ -174,7 +189,7 @@ class InputCore:
         if dev.kind == "keyboard":          # typing must keep working everywhere
             return False
         if dev.kind == "gamepad":
-            return self.mode not in PASSTHROUGH_MODES
+            return self.mouse or self.mode not in PASSTHROUGH_MODES
         return bool(dev.mapper.profile.get("grab", True))
 
     def _apply_grab(self, dev: Dev) -> None:
@@ -194,13 +209,49 @@ class InputCore:
             return True
         for dev in self.devices.values():
             self._dispatch(dev, dev.mapper.release_all())
-        self.browser_pointer = False
         self._browser_held.clear()
         self.mode = mode
-        for dev in self.devices.values():
-            dev.mapper.mode = mode
+        for dev in self.devices.values():     # mouse mode outlives this; the shell ends it on app change
+            dev.mapper.mode = "pointer" if self.mouse else mode
             self._apply_grab(dev)
         return True
+
+    def set_mouse(self, on: bool, source: str = "api") -> None:
+        """Mouse mode, in any app and in Faction itself: d-pad / stick / touch surface move the
+        cursor, OK clicks. Controllers are taken back from a game while it is on. Signals
+        MouseModeChanged(on, source, hint): hint names the button that toggles it on that device."""
+        on = bool(on)
+        if on == self.mouse:
+            return
+        for dev in self.devices.values():
+            self._dispatch(dev, dev.mapper.release_all())
+        self.mouse = on
+        self._browser_held.clear()
+        for dev in self.devices.values():
+            dev.mapper.mode = "pointer" if on else self.mode
+            self._apply_grab(dev)
+        if on:
+            self.emitter.rel(1, 0)  # Show the native cursor immediately.
+        self.signal("MouseModeChanged", on, source, self.mouse_hint(source))
+
+    def toggle_mouse(self, source: str = "api") -> None:
+        self.set_mouse(not self.mouse, source)
+
+    def mouse_hint(self, device_id: str) -> str:
+        """"hold Play/Pause", "press the right stick", or "" when that device has no mouse-mode
+        button (phone, Settings, quick menu)."""
+        dev = self.devices.get(device_id)
+        if not dev:
+            return ""
+        p = dev.mapper.profile
+        for src, rule in (p.get("hold") or {}).items():
+            if isinstance(rule, dict) and rule.get("action") == "mouse_mode":
+                return "hold " + _button_name(src)
+        for sec in ("keys", "scancodes"):
+            for code, act in (p.get(sec) or {}).items():
+                if act == "mouse_mode":
+                    return "press " + _button_name(code)
+        return ""
 
     def set_touch_pointer(self, on: bool) -> None:
         """Touch surfaces (Siri Remote) become a mouse, everything else keeps its mode: the
@@ -280,7 +331,7 @@ class InputCore:
     def _emits(self, dev: Dev, action: str | None = None) -> bool:
         if dev.kind == "keyboard":
             return False                    # real key already reaches apps; avoid doubles
-        if dev.kind == "gamepad" and self.mode in PASSTHROUGH_MODES:
+        if dev.kind == "gamepad" and self.mode in PASSTHROUGH_MODES and not self.mouse:
             return action == "home"         # games get the pad; Guide still brings TV home
         return True
 
@@ -310,6 +361,11 @@ class InputCore:
                     dev.held[o.action] = self._now
                 else:
                     dev.held.pop(o.action, None)
+                if o.action == "mouse_mode":
+                    if o.value == 1:
+                        self.signal("Action", o.action, dev.id)
+                        self.toggle_mouse(dev.id)
+                    continue
                 if o.value == 1:
                     if o.action in CONSOLE_RETURN_FROM and self._text_vt():
                         self.signal("Action", "console_return", dev.id)
@@ -333,22 +389,12 @@ class InputCore:
                 self.emitter.key("BTN_LEFT" if o.button == "left" else "BTN_RIGHT", o.value)
 
     def _emit_action(self, action: str, value: int, device_id: str) -> None:
-        if self.mode != "browser":
-            self.emitter.action(action, value)
+        browser = self.mode == "browser"
+        if browser and (action == "menu" or (self.mouse and action == "back")):
+            if value == 1:              # the browser's own toggle: Menu on, Menu or Back off
+                self.toggle_mouse(device_id)
             return
-        if action == "menu" or (self.browser_pointer and action == "back"):
-            if value == 1:
-                enable = not self.browser_pointer
-                for dev in self.devices.values():
-                    self._dispatch(dev, dev.mapper.release_all())
-                self.browser_pointer = enable
-                self._browser_held.clear()
-                for dev in self.devices.values():
-                    dev.mapper.mode = "pointer" if enable else "browser"
-                if enable:
-                    self.emitter.rel(1, 0)  # Show the native cursor immediately.
-            return
-        if self.browser_pointer and action in BROWSER_DIRECTIONS:
+        if self.mouse and action in BROWSER_DIRECTIONS:
             key = (device_id, action)
             if value == 0:
                 self._browser_held.pop(key, None)
@@ -357,13 +403,13 @@ class InputCore:
                 self.emitter.rel(dx * 5, dy * 5)
                 self._browser_held[key] = self._now, self._now + BROWSER_POINTER_INTERVAL
             return
-        if self.browser_pointer and action == "select":
+        if self.mouse and action == "select":
             self.emitter.key("BTN_LEFT", value)
             return
-        if self.browser_pointer and action == "search":
+        if browser and self.mouse and action == "search":
             self.emitter.key("KEY_F11", value)
             return
-        if action == "back":
+        if browser and action == "back":
             self.emitter.key("KEY_BACK", value)
             return
         self.emitter.action(action, value)
@@ -428,7 +474,9 @@ class InputCore:
         if not valid_action(action) or action == "none":
             return False
         self.signal("Action", action, source)
-        if not signal_only(action):
+        if action == "mouse_mode":
+            self.toggle_mouse(source)
+        elif not signal_only(action):
             self._emit_action(action, 1, source)
             self._emit_action(action, 0, source)
         return True

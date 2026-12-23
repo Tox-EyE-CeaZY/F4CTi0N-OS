@@ -447,3 +447,38 @@ def test_window_watch_reads_each_foreign_window_once(home):
     reads = [c for c in cmds if c[:3] == ["xprop", "-id", "0x500001"] and "_NET_WM_PID" in c]
     assert len(reads) == 1
     assert slept and all(x == 0.1 for x in slept)
+
+
+def test_window_watch_waits_for_the_real_window_not_chromiums_helper(home):
+    """Chromium maps a 10x10 client-leader window before its real one. The fast watch used to tag the
+    helper, stop, and leave the real window untagged: YouTube played (sound) behind the shell."""
+    cmds, polls = [], []
+
+    class R:
+        def __init__(self, argv):
+            cmds.append(argv)
+            self.stdout = ""
+            if argv[0] == "xwininfo":
+                polls.append(1)
+                self.stdout = "  0x400001 \"chromium\": ()  10x10+-100+-100  +-100+-100"
+                if len(polls) >= 4:
+                    self.stdout += "\n  0x400005 \"YouTube\": (\"faction-youtube\")  1920x1080+0+0  +0+0"
+            elif argv[:2] == ["xprop", "-id"] and "_NET_WM_PID" in argv:
+                self.stdout = "_NET_WM_PID(CARDINAL) = 4242"
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+
+    class P:
+        pid = 4242
+        def poll(self): return None
+    entry = {"id": "builtin:youtube", "title": "YouTube", "kind": "app", "source": "custom"}
+    s.started(entry, P())
+    aid = running.appid_for(entry)
+    assert s.watch_windows(s.apps["builtin:youtube"], sleep=lambda _s: None)
+    assert len(polls) == 4                    # kept going past the helper, stopped at the real one
+    tag = ["-f", "STEAM_GAME", "32c", "-set", "STEAM_GAME", str(aid), "-display", ":1"]
+    assert ["xprop", "-id", "0x400005", *tag] in cmds
+    assert s.apps["builtin:youtube"].windows == {"0x400001", "0x400005"}
+    # the helper, once tagged, isn't xprop'd again on every poll
+    assert len([c for c in cmds if c[:3] == ["xprop", "-id", "0x400001"] and "_NET_WM_PID" in c]) == 1
+    assert _focus(cmds) == f"{aid},{running.SHELL_APPID}"

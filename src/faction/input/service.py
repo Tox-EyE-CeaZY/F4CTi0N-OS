@@ -72,6 +72,24 @@ class InputInterface(ServiceInterface):
         return self.core.touch_pointer
 
     @method()
+    def SetMouseMode(self, on: "b"):
+        """Mouse mode on any screen: arrows / sticks / touch move a cursor, OK clicks."""
+        self.core.set_mouse(on, "api")
+
+    @method()
+    def EndMouseMode(self):
+        """The shell ends it when the app in front changes: no toast (source "auto")."""
+        self.core.set_mouse(False, "auto")
+
+    @method()
+    def ToggleMouseMode(self):
+        self.core.toggle_mouse("api")
+
+    @method()
+    def MouseMode(self) -> "b":
+        return self.core.mouse
+
+    @method()
     def Mode(self) -> "s":
         return self.core.mode
 
@@ -141,6 +159,12 @@ class InputInterface(ServiceInterface):
     @signal()
     def LearnSkipped(self, action, device_id, code) -> "sss":
         return [action, device_id, code]
+
+    @signal()
+    def MouseModeChanged(self, on, source, hint) -> "bss":
+        """source: device id that toggled it, "api", or "auto" (shell ended it on app change).
+        hint: how that device toggles it, e.g. "hold Play/Pause" ("" if it has no button for it)."""
+        return [on, source, hint]
 
     @signal()
     def NoInputDevices(self):

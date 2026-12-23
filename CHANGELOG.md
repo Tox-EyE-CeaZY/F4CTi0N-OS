@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: YouTube, the Browser and other Chromium apps open in front again. They could start behind Home (you heard YouTube but saw only the loading spinner) until you selected the tile a second time.
 - improved: Apps open faster. Opening an app no longer waits behind background downloads (cover art, Jellyfin, the TV guide), its window shows as soon as it appears, and the browser and YouTube launchers start quicker.
 - new: While the TV is idle, the apps you used most recently are preloaded into spare memory so they open from RAM. It stops on its own when memory runs low or a game is running. Turn it off with the setting prewarm.enabled = false.
 - new: Press Home during a YouTube video and it keeps playing in a small window on Home. Play/Pause pauses it; hold Home for Back to video or Close video. Turn it off in Settings → Apps → YouTube.

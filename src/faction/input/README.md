@@ -18,6 +18,14 @@ keys on the uinput device **"F4CTi0N Remote"** (docs/REMOTE-API.md), plus `org.f
 `dpad` (default) · `pointer` (left stick / touch surface = mouse, right stick = scroll, select = click) ·
 `keyboard` (= dpad) · `gamepad` / `passthrough` (pads ungrabbed and not re-emitted so games get them; Guide still sends Home).
 
+## Mouse mode (any app, any screen)
+Action `mouse_mode` toggles it (defaults: hold Play/Pause on the Siri Remote, hold Back on the onn remote,
+right-stick click on controllers; any button can be learned for it). While on, every device runs in `pointer`
+(d-pad steps / accelerates the cursor, touch surface = trackpad, left stick = mouse, right stick = scroll,
+OK / A = left click) and controllers are grabbed even in `gamepad` mode. `SetProfile` keeps it on; the shell
+calls `EndMouseMode()` when the app in front changes or a menu opens over it. In the browser, Menu also
+toggles it and Back turns it off (as before). Signal `MouseModeChanged(on, source, hint)` drives the toast.
+
 ## Learn mode ("program any remote")
 `StartLearn(action, device_id or "")` → next button from that device (or any) is bound; IR uses the raw
 scancode so remotes without a kernel keymap work. Saved to `/var/lib/faction/remotes/<device id>.json`
