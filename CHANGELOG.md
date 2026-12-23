@@ -4,6 +4,12 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- improved: Notifications now always appear on top, including over loading screens, menus, and running apps.
+- new: Website notifications from the Browser, YouTube and Chrome show as regular F4CTi0N notifications that disappear after a few seconds, instead of a box in the corner that couldn't be closed.
+- new: Mouse mode works in every app, not just the browser. Apple TV remote: hold Play/Pause. onn remote: hold Back. Controller: click the right stick. You can also turn it on from the quick menu or Settings › Remotes & Controllers, and move it to any button.
+- fixed: Paramount+ installs Google Chrome through the same service as the Store, in the background, and says when it's ready. If the install fails, the message gives the real reason.
+- fixed: A strip of the running app no longer shows at the bottom of menus and pop-ups over apps.
+- fixed: Pluto TV guide, App Store and Now Playing no longer show the page underneath as a strip at the bottom of the screen.
 - fixed: YouTube, the Browser and other Chromium apps open in front again. They could start behind Home (you heard YouTube but saw only the loading spinner) until you selected the tile a second time.
 - improved: Apps open faster. Opening an app no longer waits behind background downloads (cover art, Jellyfin, the TV guide), its window shows as soon as it appears, and the browser and YouTube launchers start quicker.
 - new: While the TV is idle, the apps you used most recently are preloaded into spare memory so they open from RAM. It stops on its own when memory runs low or a game is running. Turn it off with the setting prewarm.enabled = false.
