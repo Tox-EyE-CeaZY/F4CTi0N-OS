@@ -5,6 +5,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 
 ## Unreleased
 - new: Paramount+ app. The first launch installs Google Chrome from Flathub (it includes the Widevine DRM that Paramount+ needs), then it opens Paramount+ full screen. Your Browser engine setting stays as it is.
+- fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
 - improved: The App Store uses four centered app cards per row, with centered tabs and search.
 - fixed: Prevented a browser overlay update loop that could leave the page unresponsive.
