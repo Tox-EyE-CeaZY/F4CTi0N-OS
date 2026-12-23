@@ -593,23 +593,35 @@ def build_remap_rows(catalog, bindings, app_actions=()):
                 cur.setdefault(act, []).append(("scan " if sec == "scancodes" else "") + _pretty_code(code))
     hold = dict(bindings.get("hold") or {})
     hold.update((bindings.get("learned") or {}).get("hold") or {})
+    labels = {c.get("action"): c.get("label") for c in catalog}
     for src, h in hold.items():
         act = h.get("action") if isinstance(h, dict) else h
-        if act:
-            cur.setdefault(act, []).append("hold " + _pretty_code(src))
+        if act:   # an action-keyed rule ("play_pause": ...) holds whatever button does that action
+            cur.setdefault(act, []).append("hold " + (labels.get(src) or _pretty_code(src)))
     rows = []
     for c in list(catalog) + list(app_actions):
         a = c.get("action")
         if not a:
             continue
         rows.append({"action": a, "label": c.get("label", a), "buttons": ", ".join(cur.get(a, [])),
-                     "system": a in ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu")})
+                     "system": a in ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu",
+                                     "mouse_mode")})
     return rows
 
 
 _PAD = {"BTN_SOUTH": "A", "BTN_EAST": "B", "BTN_WEST": "X", "BTN_NORTH": "Y", "BTN_TL": "LB", "BTN_TR": "RB",
         "BTN_MODE": "Guide", "BTN_START": "Menu", "BTN_SELECT": "View", "BTN_THUMBL": "Left stick click",
         "BTN_THUMBR": "Right stick click"}
+
+
+def mouse_toast(on: bool, hint: str) -> tuple[str, str, str]:
+    """(title, body, icon) for the mouse-mode toast. hint: "hold Play/Pause" from inputd, or ""."""
+    how = (hint[:1].upper() + hint[1:]) if hint else ""
+    if on:
+        body = "Move with the touchpad, arrows or stick. OK clicks. " + (
+            f"{how} to turn it off." if how else "Turn it off in the quick menu.")
+        return "Mouse mode on", body, "mouse"
+    return "Mouse mode off", (f"{how} to turn it back on." if how else ""), "mouse"
 
 
 def parse_learned_code(code: str) -> tuple[str, bool]:
@@ -621,7 +633,7 @@ def parse_learned_code(code: str) -> tuple[str, bool]:
 # Setup sweep ("Set up all buttons"): the functions a remote is walked through, in this order.
 SWEEP_ORDER = ("up", "down", "left", "right", "select", "back", "home", "menu", "play_pause",
                "vol_up", "vol_down", "mute", "next", "prev", "search", "keyboard", "power",
-               "mode_switch", "quick_menu")
+               "mode_switch", "quick_menu", "mouse_mode")
 
 
 def sweep_steps(rows) -> list:
@@ -668,6 +680,24 @@ class Devices(QObject):
     pairing = _prop("QVariantMap", "_pairing", pairingChanged)
     learn = _prop("QVariantMap", "_learn", learnChanged)
     remap = _prop("QVariantMap", "_remap", remapChanged)
+
+    # --- mouse mode (org.faction.Input SetMouseMode / MouseModeChanged): any app, any screen ---
+    mouseModeChanged = Signal()
+    mouseMode = Property(bool, lambda s: getattr(s, "_mouse", False), notify=mouseModeChanged)
+
+    @Slot()
+    def toggleMouseMode(self):
+        self.bus.call("Input", "ToggleMouseMode")
+
+    @Slot(bool)
+    def setMouseMode(self, on):
+        self.bus.call("Input", "SetMouseMode", bool(on))
+
+    def _mouse_changed(self, on, source, hint):
+        self._mouse = bool(on)
+        self.mouseModeChanged.emit()
+        if source != "auto":
+            self.toast.emit(*mouse_toast(self._mouse, hint))
 
     # --- button remap (org.faction.Input ListActions / Bindings / StartLearn) ---
     @Slot(str)
@@ -791,6 +821,8 @@ class Devices(QObject):
                 self._learn = {"active": False, "action": args[0], "device": args[1], "code": "", "hold": False}
                 self.learnChanged.emit()
                 self.learnSkipped.emit(args[0], args[1], args[2])
+            elif member == "MouseModeChanged" and len(args) >= 3:
+                self._mouse_changed(args[0], args[1], args[2])
             elif member == "Unbound" and len(args) >= 2:
                 self.unbound.emit(args[0], args[1], self._name_of(args[0]))
             elif member == "NoInputDevices":
@@ -1993,6 +2025,7 @@ class Shell(QObject):
                 if tick <= getattr(self, "_last_pad_reply", 0):
                     return
                 self._last_pad_reply = tick
+                self._mouse_follow(aid)
                 self._front_id = aid
                 self._pip_follow(aid)
                 browser_app = any(a.get("kind") == "website" and aid == "app:" + a["id"]
@@ -2006,6 +2039,16 @@ class Shell(QObject):
                 self._pads.update_touch(aid, self._overlay_shown)
 
             self.providers.front_app_id(route)
+
+    def _mouse_follow(self, aid):
+        """Mouse mode belongs to the app it was turned on in: another app coming to the front (a
+        game must get its controller back), or a menu opening over it, turns it off."""
+        prev = getattr(self, "_mouse_seen", (aid, self._overlay_shown))
+        self._mouse_seen = (aid, self._overlay_shown)
+        if not self.devices.mouseMode:
+            return
+        if aid != prev[0] or (self._overlay_shown and not prev[1]):
+            self.bus.call("Input", "EndMouseMode")
 
     PIP_GRACE_S = 2.5        # Home just started picture-in-picture: YouTube may still read as in front
 

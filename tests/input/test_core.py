@@ -416,3 +416,70 @@ def test_uinput_press_of_an_already_held_key_is_not_lost():
     e.key("KEY_UP", 1)
     assert e.release_stale(1e12) == ["KEY_UP"]
     assert e.ui.out[-1] == (ecodes.KEY_UP, 0) and e._down == {}
+
+
+def _mouse_sigs(sigs):
+    return [s[1:] for s in sigs if s[0] == "MouseModeChanged"]
+
+
+def test_siri_hold_play_pause_toggles_mouse_mode_tap_still_plays(store):
+    from faction.input import siri
+    t = [0.0]
+    core, em, sigs = mk(store)
+    core.clock = lambda: t[0]
+    s = core.add_device(siri.device_info("aa:bb:cc:dd:ee:ff"))
+    core.handle(s.id, Ev("EV_KEY", "KEY_PLAYPAUSE", 1)); core.handle(s.id, Ev("EV_SYN", "SYN_REPORT", 0))
+    t[0] = 0.1
+    core.handle(s.id, Ev("EV_KEY", "KEY_PLAYPAUSE", 0)); core.handle(s.id, Ev("EV_SYN", "SYN_REPORT", 0))
+    assert ("key", "KEY_PLAYPAUSE", 1) in em.log and not core.mouse
+    t[0] = 1.0
+    core.handle(s.id, Ev("EV_KEY", "KEY_PLAYPAUSE", 1)); core.handle(s.id, Ev("EV_SYN", "SYN_REPORT", 0))
+    t[0] = 1.8; core.poll()
+    assert core.mouse and s.mapper.mode == "pointer"
+    assert _mouse_sigs(sigs) == [(True, s.id, "hold Play/Pause")]
+    t[0] = 2.0
+    core.handle(s.id, Ev("EV_KEY", "KEY_PLAYPAUSE", 0)); core.handle(s.id, Ev("EV_SYN", "SYN_REPORT", 0))
+    assert em.keys_pressed().count("KEY_PLAYPAUSE") == 1       # the hold didn't also play/pause
+    t[0] = 3.0
+    core.handle(s.id, Ev("EV_KEY", "KEY_PLAYPAUSE", 1)); core.handle(s.id, Ev("EV_SYN", "SYN_REPORT", 0))
+    t[0] = 3.8; core.poll()
+    assert not core.mouse and s.mapper.mode == "dpad"
+
+
+def test_mouse_mode_takes_the_controller_back_from_a_game(store):
+    core, em, sigs = mk(store)
+    pad = core.add_device(fakes.xbox(), FakeHandle())
+    core.set_mode("gamepad")
+    assert not pad.handle.grabbed
+    feed(core, pad, fakes.key("BTN_THUMBR", 1)); feed(core, pad, fakes.key("BTN_THUMBR", 0))
+    assert core.mouse and pad.handle.grabbed and pad.mapper.mode == "pointer"
+    assert _mouse_sigs(sigs)[-1] == (True, pad.id, "press the right stick")
+    feed(core, pad, fakes.key("BTN_SOUTH", 1)); feed(core, pad, fakes.key("BTN_SOUTH", 0))
+    assert em.keys_pressed()[-1] == "BTN_LEFT"                  # A clicks
+    core.set_mode("dpad"); core.set_mode("gamepad")             # the overlay came and went
+    assert core.mouse and pad.mapper.mode == "pointer"
+    core.set_mouse(False, "auto")
+    assert not core.mouse and not pad.handle.grabbed and pad.mapper.mode == "gamepad"
+    assert _mouse_sigs(sigs)[-1] == (False, "auto", "")
+
+
+def test_mouse_mode_arrows_move_the_cursor_anywhere(store):
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    core.inject_action("mouse_mode")
+    assert core.mouse and _mouse_sigs(sigs) == [(True, "api", "")]
+    feed(core, onn, fakes.key("KEY_RIGHT", 1))
+    assert ("rel", 5, 0, 0, 0) in em.log
+    feed(core, onn, fakes.key("KEY_RIGHT", 0))
+    feed(core, onn, fakes.key("KEY_SELECT", 1)); feed(core, onn, fakes.key("KEY_SELECT", 0))
+    assert em.keys_pressed()[-1] == "BTN_LEFT"
+    assert core.mouse_hint(onn.id) == "hold Back"
+    core.toggle_mouse()
+    feed(core, onn, fakes.key("KEY_RIGHT", 1))
+    assert em.keys_pressed()[-1] == "KEY_RIGHT"
+
+
+def test_mouse_mode_is_in_the_remap_catalog(store):
+    from faction.input.core import action_catalog, valid_action
+    assert valid_action("mouse_mode")
+    assert any(a["action"] == "mouse_mode" for a in action_catalog())

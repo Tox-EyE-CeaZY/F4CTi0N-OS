@@ -1028,3 +1028,16 @@ def test_other_jobs_are_not_asked_about_twice(qapp, tmp_path):
     for _ in range(3):
         sh.apps._on_signal("Packages", "JobProgress", ["update-job", 10, "Updating"])
     assert asked == ["Jobs"] and not sh.apps.installs
+
+
+def test_mouse_mode_toast_names_the_shortcut():
+    from faction_shell.backend import mouse_toast, build_remap_rows, sweep_steps
+    title, body, icon = mouse_toast(True, "hold Play/Pause")
+    assert title == "Mouse mode on" and "Hold Play/Pause to turn it off." in body and icon == "mouse"
+    assert mouse_toast(False, "press the right stick")[1] == "Press the right stick to turn it back on."
+    assert "quick menu" in mouse_toast(True, "")[1]
+    rows = build_remap_rows([{"action": "play_pause", "label": "Play / pause"},
+                             {"action": "mouse_mode", "label": "Mouse mode (on / off)"}],
+                            {"keys": {}, "hold": {"play_pause": {"ms": 700, "action": "mouse_mode"}}})
+    assert rows[1]["buttons"] == "hold Play / pause" and rows[1]["system"]
+    assert sweep_steps(rows)[-1]["action"] == "mouse_mode"

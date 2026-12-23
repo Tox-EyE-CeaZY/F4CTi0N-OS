@@ -87,7 +87,7 @@ class Input(MockService):
                  "vol_down": "Volume down", "mute": "Mute", "search": "Search", "keyboard": "On-screen keyboard",
                  "mode_switch": "Mode switcher (F4CTi0N / Steam / Desktop)", "switch:tv": "Go to F4CTi0N",
                  "switch:steam": "Go to Steam", "switch:desktop": "Go to Desktop", "quick_menu": "Quick menu",
-                 "none": "Do nothing"}
+                 "mouse_mode": "Mouse mode (on / off)", "none": "Do nothing"}
         return json.dumps([{"action": k, "label": v} for k, v in names.items()])
 
     def Bindings(self, device_id):
@@ -107,6 +107,15 @@ class Input(MockService):
         return None
 
     def SetTouchPointer(self, on):
+        return None
+
+    def SetMouseMode(self, on):
+        return None
+
+    def ToggleMouseMode(self):
+        return None
+
+    def EndMouseMode(self):
         return None
 
     def InjectAction(self, a):

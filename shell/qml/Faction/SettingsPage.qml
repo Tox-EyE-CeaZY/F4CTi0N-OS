@@ -198,13 +198,18 @@ FocusScope {
                 }
             }
             Note { visible: Devices.devices.length === 0; text: "Nothing connected yet." }
+            Heading { text: "Mouse mode" }
+            Note { text: "Works in every app and in F4CTi0N: the touchpad, arrows or stick move a pointer, OK clicks. Apple TV remote: hold Play/Pause. onn remote: hold Back. Controller: press the right stick in. Change the button below, or per remote under its Buttons." }
+            SettingRow { label: "Mouse mode"; icon: "mouse"; toggle: true; checked: Devices.mouseMode
+                         onClicked: Devices.setMouseMode(!Devices.mouseMode) }
             Heading { text: "Program a remote" }
             Note { text: "Teach any IR or Bluetooth remote: pick a function, then press the button you want for it." }
             Repeater {
-                model: ["select", "back", "home", "menu", "up", "down", "left", "right", "play_pause", "vol_up", "vol_down", "mute", "search", "keyboard"]
+                model: ["select", "back", "home", "menu", "up", "down", "left", "right", "play_pause", "vol_up", "vol_down", "mute", "search", "keyboard", "mouse_mode"]
                 SettingRow {
                     label: ({select: "Select / OK", back: "Back", home: "Home", menu: "Menu", up: "Up", down: "Down", left: "Left", right: "Right",
-                             play_pause: "Play / Pause", vol_up: "Volume up", vol_down: "Volume down", mute: "Mute", search: "Search", keyboard: "Keyboard"})[modelData]
+                             play_pause: "Play / Pause", vol_up: "Volume up", vol_down: "Volume down", mute: "Mute", search: "Search", keyboard: "Keyboard",
+                             mouse_mode: "Mouse mode (on / off)"})[modelData]
                     value: Devices.learn.active && Devices.learn.action === modelData ? "Press a button…"
                          : (Devices.learn.code && Devices.learn.action === modelData ? "Learned " + Devices.learn.code : "")
                     onClicked: Devices.startLearn(modelData, "")
