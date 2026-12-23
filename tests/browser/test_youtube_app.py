@@ -85,6 +85,15 @@ def test_launcher_runs_its_own_tv_instance(tmp_path):
     assert "NativeNotifications" in disabled[0]
 
 
+def test_notifications_native_when_shell_serves_them(tmp_path):
+    busctl = tmp_path / "bin" / "busctl"
+    busctl.parent.mkdir(exist_ok=True)
+    busctl.write_text('#!/bin/sh\necho "b true"\n')
+    busctl.chmod(0o755)
+    disabled = [a for a in run_launcher(tmp_path) if a.startswith("--disable-features=")]
+    assert len(disabled) == 1 and "NativeNotifications" not in disabled[0].split("=", 1)[1].split(",")
+
+
 def test_extension_is_off_by_default(tmp_path):
     args = run_launcher(tmp_path, {"FACTION_YOUTUBE_EXTENSION": ""})
     assert not any(a.startswith("--load-extension=") for a in args)

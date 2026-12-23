@@ -154,9 +154,16 @@ def test_launcher_is_a_tv_browser(tmp_path):
     args = _launch_args(tmp_path)
     assert "--start-fullscreen" in args and "--kiosk" not in args
     assert args[-1] == "file:///usr/share/faction/browser/extension/newtab/index.html"
-    # Chromium's D-Bus notifications stall ~60 s in the TV session (plasma_waitforname).
+    # Nobody serves notifications: Chromium's own, since D-Bus activation stalls ~60 s (plasma_waitforname).
     feats = next(a for a in args if a.startswith("--disable-features=")).split("=", 1)[1].split(",")
     assert "NativeNotifications" in feats
+    # ...unless the shell serves org.freedesktop.Notifications: then they become Faction toasts.
+    busctl = tmp_path / "busctl"
+    busctl.write_text('#!/bin/sh\necho "b true"\n')
+    busctl.chmod(0o755)
+    feats = next(a for a in _launch_args(tmp_path) if a.startswith("--disable-features=")).split("=", 1)[1]
+    assert "NativeNotifications" not in feats.split(",") and "DisableLoadExtensionCommandLineSwitch" in feats
+    busctl.unlink()
     # A URL given by the caller is opened instead of the start page.
     assert _launch_args(tmp_path, "https://example.com/")[-1] == "https://example.com/"
     assert "--app=https://example.com/" in _launch_args(tmp_path, "--app", "https://example.com/")

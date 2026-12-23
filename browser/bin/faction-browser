@@ -109,9 +109,15 @@ fi
 # off, and without it the TV overlay (remote navigation, Back, on-screen keyboard) never loads.
 #
 # NativeNotifications: Chromium's Linux notifications go over D-Bus to org.freedesktop.Notifications.
-# In the TV session nothing owns that name, so D-Bus activates KDE's plasma_waitforname, which waits
-# ~60 s for a Plasma that never starts (seen on the MBP for every launch). Use Chromium's own.
-disable_features=(DisableLoadExtensionCommandLineSwitch NativeNotifications)
+# The TV shell owns that name and shows them as Faction toasts, so keep them native. Only if nobody
+# owns it (shell not up, or not the TV session) fall back to Chromium's own box: an unowned name
+# makes D-Bus activate KDE's plasma_waitforname, which stalls every launch ~60 s.
+disable_features=(DisableLoadExtensionCommandLineSwitch)
+notifications_served() {
+  timeout 2s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+    NameHasOwner s org.freedesktop.Notifications 2>/dev/null | grep -q true
+}
+notifications_served || disable_features+=(NativeNotifications)
 if [ "$FACTION_TIER" = lite ]; then
   # 2010 Mac mini class GPUs: keep scrolling and video cheap.
   flags+=(--disable-smooth-scrolling)
