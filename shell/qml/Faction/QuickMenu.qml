@@ -7,7 +7,11 @@ Overlay {
     // same weight of dim as the Input menu, plus a scrim that darkens toward the bar, so the
     // labels read on any background (bright games and videos included)
     dimOpacity: Theme.lite ? 0.85 : 0.6
-    property var actions: [
+    // picture-in-picture showing: its controls come first
+    readonly property var pipActions: Pip.active && !overApp
+        ? [{id: "pipOpen", label: "Back to video", icon: "youtube"}, {id: "pipClose", label: "Close video", icon: "close"}] : []
+    property var actions: pipActions.concat(baseActions)
+    property var baseActions: [
         {id: "recents", label: "Open apps", icon: "apps"},
         {id: "switch", label: "Switch profile", icon: "user"},
         {id: "pair", label: "Controllers", icon: "gamepad"},
@@ -26,6 +30,8 @@ Overlay {
         hide()
         if (overApp && ["pair", "qr", "wifi", "desktop"].indexOf(id) >= 0) Shell.raiseShell()
         switch (id) {
+        case "pipOpen": Pip.expand(); break
+        case "pipClose": Pip.close(); break
         case "recents": Shell.openRecents(); break
         case "switch": Profiles.switchTo(""); break
         case "pair": Devices.startSeeking("user"); Nav.go("pairing"); break

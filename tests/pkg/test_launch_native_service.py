@@ -95,3 +95,49 @@ def test_run_skips_the_full_cli(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
     assert r.stdout.split() == ["1", "False"], r.stdout + r.stderr
     assert "no.such.app is not installed" in r.stderr
+
+
+def test_android_apps_open_through_waydroid_launch(env, runner):
+    runner.tools.add(launch.WAYDROID_LAUNCH)
+    cmd = launch.command_for({"id": "a", "type": "android", "entry": "com.x", "android_package": "com.x"})[0]
+    assert cmd == [launch.WAYDROID_LAUNCH, "app", "launch", "com.x"]
+
+
+def test_service_lists_running_installs_for_the_shell(env, runner):
+    """Jobs() lets the shell show (and re-find after a restart) installs in progress."""
+    import asyncio
+    import threading
+    loop = asyncio.new_event_loop()
+    svc = service.Packages(loop)
+    gate, finished = threading.Event(), []
+    svc.JobFinished = lambda job, ok, msg: finished.append((job, ok, msg))
+
+    def slow(progress, app_id):
+        progress(40, "Downloading 1 of 2")
+        gate.wait(5)
+        raise installer.InstallError("Couldn't install Kodi: error: Timeout was reached")
+
+    async def scenario():
+        job = svc._job(slow, "tv.kodi.Kodi", info={"id": "tv.kodi.Kodi", "name": "Kodi", "store": True})
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            jobs = json.loads(svc.jobs())
+            if jobs and jobs[0]["percent"] == 40:
+                break
+        assert jobs == [{"job": job, "kind": "install", "id": "tv.kodi.Kodi", "name": "Kodi", "icon": "",
+                         "store": True, "percent": 40, "message": "Downloading 1 of 2"}]
+        gate.set()
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if finished:
+                break
+        assert json.loads(svc.jobs()) == []
+        assert finished[0][0] == job and finished[0][1] is False and "Timeout" in finished[0][2]
+    loop.run_until_complete(scenario())
+    loop.close()
+
+
+def test_install_job_names():
+    assert service._install_name('{"src": "/x/y.faction", "name": "Tube"}', "/x/y.faction") == "Tube"
+    assert service._install_name("/media/usb/cool-app.zip", "/media/usb/cool-app.zip") == "cool-app.zip"
+    assert service._install_name("https://github.com/a/b/releases/x.faction?dl=1", "https://github.com/a/b/releases/x.faction?dl=1") == "x.faction"

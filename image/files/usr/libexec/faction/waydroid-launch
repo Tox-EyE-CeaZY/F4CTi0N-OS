@@ -1,0 +1,43 @@
+#!/usr/bin/bash
+# Open Android (Waydroid) from the TV session: `waydroid-launch` = full Android UI,
+# `waydroid-launch app launch <package>` = one app. Same pattern as Bazzite's waydroid-launcher.
+# Waydroid draws through a Wayland compositor, but the full-tier TV session is embedded gamescope,
+# which gives its clients X11 only, so plain `waydroid show-full-ui` found no display and quit.
+# Here it runs inside cage (a kiosk Wayland compositor) shown as one X11 window, which gamescope
+# focuses like any app. Log: ~/.local/state/faction/waydroid.log
+set -u
+(($# == 0)) && set -- show-full-ui
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/faction
+mkdir -p "$state"
+exec >>"$state/waydroid.log" 2>&1
+echo "=== $(date -Is) waydroid-launch $*"
+
+command -v waydroid >/dev/null || { echo "waydroid is not installed"; exit 127; }
+
+# Root part (images, props, container): polkit lets active TV profiles start faction-* units.
+if ! systemctl start faction-waydroid.service; then
+  echo "faction-waydroid.service failed:"
+  journalctl -u faction-waydroid.service -n 20 --no-pager 2>/dev/null
+  exit 1
+fi
+
+cleanup() {
+  waydroid session stop 2>/dev/null
+  systemctl stop --no-block faction-waydroid.service 2>/dev/null
+}
+trap cleanup EXIT
+
+read -r W H _ < <(/usr/libexec/faction/output-mode 2>/dev/null)
+size="${WAYDROID_WIDTH:-${W:-1920}}x${WAYDROID_HEIGHT:-${H:-1080}}"
+
+if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  # cage picks its X11 backend from $DISPLAY; size its one output to the TV.
+  env -u WAYLAND_DISPLAY cage -- bash -c \
+    'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; exec waydroid "$@"' _ "$size" "$@"
+else
+  waydroid "$@"      # already on a Wayland desktop (Desktop mode)
+fi
+rc=$?
+echo "exit $rc"
+exit "$rc"

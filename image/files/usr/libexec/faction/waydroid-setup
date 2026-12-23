@@ -1,0 +1,49 @@
+#!/usr/bin/bash
+# Root side of Android apps (faction-waydroid.service). Bazzite ships Waydroid with no images and
+# waydroid-container.service off, so the Android tile used to do nothing: `waydroid show-full-ui`
+# exited at once with "not initialized". This downloads the images once (about 1 GB), applies the
+# props Bazzite's own launcher sets, and starts the container. Every step is logged to the journal
+# (journalctl -u faction-waydroid).
+set -u
+CONF=${FACTION_WAYDROID_CONF:-/etc/faction/waydroid.conf}
+SYSTEM_TYPE=VANILLA          # VANILLA = no Google apps; GAPPS = Play Store (device must be registered)
+SYSTEM_OTA=https://ota.waydro.id/system
+VENDOR_OTA=https://ota.waydro.id/vendor
+GRALLOC=minigbm_gbm_mesa
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+LIB=${FACTION_WAYDROID_LIB:-/var/lib/waydroid}
+PROP="$LIB/waydroid_base.prop"
+
+command -v waydroid >/dev/null || { echo "waydroid is not installed" >&2; exit 3; }
+
+binder_ok() {
+  [ -e /dev/binder ] || [ -d /dev/binderfs ] || grep -qw binder /proc/filesystems 2>/dev/null \
+    || modprobe binder_linux 2>/dev/null
+}
+binder_ok || { echo "this kernel has no Android binder support (binderfs)" >&2; exit 4; }
+
+initialized() { [ -s "$LIB/waydroid.cfg" ] && [ -s "$PROP" ] && ! waydroid status 2>&1 | grep -qi 'not initialized'; }
+
+if ! initialized; then
+  echo "Waydroid not initialized: downloading $SYSTEM_TYPE images (about 1 GB)"
+  ok=0
+  for try in 1 2 3; do
+    if waydroid init -f -s "$SYSTEM_TYPE" -c "$SYSTEM_OTA" -v "$VENDOR_OTA"; then ok=1; break; fi
+    echo "waydroid init failed (attempt $try)" >&2
+    sleep $((try * 10))
+  done
+  [ "$ok" = 1 ] || { echo "could not download Android images: check the network" >&2; exit 5; }
+  command -v restorecon >/dev/null && restorecon -R "$LIB" 2>/dev/null
+fi
+
+setprop() {   # key value: replace or append in waydroid_base.prop
+  if grep -q "^$1=" "$PROP"; then sed -i "s|^$1=.*|$1=$2|" "$PROP"; else echo "$1=$2" >> "$PROP"; fi
+}
+if [ -w "$PROP" ]; then
+  setprop persist.waydroid.udev true        # controllers and remotes reach Android as input devices
+  setprop persist.waydroid.uevent true
+  setprop ro.hardware.gralloc "$GRALLOC"
+fi
+
+systemctl start waydroid-container.service || { echo "waydroid-container failed to start" >&2; exit 6; }

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -58,6 +59,28 @@ def _alive(pid: int) -> bool:
         return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
     except (OSError, IndexError):
         return True
+
+
+WAYDROID_LAUNCH = "/usr/libexec/faction/waydroid-launch"
+WAYDROID_CFG = Path("/var/lib/waydroid/waydroid.cfg")
+
+
+def android_initialized(cfg: Path = WAYDROID_CFG) -> bool:
+    """`waydroid init` has run (images downloaded). The cfg is world-readable."""
+    try:
+        return cfg.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def android_failure(stderr: str) -> str:
+    """One line for the toast from `systemctl start faction-waydroid.service`."""
+    e = (stderr or "").lower()
+    if "access denied" in e or "interactive authentication" in e:
+        return "This profile isn't allowed to set up Android"
+    if "timeout" in e or "timed out" in e:
+        return "The download took too long. Check the network and try again"
+    return "Setup failed. Check the network and try again (journalctl -u faction-waydroid)"
 
 
 class Launches:
@@ -142,13 +165,107 @@ class Apps(QObject):
         self._installed: list[dict] = []
         self._apps: list[dict] = []
         self._pins: list[str] = self._load_pins()
+        self._installs: dict[str, dict] = {}   # job id (or "failed:<id>") -> installing card
+        self._install_progress: dict[str, dict] = {}  # same key -> {percent, message}
+        self._jobs_pending = False
+        self._other_jobs: set[str] = set()     # updates/removals: no card, don't ask about them again
+        self.retry_install = None              # set by Shell: Store.install(item)
         bus.factionSignal.connect(self._on_signal)
-        bus.availabilityChanged.connect(lambda c, up: c == "Packages" and up and self.refresh())
+        bus.availabilityChanged.connect(self._availability)
         self._rebuild()
 
     unavailable = _prop(bool, "_unavailable", appsChanged)
     apps = _prop("QVariantList", "_apps", appsChanged)
     pins = _prop("QVariantList", "_pins", pinsChanged)
+    installsChanged = Signal()
+    installProgressChanged = Signal()
+
+    @Property("QVariantList", notify=installsChanged)
+    def installs(self):
+        """Cards for apps being installed (or that just failed), shown at the end of Apps.
+        Progress is separate (installProgress) so the grid isn't rebuilt on every update."""
+        return list(self._installs.values())
+
+    @Property("QVariantMap", notify=installProgressChanged)
+    def installProgress(self):
+        return dict(self._install_progress)
+
+    def _availability(self, comp, up):
+        if comp != "Packages":
+            return
+        if up:
+            self.refresh()
+            self.sync_jobs()
+            return
+        # The package service went away mid-install: its jobs are gone with it.
+        for key, card in list(self._installs.items()):
+            if not card.get("failed"):
+                self._fail(key, "The install was interrupted.")
+
+    def sync_jobs(self, asking: str = ""):
+        """Ask the package service what it's installing (after a shell restart, or a job we
+        haven't seen yet). Keeps progress visible whichever screen started the install."""
+        if self._jobs_pending:
+            return
+        self._jobs_pending = True
+
+        def done(res, err):
+            self._jobs_pending = False
+            if not isinstance(res, list):
+                return
+            added = False
+            listed = set()
+            for j in res:
+                job = j.get("job")
+                if not job or j.get("kind") != "install":
+                    continue
+                listed.add(job)
+                if job not in self._installs:
+                    self._installs.pop("failed:" + j.get("id", ""), None)
+                    self._installs[job] = _install_card(job, j)
+                    added = True
+                self._install_progress[job] = _install_step(j.get("percent"), j.get("message"))
+            if asking and asking not in listed:
+                self._other_jobs.add(asking)
+            if added:
+                self.installsChanged.emit()
+            self.installProgressChanged.emit()
+        self.bus.call_json("Packages", "Jobs", cb=done, default=None)
+
+    def _fail(self, key, reason):
+        card = self._installs.pop(key, None)
+        self._install_progress.pop(key, None)
+        if card is None:
+            return
+        card = dict(card, key="failed:" + card["id"], failed=True, message=reason or "Installation failed")
+        self._installs[card["key"]] = card
+        self.installsChanged.emit()
+        self.installProgressChanged.emit()
+
+    @Slot("QVariant")
+    def installAction(self, item):
+        """Select on an installing card: retry a failed Store install, else say what's happening."""
+        item = dict(item or {})
+        if item.get("failed"):
+            self._installs.pop("failed:" + item.get("id", ""), None)
+            self.installsChanged.emit()
+            if item.get("store") and self.retry_install:
+                self.retry_install({"id": item["id"], "name": item.get("name", "")})
+
+    @Slot()
+    def devDemoInstalls(self):
+        """--page installing (dev/screenshots): one install downloading, one that failed."""
+        self._installs["demo"] = _install_card("demo", {"id": "org.videolan.VLC", "name": "VLC", "store": True})
+        self._install_progress["demo"] = _install_step(46, "Downloading 2 of 3 · 2.4 MB/s")
+        failed = _install_card("failed:tv.plex.PlexHTPC", {"id": "tv.plex.PlexHTPC", "name": "Plex HTPC", "store": True})
+        self._installs[failed["key"]] = dict(failed, failed=True, message="Timeout was reached")
+        self.installsChanged.emit()
+        self.installProgressChanged.emit()
+
+    @Slot("QVariant")
+    def dismissInstall(self, item):
+        if self._installs.pop("failed:" + (item or {}).get("id", ""), None) is not None:
+            self.installsChanged.emit()
 
     def _load_pins(self):
         try:
@@ -227,8 +344,50 @@ class Apps(QObject):
         self.bus.call("Packages", "Remove", app_id)
 
     def _on_signal(self, comp, member, args):
-        if comp == "Packages" and member == "AppsChanged":
+        if comp != "Packages":
+            return
+        if member == "AppsChanged":
             self.refresh()
+        elif member == "JobProgress" and args:
+            if args[0] not in self._installs:
+                if args[0] not in self._other_jobs:
+                    self.sync_jobs(args[0])  # an install we haven't seen: learn its name and app
+                return
+            self._install_progress[args[0]] = _install_step(args[1], args[2])
+            self.installProgressChanged.emit()
+        elif member == "JobFinished" and args and args[0] in self._installs:
+            msg = args[2] if len(args) > 2 else ""
+            # A JSON answer means the install prompt is asking something (pick one, confirm risks):
+            # that's not a failure, and the prompt carries on from there.
+            if args[1] or (msg or "").lstrip().startswith("{"):
+                self._installs.pop(args[0], None)
+                self._install_progress.pop(args[0], None)
+                self.installsChanged.emit()
+                self.installProgressChanged.emit()
+            else:
+                self._fail(args[0], _install_reason(msg))
+
+
+def _install_card(key: str, j: dict) -> dict:
+    return {"key": key, "id": j.get("id", ""), "name": j.get("name") or "App", "icon": j.get("icon") or "",
+            "color": mock.color_for(j.get("id") or j.get("name") or "app"),
+            "store": bool(j.get("store")), "installing": True, "failed": False, "message": ""}
+
+
+def _install_step(percent, message) -> dict:
+    return {"percent": max(0, min(100, int(percent or 0))), "message": message or ""}
+
+
+def _install_reason(msg: str) -> str:
+    """One readable line from an install error: flatpak's own "error: …" line when there is one."""
+    msg = (msg or "").strip()
+    m = re.search(r"error:\s*(.+)", msg, re.I)
+    if m:
+        return m.group(1).strip()[:120]
+    first = _short(msg.splitlines()[0]) if msg else ""
+    if first.startswith("Couldn't install") and ": " in first:
+        first = first.split(": ", 1)[1]
+    return first[:120] or "Installation failed"
 
 
 # --------------------------------------------------------------------------- Live TV (Pluto)
@@ -788,7 +947,8 @@ class Prompts(QObject):
                 return
             self._jobs[job] = {"job": job, "name": name, "percent": 0, "message": "Starting…"}
             self.jobsChanged.emit()
-        self.bus.call("Packages", "Install", prompt["source"], cb=started)
+        # JSON form so the package service can name the job (Apps shows an "installing" card).
+        self.bus.call("Packages", "Install", json.dumps({"src": prompt["source"], "name": name}), cb=started)
 
     def _on_signal(self, comp, member, args):
         if comp in ("Media", "Downloads") and member == "PackageFound":
@@ -832,11 +992,25 @@ class Store(QObject):
         bus.availabilityChanged.connect(self._availability)
 
     def _availability(self, component, up):
+        if component == "Packages" and up:
+            self._restore_jobs()
         if component == "Packages" and not up and self._progress:
             self._jobs.clear()
             self._progress.clear()
             self.progressChanged.emit()
             self.toast.emit("Store disconnected", "Reopen the Store to check the installation and retry.", "warning")
+
+    def _restore_jobs(self):
+        """Pick up Store installs still running in the package service (the shell restarted)."""
+        def done(res, err):
+            if not isinstance(res, list):
+                return
+            for j in res:
+                if j.get("store") and j.get("job") and j.get("id") and j["job"] not in self._jobs:
+                    self._jobs[j["job"]] = {"kind": "install", "id": j["id"], "name": j.get("name") or j["id"]}
+                    self._progress[j["id"]] = {"percent": int(j.get("percent") or 0), "message": j.get("message") or ""}
+            self.progressChanged.emit()
+        self.bus.call_json("Packages", "Jobs", cb=done, default=None)
 
     items = _prop("QVariantList", "_items", itemsChanged)
     query = _prop(str, "_query", itemsChanged)
@@ -1717,6 +1891,7 @@ class Shell(QObject):
         self._prewarm_timer = QTimer(self)
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
         self._prewarm_timer.timeout.connect(self._prewarm)
+        self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
         self._pad_timer = None
         self.settings = Settings(self)
@@ -1732,6 +1907,12 @@ class Shell(QObject):
         self.clock = Clock(bus, self)
         from .player import Player
         self.player = Player(use_mock, self)
+        from .pip import Pip, APP_ID as PIP_APP
+        self.pip = Pip(parent=self)
+        self.pip.expandRequested.connect(self.switchToApp)
+        self._pip_app = PIP_APP
+        self._front_id = None                     # app on screen at the last pad-routing poll
+        self._pip_at = -1e9
         self.volume = Volume(mock=use_mock, parent=self)
         self._volume_pending = False
         self.volume.changed.connect(self._volume_read)
@@ -1743,6 +1924,7 @@ class Shell(QObject):
         self.livetv = LiveTv(self, self)
         self.store = Store(bus, self)
         self.store.attach_apps(self.apps)
+        self.apps.retry_install = self.store.install
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
                   self.player, self.livetv, self.clock, self.jellyfin, self.store):
             o.toast.connect(self.toast)
@@ -1809,6 +1991,8 @@ class Shell(QObject):
                 if tick <= getattr(self, "_last_pad_reply", 0):
                     return
                 self._last_pad_reply = tick
+                self._front_id = aid
+                self._pip_follow(aid)
                 browser_app = any(a.get("kind") == "website" and aid == "app:" + a["id"]
                                   for a in self.apps.apps) if aid and aid.startswith("app:") else False
                 self._pads.update("builtin:browser" if browser_app else aid, self._overlay_shown)
@@ -1820,6 +2004,18 @@ class Shell(QObject):
                 self._pads.update_touch(aid, self._overlay_shown)
 
             self.providers.front_app_id(route)
+
+    PIP_GRACE_S = 2.5        # Home just started picture-in-picture: YouTube may still read as in front
+
+    def _pip_follow(self, aid):
+        """An app came to the front while picture-in-picture shows: YouTube itself = just hide it;
+        anything else = close it (pause), so YouTube doesn't keep playing unseen behind a game."""
+        if not aid or not self.pip.active or time.monotonic() - self._pip_at < self.PIP_GRACE_S:
+            return
+        if aid == self._pip_app:
+            self.pip.stop()
+        else:
+            self.pip.close()
 
     def _call_failed(self, what, err):
         now = time.monotonic()
@@ -1866,6 +2062,10 @@ class Shell(QObject):
             elif self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
             else:
+                if self._front_id == self._pip_app and not self._greeter:
+                    self._pip_at = time.monotonic()
+                    self.pip.start()            # YouTube video keeps playing in a corner of Home
+                self._front_id = None
                 seq = self._home_seq
                 self.providers.game_overlay(lambda acts, over: self._guide(acts, over, seq),
                                             over_ok=self.appOverlayReady)
@@ -1879,7 +2079,8 @@ class Shell(QObject):
             if a.startswith("launch:") and not self._greeter:
                 self.launchApp(a.split(":", 1)[1])
             if a in ("play_pause", "next", "prev") and not self._greeter and self._media_keys_ours():
-                self.player.remote(a)
+                if not (self.player.kind != "video" and self.pip.remote(a)):
+                    self.player.remote(a)
             self.remoteAction.emit(a, args[1])
 
     def _media_keys_ours(self) -> bool:
@@ -2138,11 +2339,17 @@ class Shell(QObject):
             # Paramount+ needs Widevine: faction-paramount installs Google Chrome on first use.
             "paramount": [["faction-paramount"]],
             "steam": [["steam", "-gamepadui"]],
-            "waydroid": [["waydroid", "show-full-ui"]],
+            "waydroid": [[WAYDROID_LAUNCH]] if shutil.which("waydroid") else [],
         }.get(bid, [])
         name = item.get("name", bid)
         if cmds and self._opening(f"builtin:{bid}", name):
             return
+        if bid == "waydroid" and not self._android_ready(item, cmds):
+            return
+        self._launch_builtin(bid, item, cmds)
+
+    def _launch_builtin(self, bid, item, cmds):
+        name = item.get("name", bid)
         for argv in cmds:
             if self._via_gamescope(f"builtin:{bid}", name, argv):
                 return
@@ -2152,6 +2359,40 @@ class Shell(QObject):
                 self.launching.emit(name)
                 return
         self.toast.emit("Not available", f"{item.get('name', bid)} isn't installed", "warning")
+
+    def _android_ready(self, item, cmds) -> bool:
+        """Android needs root setup first (images, container: faction-waydroid.service). Run it here,
+        not inside the launcher, so the first ~1 GB download and any failure show on screen instead
+        of the tile silently doing nothing. True = ready, launch now; False = handled (async)."""
+        if self._mock or not shutil.which("waydroid") or self.providers.tracked("builtin:waydroid"):
+            return True     # not installed falls through to "isn't installed"; open = bring forward
+        if self._android_setup is not None:
+            self.toast.emit("Setting up Android", "Still downloading, it opens when it's ready", "info")
+            return False
+        if android_initialized():
+            return True     # waydroid-launch starts the (already set up) container itself
+        self.toast.emit("Setting up Android",
+                        "Downloading Android (about 1 GB). It opens when it's ready.", "info")
+        proc = QProcess(self)
+        proc.setProgram(shutil.which("systemctl") or "systemctl")
+        proc.setArguments(["start", "faction-waydroid.service"])
+
+        def done(code, _status=None):
+            if self._android_setup is not proc:     # errorOccurred and finished can both fire
+                return
+            self._android_setup = None
+            err = bytes(proc.readAllStandardError()).decode(errors="replace")
+            proc.deleteLater()
+            if code == 0:
+                self._launch_builtin("waydroid", item, cmds)
+            else:
+                log.warning("faction-waydroid.service failed (%s): %s", code, err.strip())
+                self.toast.emit("Android didn't start", android_failure(err), "warning")
+        proc.finished.connect(done)
+        proc.errorOccurred.connect(lambda _e: proc.state() == QProcess.NotRunning and done(-1))
+        self._android_setup = proc
+        proc.start()
+        return False
 
     @Slot(str)
     def power(self, what):

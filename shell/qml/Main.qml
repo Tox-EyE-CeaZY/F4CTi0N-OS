@@ -48,6 +48,8 @@ Window {
                 onLoaded: item.forceActiveFocus()
             }
             Component { id: mainComp; MainView { revealed: boot.done || boot.phase === "fly" } }
+            // YouTube picture-in-picture after Home (under the overlays, over every page)
+            PipWindow { id: pipWindow }
             Component { id: greeterComp; GreeterView { setup: !!Launch.setup; preselect: Launch.preselect || "" } }
 
             // ---- overlays ----
@@ -319,6 +321,7 @@ Window {
             else if (p === "quick") quick.show()
             else if (p === "livetv") liveGuide.show()
             else if (p === "store") storePage.show()
+            else if (p === "installing") { Apps.devDemoInstalls(); content.item.goTab("apps", true) }
             else if (p === "quickplaying") { Player.playItem({title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243})
                                              Qt.callLater(function () { nowPlaying.hide(); quick.show() }) }
             else if (p === "switcher") Modes.open()

@@ -308,6 +308,10 @@ FocusScope {
                          detail: "For a gray screen, turn this off, close YouTube and reopen it."
                          checked: Settings.values["youtube.gpu"] !== "off"
                          onClicked: Settings.set("youtube.gpu", checked ? "off" : "on") }
+            SettingRow { label: "Keep playing on Home"; toggle: true
+                         detail: "Home during a video shows it in a small window. Takes effect the next time YouTube opens."
+                         checked: Settings.values["youtube.pip"] !== "off"
+                         onClicked: Settings.set("youtube.pip", checked ? "off" : "on") }
         }
     }
 
