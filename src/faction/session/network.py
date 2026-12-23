@@ -50,6 +50,25 @@ def parse_wifi_list(text: str, known: set[str]) -> list[dict]:
     return sorted(nets.values(), key=lambda n: (not n["in_use"], not n["known"], -n["signal"]))
 
 
+def parse_device_details(text: str) -> dict:
+    """Parse `nmcli -t -f IP4.ADDRESS,... device show DEV` into ip/gateway/dns/mac."""
+    out: dict = {"dns": []}
+    for line in text.splitlines():
+        key, _, val = line.partition(":")
+        val = val.replace("\\:", ":").strip()
+        if not val:
+            continue
+        if key.startswith("IP4.ADDRESS") and "ip" not in out:
+            out["ip"] = val.split("/")[0]
+        elif key == "IP4.GATEWAY":
+            out["gateway"] = val
+        elif key.startswith("IP4.DNS"):
+            out["dns"].append(val)
+        elif key == "GENERAL.HWADDR":
+            out["mac"] = val
+    return out
+
+
 def wifi_qr_payload(ssid: str, password: str) -> str:
     def esc(s: str) -> str:
         return "".join("\\" + c if c in '\\;,:"' else c for c in s)
@@ -76,10 +95,20 @@ class NM:
             if typ == "wifi":
                 st["wifi_present"] = True
             if state == "connected" and typ in ("wifi", "ethernet") and con != HOTSPOT_CON:
-                st.update(connected=True, type=typ, name=con)
+                st.update(connected=True, type=typ, name=con, device=dev)
         c = self.run("-t", "networking", "connectivity", "check", timeout=10).stdout.strip()
         st["internet"] = c == "full"
+        if st.get("device"):
+            st.update(self.details(st["device"]))
         return st
+
+    def details(self, dev: str) -> dict:
+        """IP address, gateway, DNS and MAC of one device (best effort)."""
+        try:
+            r = self.run("-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,GENERAL.HWADDR", "device", "show", dev, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        return parse_device_details(r.stdout)
 
     def connect(self, ssid: str, password: str, hidden: bool = False) -> tuple[bool, str]:
         self.run("connection", "down", HOTSPOT_CON)

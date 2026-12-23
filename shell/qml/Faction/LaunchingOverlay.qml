@@ -2,8 +2,9 @@ import QtQuick
 
 // "Opening Steam…" while an app starts. Old hardware takes 10-30 s, and the app can also
 // come up behind the shell; without this the press looked like it did nothing.
-// Hides when the app takes over (shell loses focus), on any key, on any toast but "Opening…"
-// (a failure, or the app saying it went off to do something first), or after 45 s.
+// Hides when the app takes over (shell loses focus), on Back (which also cancels the launch),
+// on any toast but "Opening…" (a failure, or the app saying it went off to do something first,
+// like Paramount+ installing Chrome), or after 45 s.
 Item {
     id: lo
     anchors.fill: parent
@@ -15,7 +16,16 @@ Item {
     Behavior on opacity { NumberAnimation { duration: Theme.fast } }
 
     function show(n) { name = n; open = true; timeout.restart() }
+    function cancel() { if (!open) return; hide(); Shell.cancelLaunch() }
     function hide() { open = false; timeout.stop() }
+
+    // Back (remote, controller B, keyboard) wins over whatever page has focus underneath
+    Shortcut {
+        sequences: ["Escape", "Back", "Backspace"]
+        context: Qt.ApplicationShortcut
+        enabled: lo.open
+        onActivated: lo.cancel()
+    }
 
     Timer { id: timeout; interval: 45000; onTriggered: lo.hide() }
     Connections {

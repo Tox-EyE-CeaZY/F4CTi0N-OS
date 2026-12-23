@@ -297,6 +297,14 @@ class Providers(QObject):
             return True
         self.run(work, cb)
 
+    def cancel_launch(self, key: str):
+        """Stop an app that is still starting. Same queue as game_launch, so it runs after it."""
+        def work():
+            g = _module("faction.games")
+            if g is not None and hasattr(g, "quit_game"):
+                g.quit_game(key)
+        self.run(work, lambda _r: None, pool=_launch_pool)
+
     def resume_game(self):
         def work():
             g = _module("faction.games")

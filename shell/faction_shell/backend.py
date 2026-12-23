@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import time
 from pathlib import Path
 
@@ -1503,6 +1504,8 @@ class Modes(QObject):
             self._rebuild()
             return
 
+        self.shell._pending_launch = (self.shell.providers.STEAM_ENTRY["id"],
+                                      self.shell.providers.tracked(self.shell.providers.STEAM_ENTRY["id"]))
         self.shell.launching.emit("Steam")
 
         def done(err):
@@ -1518,6 +1521,8 @@ class Modes(QObject):
 POWER_RESTORE_FILE = Path(os.environ.get("FACTION_POWER_RESTORE_FILE", "/etc/faction/power-restore"))
 IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120]        # minutes; 0 = never
 GUARD_S = 0.7                                       # ignore wake/sleep bounce right after a transition
+WELCOME_CHOICES = [15, 30, 60, 120]                 # seconds "Welcome back" waits for OK before sleeping again
+TV_POWER = os.environ.get("FACTION_TV_POWER", "/usr/libexec/faction/tv-power")
 
 
 class Power(QObject):
@@ -1525,8 +1530,15 @@ class Power(QObject):
     Power action / Sleep -> black overlay, hidden cursor, content hidden (no rendering), outputs blanked with
     wlopm when present. Any input wakes it and that first press is swallowed (see InputWatcher in app.py).
     Auto screen-off after N idle minutes, never while something holds an idle inhibitor (video), a game or
-    Steam is up. Optional real suspend. Settings: power.sleep_mode, power.idle_minutes."""
+    Steam is up. Optional real suspend. Settings: power.sleep_mode, power.idle_minutes.
+
+    Keeping the TV in step (docs/TV-POWER.md): the laptop is the source of truth and only ever asks for
+    discrete On/Off, never a toggle. After a wake, "Welcome back" covers everything until OK is pressed.
+    While it shows, Power resends On instead of sleeping (the TV missed it), and if nobody presses OK within
+    power.welcome_seconds the laptop goes back to sleep, so a bumped controller or a TV that never came on
+    doesn't leave it running. Settings: power.welcome_back, power.welcome_seconds."""
     stateChanged = Signal()
+    welcomeRetried = Signal()
     settingsChanged = Signal()
     restoreChanged = Signal()
     toast = Signal(str, str, str)
@@ -1549,6 +1561,12 @@ class Power(QObject):
         self._swallow_timer.setSingleShot(True)
         self._swallow_timer.setInterval(450)
         self._swallow_timer.timeout.connect(self._end_swallow)
+        self._welcome = False
+        self._welcome_until = 0.0
+        self._welcome_left = 0
+        self._welcome_timer = QTimer(self)
+        self._welcome_timer.setInterval(250)
+        self._welcome_timer.timeout.connect(self._welcome_tick)
         shell.settings.valuesChanged.connect(self.settingsChanged)
 
     @staticmethod
@@ -1564,6 +1582,18 @@ class Power(QObject):
     restoreEnabled = Property(bool, lambda s: s._restore, notify=restoreChanged)
     sleepMode = Property(str, lambda s: "suspend" if s.shell.settings.get("power.sleep_mode") == "suspend" else "screen_off",
                          notify=settingsChanged)
+
+    welcoming = Property(bool, lambda s: s._welcome, notify=stateChanged)
+    welcomeLeft = Property(int, lambda s: s._welcome_left, notify=stateChanged)
+
+    @Property(bool, notify=settingsChanged)
+    def welcomeBack(self):
+        return self.shell.settings.get("power.welcome_back") is not False
+
+    @Property(int, notify=settingsChanged)
+    def welcomeSeconds(self):
+        v = self.shell.settings.get("power.welcome_seconds")
+        return int(v) if isinstance(v, (int, float)) and v >= 5 else 30
 
     @Property(int, notify=settingsChanged)
     def idleMinutes(self):
@@ -1586,6 +1616,8 @@ class Power(QObject):
             return
         if self._off:
             self.wake()
+        elif self._welcome:
+            self._retry()
         elif self.sleepMode == "suspend":
             self.shell.power("suspend")
         else:
@@ -1595,12 +1627,17 @@ class Power(QObject):
     def enterScreenOff(self):
         if self._off:
             return
+        back_to_sleep = self._welcome           # Welcome back timed out: the shell is already on top
+        self._welcome = False
+        self._welcome_timer.stop()
         self._off = True
         self._entered = self._clock()
         self.stateChanged.emit()
-        self._raised = False                    # shell on top of a running game/Steam; they keep running
-        self.shell.providers.focus_shell(lambda r: setattr(self, "_raised", bool(r)))
+        if not back_to_sleep:
+            self._raised = False                # shell on top of a running game/Steam; they keep running
+            self.shell.providers.focus_shell(lambda r: setattr(self, "_raised", bool(r)))
         _run(["wlopm", "--off", "*"])           # real output blank where the compositor supports it
+        self._tv("off", "on")                   # TV off now if we can; the remote's next Power means On
 
     @Slot(result=bool)
     def wake(self):
@@ -1614,12 +1651,77 @@ class Power(QObject):
         self._swallow = True
         self._swallow_timer.start()
         self._last_input = self._clock()
+        if self.welcomeBack:                    # hold everything until someone who can see the TV says OK
+            self._welcome = True
+            self._welcome_until = self._clock() + self.welcomeSeconds
+            self._welcome_left = self.welcomeSeconds
+            self._welcome_timer.start()
         self.stateChanged.emit()
         _run(["wlopm", "--on", "*"])
+        if self._welcome:
+            self._tv("on", "on")                # Power keeps meaning On until OK
+        else:
+            self._tv("on", "off")
+            self._resume()
+        return True
+
+    def _resume(self):
         if self._raised:                        # give focus back to Steam/the app if one was showing
             self._raised = False
             self.shell.providers.resume_game()
-        return True
+
+    # --- Welcome back ---
+    def _retry(self):
+        """Power while Welcome back shows: the TV probably missed On. Send it again, stay awake."""
+        self._entered = self._clock()
+        self._welcome_until = self._clock() + self.welcomeSeconds
+        self._welcome_left = self.welcomeSeconds
+        self.stateChanged.emit()
+        self._tv("on", "on")
+        self.welcomeRetried.emit()
+
+    @Slot()
+    def confirmWake(self):
+        """OK on Welcome back: the TV is on and someone is there. Carry on where we were."""
+        if not self._welcome or self._clock() - self._entered < GUARD_S:
+            return
+        self._welcome = False
+        self._welcome_timer.stop()
+        self._swallow = True                    # the same press can arrive twice (key event + Input action)
+        self._swallow_timer.start()
+        self._last_input = self._clock()
+        self.stateChanged.emit()
+        self._tv(None, "off")                   # from now on Power means Off
+        self._resume()
+
+    @Slot()
+    def demoWelcome(self):
+        """Dev/screenshot (--page welcome): show Welcome back without a real sleep."""
+        self._welcome = True
+        self._welcome_until = self._clock() + self.welcomeSeconds
+        self._welcome_left = self.welcomeSeconds
+        self._welcome_timer.start()
+        self.stateChanged.emit()
+
+    def _welcome_tick(self):
+        if not self._welcome:
+            self._welcome_timer.stop()
+            return
+        left = max(0, int(self._welcome_until - self._clock() + 0.999))
+        if left <= 0:
+            self.enterScreenOff()               # nobody said OK: back to sleep, TV Off again
+            return
+        if left != self._welcome_left:
+            self._welcome_left = left
+            self.stateChanged.emit()
+
+    def _tv(self, send, nxt):
+        """Tell the TV power backends (docs/TV-POWER.md) what to send now and what Power means next."""
+        argv = [TV_POWER]
+        if send:
+            argv += ["--send", send]
+        argv += ["--next", nxt]
+        _run(argv)
 
     def _end_swallow(self):
         self._swallow = False
@@ -1629,7 +1731,7 @@ class Power(QObject):
     @Slot()
     def checkIdle(self):
         mins = self.idleMinutes
-        if self._off or mins <= 0 or self.shell._greeter or self._busy:
+        if self._off or self._welcome or mins <= 0 or self.shell._greeter or self._busy:
             return
         if self._clock() - self._last_input < mins * 60:
             return
@@ -1671,6 +1773,16 @@ class Power(QObject):
         cur = self.idleMinutes
         i = IDLE_CHOICES.index(cur) if cur in IDLE_CHOICES else IDLE_CHOICES.index(30)
         self.setIdleMinutes(IDLE_CHOICES[(i + 1) % len(IDLE_CHOICES)])
+
+    @Slot(bool)
+    def setWelcomeBack(self, on):
+        self.shell.settings.set("power.welcome_back", bool(on))
+
+    @Slot()
+    def cycleWelcomeSeconds(self):
+        cur = self.welcomeSeconds
+        i = WELCOME_CHOICES.index(cur) if cur in WELCOME_CHOICES else WELCOME_CHOICES.index(30)
+        self.shell.settings.set("power.welcome_seconds", WELCOME_CHOICES[(i + 1) % len(WELCOME_CHOICES)])
 
     @Slot()
     def cycleMode(self):
@@ -1753,6 +1865,8 @@ class InputWatcher(QObject):
         self._release = {E.KeyRelease, E.MouseButtonRelease, E.TouchEnd}
         self._keyPress = E.KeyPress
         self._power_keys = {Qt.Key_PowerOff, Qt.Key_Sleep, Qt.Key_Suspend, Qt.Key_Hibernate}
+        self._ok_keys = {Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select, Qt.Key_Space}
+        self._click = {E.MouseButtonPress, E.TouchBegin}
 
     def eventFilter(self, obj, ev):
         t, p = ev.type(), self.power
@@ -1761,13 +1875,22 @@ class InputWatcher(QObject):
             if p.screenOff:
                 p.wake()
                 return True
+            if p.welcoming:                     # Welcome back owns every input: OK continues, Power resends On
+                if t == self._keyPress and not ev.isAutoRepeat():
+                    if ev.key() in self._ok_keys:
+                        p.confirmWake()
+                    elif ev.key() in self._power_keys:
+                        p.sleep()
+                elif t in self._click:
+                    p.confirmWake()
+                return True
             if t == self._keyPress and ev.key() in self._power_keys:
                 if not ev.isAutoRepeat():
                     p.sleep()
                 return True
             if p.swallowing:
                 return True
-        elif t in self._release and (p.screenOff or p.swallowing):
+        elif t in self._release and (p.screenOff or p.swallowing or p.welcoming):
             return True
         return False
 
@@ -1920,6 +2043,7 @@ class Shell(QObject):
         self._recents: list = []
         self._recents_shown = False
         self._launches = Launches()
+        self._pending_launch = ("", True)       # (launch key, was already open) of the newest launch
         self._prewarm_pid = 0
         self._prewarm_timer = QTimer(self)
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
@@ -2086,6 +2210,14 @@ class Shell(QObject):
             self.power_.touch()
             if self.power_.screenOff:
                 self.power_.wake()              # any button on any device wakes it; the press is swallowed
+                return
+            if self.power_.welcoming:           # Welcome back: OK continues, Power resends On, the rest waits
+                if member == "Action" and args[0] == "power":
+                    self.power_.sleep()
+                elif member == "Action" and args[0] == "select":
+                    self.power_.confirmWake()
+                return
+            if self.power_.swallowing:          # second copy of a wake/OK press
                 return
             if member == "Action" and args[0] == "power":
                 self.power_.sleep()
@@ -2279,12 +2411,30 @@ class Shell(QObject):
         else:
             log.info("no launcher for %s", item)
 
+    @Slot()
+    def cancelLaunch(self):
+        """Back on the "Opening …" screen. An app that is only being brought back keeps running;
+        one that is still starting is stopped, or it would take over the screen a few seconds later."""
+        key, was_open = self._pending_launch
+        self._pending_launch = ("", True)
+        if not key or was_open:
+            return
+        pid = self._launches._started.pop(key, (0, 0))[0]
+        if pid > 0:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        self.providers.cancel_launch(key)
+
     def _opening(self, key, name) -> bool:
         if self.providers.tracked(key):         # already open: the press brings it to the front
+            self._pending_launch = (key, True)
             return False
         if self._launches.busy(key):
             self.toast.emit("Opening…", f"{name} is starting, give it a moment", "info")
             return True
+        self._pending_launch = (key, False)
         return False
 
     def playMedia(self, item):

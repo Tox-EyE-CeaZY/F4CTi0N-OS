@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+# The shell's TV power hook (docs/TV-POWER.md). Called on every sleep/wake transition:
+#   tv-power [--send on|off] --next on|off
+#   --send  what the TV should do right now (backends that can send, e.g. an IR blaster or CEC)
+#   --next  what the remote's next Power press must mean (backends that program the remote, e.g. onn IR)
+# Always discrete On/Off, never a toggle. Runs every executable backend in
+# /etc/faction/tv-power.d/ then /usr/libexec/faction/tv-power.d/ (an /etc one overrides a same-named
+# one in /usr) with the same arguments, and records the last request for debugging.
+set -u
+state="${XDG_RUNTIME_DIR:-/tmp}/faction"
+mkdir -p "$state" 2>/dev/null && printf '%s %s\n' "$(date +%s)" "$*" > "$state/tv-power" 2>/dev/null
+declare -A seen
+for dir in /etc/faction/tv-power.d /usr/libexec/faction/tv-power.d; do
+  [ -d "$dir" ] || continue
+  for b in "$dir"/*; do
+    name=$(basename "$b")
+    [ -n "${seen[$name]:-}" ] && continue
+    seen[$name]=1
+    [ -x "$b" ] && [ -f "$b" ] || continue
+    timeout 20 "$b" "$@" </dev/null 2>&1 | logger -t "faction-tv-power[$name]" &
+  done
+done
+wait
+logger -t faction-tv-power "$*" 2>/dev/null
+exit 0

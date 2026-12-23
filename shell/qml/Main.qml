@@ -66,6 +66,7 @@ Window {
             NowPlaying { id: nowPlaying }
             GameOverlay { id: gameOverlay }
             PromptDialog { id: prompt }
+            WelcomeBack { id: welcomeBack }     // after a wake, until OK (Power.welcoming)
             ContextMenu {
                 id: confirm
                 onChosen: (id, t) => {
@@ -332,6 +333,7 @@ Window {
             else if (p === "volumeoverapp") appOverlay.showVolume()
             else if (p === "quickoverapp") appOverlay.showQuick()
             else if (p === "screenoff") Power.enterScreenOff()
+            else if (p === "welcome") Power.demoWelcome()
             else if (p === "remap") remap.start("bt:xbox")
             else if (p === "sweep") remap.startSweep("bt:siri")
             else if (p === "osk") Osk.request("Search YouTube", "lo-fi", "dev", "search")
