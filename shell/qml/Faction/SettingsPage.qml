@@ -156,6 +156,11 @@ FocusScope {
                 icon: Net.state.connected && Net.state.connected.kind === "ethernet" ? "globe" : "wifi"
                 activeFocusOnTab: false
             }
+            SettingRow { visible: !!(Net.state.connected && Net.state.connected.ip); label: "IP address"; value: Net.state.connected ? Net.state.connected.ip : ""; icon: "globe"; activeFocusOnTab: false }
+            SettingRow { visible: !!(Net.state.connected && Net.state.connected.gateway); label: "Router (gateway)"; value: Net.state.connected ? Net.state.connected.gateway : ""; icon: "globe"; activeFocusOnTab: false }
+            SettingRow { visible: !!(Net.state.connected && (Net.state.connected.dns || []).length > 0); label: "DNS"; value: Net.state.connected ? (Net.state.connected.dns || []).join(", ") : ""; icon: "globe"; activeFocusOnTab: false }
+            SettingRow { visible: !!(Net.state.connected && Net.state.connected.mac); label: "MAC address"; value: Net.state.connected ? Net.state.connected.mac : ""; icon: "globe"; activeFocusOnTab: false }
+            SettingRow { visible: !!(Net.state.connected && !Net.state.connected.internet); label: "No internet access"; detail: "Connected to the network, but the internet isn't reachable"; icon: "wifi"; activeFocusOnTab: false }
             TvButton { text: Net.busy ? "Connecting…" : "Scan again"; icon: "refresh"; activeFocusOnTab: true; onClicked: Net.scan() }
             Heading { text: "Wi-Fi networks"; visible: (Net.state.aps || []).length > 0 }
             Repeater {

@@ -472,7 +472,9 @@ class Network(MockService):
         aps = [dict(a, active=a["ssid"] == self.connected) for a in n["aps"]]
         return json.dumps({"connected": bool(self.connected), "type": "wifi", "name": self.connected or "",
                            "internet": bool(self.connected), "wifi_present": True, "hotspot": self.hotspot,
-                           "strength": 82 if self.connected else 0, "aps": aps})
+                           "strength": 82 if self.connected else 0, "aps": aps,
+                           "ip": "192.168.1.42" if self.connected else "", "gateway": "192.168.1.1",
+                           "dns": ["192.168.1.1"], "mac": "AA:BB:CC:DD:EE:FF"})
 
     def Scan(self):
         self.later(800, lambda: self.emit("StateChanged", self.State()))
