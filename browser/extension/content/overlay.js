@@ -553,8 +553,14 @@
 
   // ------------------------------------------------------------------ cursor mode
   const cur = { x: innerWidth / 2, y: innerHeight / 2, held: new Map(), raf: 0, last: 0, hover: null };
-  function setMode(m) {
+  function setMode(m, own = false) {
     if (!TOP && m === "cursor") return send({ t: "mode:cursor" });
+    if (m === "cursor" && !own) {
+      // Prefer the system mouse mode (real pointer, touch surface = trackpad, OK clicks, Back
+      // ends it). Fall back to the drawn cursor outside F4CTi0N or if the service is missing.
+      send({ t: "mouse:on" }).then((r) => { if (!r || !r.ok) setMode("cursor", true); });
+      return;
+    }
     state.mode = m;
     ensureUI();
     ui.cursor.classList.toggle("on", m === "cursor");

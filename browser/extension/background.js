@@ -232,6 +232,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     "frame:exit": async () => { await sendToTab(tabId, msg); return true; },
     "menu:open": async () => { await sendToTab(tabId, msg); return true; },
     "mode:cursor": async () => { await sendToTab(tabId, msg); return true; },
+    // Cursor mode = the system mouse mode when F4CTi0N is there: a real pointer, and the Siri
+    // Remote's touch surface works as a trackpad instead of stepping a drawn cursor.
+    "mouse:on": async () => native({ t: "mouse", on: true }),
     "nav:search": async () => { await chrome.search.query({ text: msg.text, tabId }); return true; },
     "osk:closed": async () => { oskAnnounce(tabId, false); return true; },
     "osk:announce": async () => { oskAnnounce(tabId, !!msg.open, msg); return true; },

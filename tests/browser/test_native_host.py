@@ -69,8 +69,8 @@ class FakeShell:
         return json.dumps({"accepted": self.accept})
 
 
-def make_host(packages=None, shell=None):
-    services = {"Packages": packages, "Shell": shell}
+def make_host(packages=None, shell=None, input_=None):
+    services = {"Packages": packages, "Shell": shell, "Input": input_}
 
     async def proxy(component):
         if services.get(component) is None:
@@ -187,3 +187,22 @@ def test_serve_loop_handles_several_messages(downloads):
     assert len(replies) == 2
     assert {r.get("faction") for r in replies} >= {True}
     assert any("unknown request" in r.get("error", "") for r in replies)
+
+
+class FakeInput:
+    def __init__(self):
+        self.calls = []
+
+    async def call_set_mouse_mode(self, on):
+        self.calls.append(on)
+
+
+def test_cursor_mode_turns_on_system_mouse_mode():
+    inp = FakeInput()
+    [r] = run(make_host(input_=inp), {"t": "mouse", "on": True})
+    assert r == {"t": "mouse", "ok": True} and inp.calls == [True]
+
+
+def test_cursor_mode_without_faction_fails_so_the_drawn_cursor_is_used():
+    [r] = run(make_host(), {"t": "mouse", "on": True})
+    assert r["ok"] is False
