@@ -134,8 +134,8 @@ if [ "${FACTION_YOUTUBE_EXTENSION:-$(setting youtube.extension off)}" = on ]; th
   ext_flags=(--load-extension="$(writable_extension "$EXT_DIR")")
 fi
 # Long-press shim (holding OK opens YouTube's options menu): its own tiny extension, no network
-# rules, so it doesn't share the full extension's gray-screen suspicion. youtube.longpress = off disables it.
-if [ "$(setting youtube.longpress on)" = on ] && [ -d "$LONGPRESS_DIR" ]; then
+# rules, so it doesn't share the full extension's gray-screen suspicion. youtube.longpress = on enables it (off by default until verified on the MBP).
+if [ "$(setting youtube.longpress off)" = on ] && [ -d "$LONGPRESS_DIR" ]; then
   if [ "${#ext_flags[@]}" -gt 0 ]; then
     ext_flags=("${ext_flags[0]},$LONGPRESS_DIR")
   else
