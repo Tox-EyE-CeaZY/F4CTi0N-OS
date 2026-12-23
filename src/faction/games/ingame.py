@@ -41,7 +41,8 @@ STEAM_STUCK_S = 8.0               # Steam client gone but its helpers still up: 
 GUARD_INTERVAL_S = 1.5
 Runner = Callable[[list[str]], "subprocess.CompletedProcess"]
 
-_GEOM_RE = re.compile(r"\s(\d+)x(\d+)[+-]\d+[+-]\d+\s+[+-]\d+[+-]\d+\s*$")   # xwininfo: WxH+x+y  +x+y
+# xwininfo: WxH+x+y  +x+y; off-screen windows print "+-100+-100"
+_GEOM_RE = re.compile(r"\s(\d+)x(\d+)[+-]-?\d+[+-]-?\d+\s+[+-]-?\d+[+-]-?\d+\s*$")
 _PROP_RE = re.compile(r"^([A-Z_]+)\([A-Z_]+\)\s*=\s*(.*)$")
 
 
@@ -121,6 +122,7 @@ class App:
         self.stuck_since: float | None = None
         self.rejected: set[str] = set()      # windows known not to be its own (skip re-reading them)
         self.rejected_handed_off = False     # rejected was built before the launcher handed off
+        self.main_seen = False               # a window big enough to be the app itself got tagged
 
     @property
     def id(self) -> str:
@@ -328,7 +330,8 @@ class Session:
     def tag_game_windows(self, key=None) -> int:
         """Tag X windows of an app that nobody tagged. Its own process tree's windows first; if the
         launcher handed off to an already-running process and exited (a Chromium web app while the
-        browser is open), new untagged windows that appeared since it started. Returns count."""
+        browser is open), new untagged windows that appeared since it started. Returns how many
+        windows it tagged this time (windows already tagged for the app aren't read again)."""
         app = self._app(key)
         if app is None or not self.available() or app.entry.get("source") == "steam" or is_steam_client(app.entry):
             return 0
@@ -342,7 +345,7 @@ class Session:
             app.rejected_handed_off = True
         n = 0
         for wid, w, h in self.windows():
-            if self._ours(wid) or wid in claimed or wid in app.rejected:
+            if self._ours(wid) or wid in claimed or wid in app.rejected or wid in app.windows:
                 continue
             p = self.props(wid, "STEAM_GAME", "_NET_WM_PID")
             if p.get("STEAM_GAME") in others:
@@ -355,6 +358,8 @@ class Session:
                     self.tag_window(wid, app.appid)
                 app.windows.add(wid)
                 app.had_windows = True
+                if w == 0 or (w >= 320 and h >= 240):     # 0 = xwininfo printed no size
+                    app.main_seen = True
                 n += 1
             elif p.get("_NET_WM_PID") is not None and (not handed_off or wid in app.snapshot):
                 # A window's owner never changes: don't fork xprop for it again on every poll.
@@ -381,7 +386,12 @@ class Session:
     def watch_windows(self, key, tries: int | None = None, sleep: Callable[[float], None] = time.sleep) -> bool:
         """New windows carry no STEAM_GAME tag, so gamescope keeps showing the shell and the app
         looks like it never opened. Tag them as they appear (slow apps take 10-30 s), then focus.
-        Polls every 0.1 s at first (a window shows up within a frame or two of being mapped)."""
+        Polls every 0.1 s at first (a window shows up within a frame or two of being mapped).
+
+        Keeps watching until a window big enough to be the app itself is tagged: Chromium first
+        creates small helper windows (its 10x10 client leader, off screen). The fast poll catches
+        those alone, and stopping there left the real window untagged, so gamescope kept showing the
+        shell while YouTube played behind it."""
         app = self._app(key)
         if app is None:
             return False
@@ -395,12 +405,16 @@ class Session:
                 if self.tag_game_windows(app):
                     if self.front == app.id:
                         self.set_focus(self._stack())
-                    log.info("launch %s: window on screen %.2f s after start",
-                             app.id, self._clock() - app.started_at)
-                    return True
+                    if app.main_seen:
+                        log.info("launch %s: window on screen %.2f s after start",
+                                 app.id, self._clock() - app.started_at)
+                        return True
             step = next((iv for until, iv in self.WATCH_SCHEDULE if waited < until), 1.0)
             sleep(step)
             waited += step
+        if app.had_windows:
+            log.warning("launch %s: only small windows after %.0f s", app.id, waited)
+            return True
         log.warning("launch %s: no window after %.0f s", app.id, waited)
         return False
 
