@@ -119,6 +119,8 @@ class App:
         self.game_seen = False               # Steam game: its process showed up once
         self.client_seen = False             # Big Picture: the Steam client showed up once
         self.stuck_since: float | None = None
+        self.rejected: set[str] = set()      # windows known not to be its own (skip re-reading them)
+        self.rejected_handed_off = False     # rejected was built before the launcher handed off
 
     @property
     def id(self) -> str:
@@ -335,9 +337,12 @@ class Session:
         # one browser process can own the windows of several open apps: never take another's
         others = {a.appid for a in self.apps.values() if a is not app}
         claimed = set().union(*(a.windows for a in self.apps.values() if a is not app))
+        if handed_off and not app.rejected_handed_off:
+            app.rejected.clear()             # foreign-looking windows may be adoptable now
+            app.rejected_handed_off = True
         n = 0
         for wid, w, h in self.windows():
-            if self._ours(wid) or wid in claimed:
+            if self._ours(wid) or wid in claimed or wid in app.rejected:
                 continue
             p = self.props(wid, "STEAM_GAME", "_NET_WM_PID")
             if p.get("STEAM_GAME") in others:
@@ -351,6 +356,10 @@ class Session:
                 app.windows.add(wid)
                 app.had_windows = True
                 n += 1
+            elif p.get("_NET_WM_PID") is not None and (not handed_off or wid in app.snapshot):
+                # A window's owner never changes: don't fork xprop for it again on every poll.
+                # (No _NET_WM_PID yet = maybe just created; size can change, so those stay.)
+                app.rejected.add(wid)
         return n
 
     # ----- lifecycle -----
@@ -365,21 +374,34 @@ class Session:
         if self._watch and self.available() and entry.get("source") != "steam" and not is_steam_client(entry):
             threading.Thread(target=self.watch_windows, args=(app,), daemon=True).start()
 
-    def watch_windows(self, key, tries: int = 90, sleep: Callable[[float], None] = time.sleep) -> bool:
+    # Poll fast while an app is most likely to put up its window, then back off. Each poll is one
+    # xwininfo plus one xprop per window not seen before, so the fast phase stays cheap.
+    WATCH_SCHEDULE = ((3.0, 0.1), (10.0, 0.25), (90.0, 1.0))   # (until s after start, interval s)
+
+    def watch_windows(self, key, tries: int | None = None, sleep: Callable[[float], None] = time.sleep) -> bool:
         """New windows carry no STEAM_GAME tag, so gamescope keeps showing the shell and the app
-        looks like it never opened. Tag them as they appear (slow apps take 10-30 s), then focus."""
+        looks like it never opened. Tag them as they appear (slow apps take 10-30 s), then focus.
+        Polls every 0.1 s at first (a window shows up within a frame or two of being mapped)."""
         app = self._app(key)
         if app is None:
             return False
-        for _ in range(tries):
+        waited, n = 0.0, 0
+        limit = self.WATCH_SCHEDULE[-1][0]
+        while (tries is None and waited < limit) or (tries is not None and n < tries):
+            n += 1
             with self._lock:
                 if self.apps.get(app.id) is not app:
                     return False
                 if self.tag_game_windows(app):
                     if self.front == app.id:
                         self.set_focus(self._stack())
+                    log.info("launch %s: window on screen %.2f s after start",
+                             app.id, self._clock() - app.started_at)
                     return True
-            sleep(1.0)
+            step = next((iv for until, iv in self.WATCH_SCHEDULE if waited < until), 1.0)
+            sleep(step)
+            waited += step
+        log.warning("launch %s: no window after %.0f s", app.id, waited)
         return False
 
     def _stack(self) -> list[int]:

@@ -80,3 +80,18 @@ def test_service_introspection():
     assert {s.name for s in svc.introspect().signals} >= {"JobProgress", "JobFinished", "AppsChanged",
                                                           "AddonsUpdated"}
     del xml
+
+
+def test_run_skips_the_full_cli(tmp_path):
+    """`faction-pkg run` is on every app launch: it must not import the store/installer stack."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[2] / "src"
+    code = ("import runpy, sys\nsys.argv = ['faction-pkg', 'run', 'no.such.app']\n"
+            "try:\n    runpy.run_module('faction.pkg', run_name='__main__')\n"
+            "except SystemExit as e:\n    print(e.code, 'faction.pkg.catalog' in sys.modules)\n")
+    env = {"PYTHONPATH": str(src), "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert r.stdout.split() == ["1", "False"], r.stdout + r.stderr
+    assert "no.such.app is not installed" in r.stderr

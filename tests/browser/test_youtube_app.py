@@ -198,3 +198,27 @@ def test_software_fallback(tmp_path):
     args = run_launcher(tmp_path, {"FACTION_YOUTUBE_GPU": "off"})
     assert "--disable-gpu" in args and "--disable-accelerated-video-decode" in args
     assert not any("AcceleratedVideoDecodeLinuxGL" in arg for arg in args)
+
+
+def test_all_settings_read_in_one_go(tmp_path):
+    cfg = tmp_path / "cfg/faction"
+    cfg.mkdir(parents=True)
+    (cfg / "settings.json").write_text(json.dumps({"youtube.gpu": "off", "youtube.extension": "off",
+                                                   "youtube.user_agent": "UA/1"}))
+    args = run_launcher(tmp_path, {"XDG_CONFIG_HOME": str(tmp_path / "cfg"), "FACTION_YOUTUBE_EXTENSION": ""})
+    assert "--disable-gpu" in args and "--user-agent=UA/1" in args
+    assert not any(a.startswith("--load-extension=") for a in args)
+    src = LAUNCHER.read_text()
+    assert src.count("python3 -") == 1          # one interpreter start per launch, not one per setting
+
+
+def test_vacuumtube_detected_without_running_flatpak(tmp_path):
+    """auto engine: VacuumTube counts as installed when its deploy dir exists (no `flatpak info`)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "flatpak").write_text('#!/bin/sh\n[ "$1" = run ] || exit 9\nprintf "%s\\n" "flatpak" "$@"\n')
+    (bindir / "flatpak").chmod(0o755)
+    data = tmp_path / "data"
+    (data / "flatpak/app/rocks.shy.VacuumTube/current/active").mkdir(parents=True)
+    args = run_launcher(tmp_path, {"FACTION_YOUTUBE_ENGINE": "", "XDG_DATA_HOME": str(data)})
+    assert args[:3] == ["flatpak", "run", "rocks.shy.VacuumTube"]

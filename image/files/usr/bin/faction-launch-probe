@@ -1,0 +1,33 @@
+#!/usr/bin/bash
+# faction-launch-probe — where does app start-up time go on this box? Run it on the TV over SSH or
+# a Remote Control session (no root needed; some journal lines need it). Prints:
+#   1. per launch, the time from start to its window being on screen (logged by the shell)
+#   2. YouTube's network path: DNS, connect, TLS, first byte, over IPv4 and IPv6. If these are fast
+#      but YouTube still sits on its splash/gray for ~30 s, the delay is in Chromium (GPU/rendering),
+#      not the network.
+#   3. D-Bus activations that failed or timed out this boot (a stalled one blocks the app that asked).
+set -uo pipefail
+URL="${1:-https://www.youtube.com/tv}"
+
+echo "== Launch times this boot (start -> window on screen)"
+journalctl -b --no-pager -o cat -g 'launch .*: (window on screen|no window)' 2>/dev/null | tail -n 25 \
+  || echo "(no access to the journal; run with sudo for this part)"
+
+echo
+echo "== Network for $URL"
+if command -v getent >/dev/null; then
+  t0=$(date +%s%N); getent ahosts www.youtube.com >/dev/null; t1=$(date +%s%N)
+  printf 'system DNS lookup: %d ms\n' $(( (t1 - t0) / 1000000 ))
+fi
+fmt='dns %{time_namelookup}s  connect %{time_connect}s  tls %{time_appconnect}s  first byte %{time_starttransfer}s  total %{time_total}s  (HTTP %{http_code})\n'
+for v in 4 6; do
+  printf 'IPv%s: ' "$v"
+  curl -s -o /dev/null --max-time 40 -"$v" -A 'Mozilla/5.0 (X11; Linux x86_64) Cobalt/27.lts' -w "$fmt" "$URL" \
+    || echo "failed (curl exit $?)"
+done
+
+echo
+echo "== D-Bus activation problems this boot"
+journalctl --user -b --no-pager -o short-monotonic 2>/dev/null \
+  | grep -Ei 'activat.*(fail|timed out)|Failed to activate|plasma_waitforname' | tail -n 15
+echo "(empty above = none)"

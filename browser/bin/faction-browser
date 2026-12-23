@@ -15,23 +15,24 @@ SHARE="${FACTION_SHARE:-/usr/share/faction}"
 EXT_DIR="${FACTION_BROWSER_EXT:-$SHARE/browser/extension}"
 CHROME_REF="com.google.Chrome"
 
-setting() { # setting KEY DEFAULT
-  python3 - "$1" "$2" <<'PY' 2>/dev/null || printf '%s\n' "$2"
+settings() { # settings KEY DEFAULT [KEY DEFAULT ...]: one value per line, in order.
+  # One python3 start for every key (each start costs ~0.1-0.3 s on the MacBook, on every launch).
+  python3 - "$@" <<'PY' 2>/dev/null || { while [ $# -gt 1 ]; do printf '%s\n' "$2"; shift 2; done; }
 import json, os, sys
-key, default = sys.argv[1], sys.argv[2]
-val = default
+args, data = sys.argv[1:], {}
 for f in ("/etc/faction/settings.json", os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "faction/settings.json")):
     try:
-        val = json.load(open(f)).get(key, val)
-    except (OSError, ValueError):
+        data.update(json.load(open(f)))
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
-print(val)
+for key, default in zip(args[0::2], args[1::2]):
+    print(str(data.get(key, default)).replace("\n", " "))
 PY
 }
 
-engine="$(setting browser.engine auto)"
-scale="${FACTION_BROWSER_SCALE:-$(setting browser.scale 1.5)}"
-hardware_decode="$(setting browser.hardware_decode on)"
+engine=auto scale=1.5 hardware_decode=on
+{ read -r engine; read -r scale; read -r hardware_decode; } < <(settings browser.engine auto browser.scale 1.5 browser.hardware_decode on) || true
+scale="${FACTION_BROWSER_SCALE:-$scale}"
 app_url=""
 args=()
 while [ $# -gt 0 ]; do
@@ -65,7 +66,15 @@ writable_extension() { # prints the directory to pass to --load-extension
   printf '%s\n' "$dest"
 }
 
-have_chrome() { command -v flatpak >/dev/null && timeout 5s flatpak info "$CHROME_REF" >/dev/null 2>&1; }
+# Installed = its deploy directory exists (system or per-user). `flatpak info` costs a few hundred ms.
+flatpak_installed() {
+  local d
+  for d in /var/lib/flatpak "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak"; do
+    [ -e "$d/app/$1/current/active" ] && return 0
+  done
+  return 1
+}
+have_chrome() { command -v flatpak >/dev/null && flatpak_installed "$CHROME_REF"; }
 chromium_bin() {
   for b in chromium-browser chromium; do command -v "$b" >/dev/null && { command -v "$b"; return; }; done
   return 1

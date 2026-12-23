@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+# Read recently used apps' files into the page cache while idle (see src/faction/prewarm.py).
+exec python3 -m faction.prewarm "$@"

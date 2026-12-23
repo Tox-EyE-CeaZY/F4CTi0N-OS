@@ -62,7 +62,8 @@ A 2015 MacBook Pro (i5) used as a TV box over HDMI. Its keyboard and trackpad ar
 
 ## Open issues and next steps
 1. **Siri Remote touchpad:** swipes, edge clicks, and a browser touchpad (pointer) mode are not done. Gen 2/3 aren't decoded.
-2. **YouTube gray screen:** suspect GPU acceleration flags in `faction-youtube`; try flag changes on the MBP.
+2. **YouTube gray screen (~30 s before the page shows):** cause still unknown; PR 51 covers it with a splash. Run `faction-launch-probe` on the MBP: if the network times it prints are fast, the delay is in Chromium (GPU/rendering), so try flag changes in `faction-youtube`; if DNS or IPv6 is slow, fix the network side. The shell logs every launch's start-to-window time (`journalctl -b -g 'launch .*window on screen'`).
+   App launch speed (2026-12-23): launches have their own worker in the shell (`providers._launch_pool`), the gamescope window watch polls every 0.1 s at first, `faction-pkg run` skips the full CLI imports, the browser/YouTube launchers start one python3 instead of several and detect Flatpaks by directory, and `faction-prewarm` (started by the shell 90 s after boot, then every 45 min) reads recent apps' files into the page cache with back-off.
 3. **gamescope crash on key reroute** (seen 2026-12-21): find the cause in the gamescope journal; avoid `gamescope-type`.
 4. **xdg-desktop-portal not starting in TV mode:** `graphical-session.target` isn't reached; start or bind it from the TV session.
 5. **Updater status 60 s timeout:** the status call to `org.faction.Updater` exceeds the D-Bus timeout; make it non-blocking.
