@@ -110,6 +110,8 @@ BUILTINS = [
      "action": {"type": "builtin", "id": "browser"}},
     {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
+    {"id": "faction.paramount", "name": "Paramount+", "icon": "play", "color": "#0064ff",
+     "action": {"type": "builtin", "id": "paramount"}},
     {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#14112b",
      "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.store", "name": "Store", "icon": "store", "color": "#1d3b53",
@@ -2123,6 +2125,8 @@ class Shell(QObject):
             # Dedicated app (browser/youtube): own Chromium instance with a TV identity, so
             # youtube.com/tv serves its TV interface instead of "get the YouTube app".
             "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
+            # Paramount+ needs Widevine: faction-paramount installs Google Chrome on first use.
+            "paramount": [["faction-paramount"]],
             "steam": [["steam", "-gamepadui"]],
             "waydroid": [["waydroid", "show-full-ui"]],
         }.get(bid, [])

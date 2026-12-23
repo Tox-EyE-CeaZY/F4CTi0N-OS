@@ -3,6 +3,8 @@
 # Netflix, Prime Video, Disney+ ...). Chromium stays installed; this only adds Chrome next to it.
 #
 #   faction-browser-chrome-setup            install Chrome + wire up the F4CTi0N OS overlay
+#   faction-browser-chrome-setup --keep-engine  same, but leave the Browser engine setting alone
+#                                               (used by faction-paramount)
 #   faction-browser-chrome-setup --remove   go back to Chromium
 #
 # Called from Settings → Browser → "Use Chrome for streaming services".
@@ -23,6 +25,9 @@ except Exception as e:
     print("could not save setting:", e, file=sys.stderr)
 PY
 }
+
+KEEP_ENGINE=0
+[ "${1:-}" = --keep-engine ] && KEEP_ENGINE=1
 
 if [ "${1:-}" = --remove ]; then
   set_engine chromium
@@ -68,5 +73,9 @@ else
   echo "faction-browser-chrome-setup: no CRX update URL in $SHARE/browser/chrome-update-url;"        "the TV overlay won't load in Chrome until a release publishes one." >&2
 fi
 
-set_engine chrome
-echo "Chrome is set up. F4CTi0N's browser will use it from the next launch."
+if [ "$KEEP_ENGINE" = 1 ]; then
+  echo "Chrome is set up."
+else
+  set_engine chrome
+  echo "Chrome is set up. F4CTi0N's browser will use it from the next launch."
+fi
