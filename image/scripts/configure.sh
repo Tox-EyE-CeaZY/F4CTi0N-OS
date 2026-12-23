@@ -19,7 +19,7 @@ done
 
 systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service \
   faction-power-restore.service faction-system.service faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service \
-  faction-powerkeyd.service
+  faction-powerkeyd.service faction-btguard.service
 systemctl enable mbpfan.service 2>/dev/null || true   # fan control on Macs (if packaged)
 systemctl --global enable faction-downloads.service faction-update-apps.timer
 
@@ -41,6 +41,16 @@ fi
 # case the base image turned it on.
 if [ -f /etc/bluetooth/main.conf ] && grep -qE '^[[:space:]]*Privacy[[:space:]]*=' /etc/bluetooth/main.conf; then
   sed -i -E 's/^[[:space:]]*Privacy[[:space:]]*=.*/Privacy = off/' /etc/bluetooth/main.conf
+fi
+# Remotes reconnect faster: keep page scan fast for classic-BT pads, and power the adapter on
+# by itself whenever it (re)appears (after a reset or bluetoothd restart by faction-btguard).
+if [ -f /etc/bluetooth/main.conf ]; then
+  sed -i -E 's/^[#[:space:]]*FastConnectable[[:space:]]*=.*/FastConnectable = true/' /etc/bluetooth/main.conf
+  sed -i -E 's/^[#[:space:]]*AutoEnable[[:space:]]*=.*/AutoEnable = true/' /etc/bluetooth/main.conf
+  grep -qE '^FastConnectable = true' /etc/bluetooth/main.conf ||
+    sed -i -E '0,/^\[General\]/s//[General]\nFastConnectable = true/' /etc/bluetooth/main.conf
+  grep -qE '^AutoEnable = true' /etc/bluetooth/main.conf ||
+    sed -i -E '0,/^\[Policy\]/s//[Policy]\nAutoEnable = true/' /etc/bluetooth/main.conf
 fi
 
 # Silent boot

@@ -350,3 +350,69 @@ def test_browser_controller_operates_native_pointer(store):
     core.inject_action("back")
     core.inject_action("right")
     assert emitter.keys_pressed()[-1] == "KEY_RIGHT"
+
+
+def test_stuck_button_is_released_when_its_release_never_comes(store):
+    from faction.input.core import STUCK_S
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_DOWN", 1), 0.0)
+    assert em.log[-1] == ("key", "KEY_DOWN", 1)
+    core.poll(STUCK_S - 1)
+    assert em.log[-1] == ("key", "KEY_DOWN", 1)            # still within a plausible hold
+    deadline = core.poll(STUCK_S + 1)
+    assert em.log[-1] == ("key", "KEY_DOWN", 0)            # let go: other remotes work again
+    assert onn.held == {}
+    assert deadline is None or deadline > STUCK_S + 1
+    # a fresh press goes through
+    feed(core, onn, fakes.key("KEY_DOWN", 1), STUCK_S + 2)
+    assert em.log[-1] == ("key", "KEY_DOWN", 1)
+
+
+def test_key_repeats_keep_a_real_hold_alive(store):
+    from faction.input.core import STUCK_S
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_DOWN", 1), 0.0)
+    for t in range(1, 60):                                  # kernel autorepeat while held
+        feed(core, onn, fakes.key("KEY_DOWN", 2), float(t))
+        core.poll(float(t))
+    assert em.log.count(("key", "KEY_DOWN", 0)) == 0
+    feed(core, onn, fakes.key("KEY_DOWN", 0), 60.0)
+    assert em.log[-1] == ("key", "KEY_DOWN", 0)
+    assert onn.held == {}
+
+
+def test_stuck_deadline_wakes_the_timer_loop(store):
+    from faction.input.core import STUCK_S
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    feed(core, onn, fakes.key("KEY_DOWN", 1), 5.0)
+    assert core.poll(6.0) == 5.0 + STUCK_S                  # inputd sleeps until then, not forever
+
+
+def test_uinput_press_of_an_already_held_key_is_not_lost():
+    from faction.input.emitter import UInputEmitter
+    from evdev import ecodes
+
+    class FakeUI:
+        def __init__(self):
+            self.out = []
+
+        def write(self, t, c, v):
+            self.out.append((c, v))
+
+        def syn(self):
+            pass
+
+    e = UInputEmitter.__new__(UInputEmitter)
+    e.ec, e.ui, e._down = ecodes, FakeUI(), {}
+    k = ecodes.KEY_DOWN
+    e.key("KEY_DOWN", 1)
+    e.key("KEY_DOWN", 1)            # second remote, or the same one after a lost release
+    assert e.ui.out == [(k, 1), (k, 0), (k, 1)]
+    e.key("KEY_DOWN", 0)
+    assert e._down == {}
+    e.key("KEY_UP", 1)
+    assert e.release_stale(1e12) == ["KEY_UP"]
+    assert e.ui.out[-1] == (ecodes.KEY_UP, 0) and e._down == {}
