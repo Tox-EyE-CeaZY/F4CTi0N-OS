@@ -9,6 +9,7 @@
 # shared --user-data-dir. Settings (~/.config/faction/settings.json):
 #   browser.engine  auto|chromium|chrome   (auto = Chrome Flatpak if it's installed, else Chromium)
 #   browser.scale   number                  (device scale factor; default 1.5 for 10-foot reading)
+#   browser.hardware_decode on|off          (env FACTION_BROWSER_HW_DECODE overrides it for one run)
 set -euo pipefail
 
 SHARE="${FACTION_SHARE:-/usr/share/faction}"
@@ -31,7 +32,7 @@ PY
 
 engine="$(setting browser.engine auto)"
 scale="${FACTION_BROWSER_SCALE:-$(setting browser.scale 1.5)}"
-hardware_decode="$(setting browser.hardware_decode on)"
+hardware_decode="${FACTION_BROWSER_HW_DECODE:-$(setting browser.hardware_decode on)}"
 app_url=""
 args=()
 while [ $# -gt 0 ]; do

@@ -338,6 +338,12 @@ FocusScope {
                 checked: Settings.values["browser.hardware_decode"] !== "off"
                 onClicked: Settings.set("browser.hardware_decode", checked ? "off" : "on")
             }
+            SettingRow {
+                label: "Paramount+ hardware decoding"; toggle: true
+                detail: "Off by default. Protected video plays more reliably with software decoding."
+                checked: Settings.values["paramount.hardware_decode"] === "on"
+                onClicked: Settings.set("paramount.hardware_decode", checked ? "off" : "on")
+            }
             Note { text: "Close the browser and reopen it after changing a setting. Press Menu to control the native pointer with arrows and OK. Press Back to return to page navigation. In pointer mode, Search toggles the toolbar." }
         }
     }

@@ -14,6 +14,7 @@ Nothing about Chromium is cut down: tabs, downloads, sign-ins and extensions all
 | `extension/newtab/` | TV new-tab page: clock, search, "Watch" tiles, frequently visited |
 | `native-host/faction-browser-host` | Native messaging host `org.faction.browser` → D-Bus `org.faction.Packages` / `org.faction.Shell` |
 | `bin/faction-browser` | Launcher (`faction-browser [URL]`, `faction-browser --app URL` for web apps). Starts in fullscreen with access to the native toolbar |
+| `bin/faction-paramount` | Paramount+ app: installs Chrome on first use, opens the service full screen |
 | `bin/faction-browser-chrome-setup` | Optional Google Chrome Flatpak for Widevine DRM sites |
 | `policies/faction.json` | Chromium managed policy (no download prompt, Downloads folder, autoplay) |
 | `install.sh` | Puts all of the above into an image root |
@@ -88,6 +89,11 @@ and incognito would switch the overlay off. `FACTION_BROWSER_INCOGNITO=1` forces
 
 ## Streaming and TV browser controls
 
+- **Paramount+** has its own tile (`bin/faction-paramount`). Its first launch runs
+  `faction-browser-chrome-setup --keep-engine` (official Chrome from Flathub, which brings
+  Google's Widevine CDM; Widevine is never shipped in the image), then opens
+  paramountplus.com with `faction-browser --engine chrome --app`. Hardware decoding is off
+  for it by default (`paramount.hardware_decode` = `on` turns it back on).
 - For protected video, install **Google Chrome** from the Faction Store, select it in
   **Settings → Apps → Browser**, then close and reopen Browser. Check `chrome://components`
   for Widevine Content Decryption Module and `chrome://media-internals` for the failed

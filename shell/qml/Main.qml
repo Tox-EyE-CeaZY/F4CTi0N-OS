@@ -321,6 +321,7 @@ Window {
             else if (p === "quick") quick.show()
             else if (p === "livetv") liveGuide.show()
             else if (p === "store") storePage.show()
+            else if (p === "installing") { Apps.devDemoInstalls(); content.item.goTab("apps", true) }
             else if (p === "quickplaying") { Player.playItem({title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243})
                                              Qt.callLater(function () { nowPlaying.hide(); quick.show() }) }
             else if (p === "switcher") Modes.open()
