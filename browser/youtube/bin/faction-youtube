@@ -19,6 +19,7 @@ set -euo pipefail
 
 SHARE="${FACTION_SHARE:-/usr/share/faction}"
 EXT_DIR="${FACTION_YOUTUBE_EXT:-$SHARE/youtube/extension}"
+LONGPRESS_DIR="${FACTION_YOUTUBE_LONGPRESS:-$SHARE/youtube/longpress}"
 VT_REF="rocks.shy.VacuumTube"
 
 settings() { # settings KEY DEFAULT [KEY DEFAULT ...]: one value per line, in order.
@@ -93,9 +94,9 @@ chromium_bin() {
 }
 
 url="${1:-https://www.youtube.com/tv}"
-s_engine=auto s_ua="" s_gpu=on s_ext=off
-{ read -r s_engine; read -r s_ua; read -r s_gpu; read -r s_ext; } < <(settings youtube.engine auto \
-  youtube.user_agent "" youtube.gpu on youtube.extension off) || true
+s_engine=auto s_ua="" s_gpu=on s_ext=off s_longpress=off
+{ read -r s_engine; read -r s_ua; read -r s_gpu; read -r s_ext; read -r s_longpress; } < <(settings youtube.engine auto \
+  youtube.user_agent "" youtube.gpu on youtube.extension off youtube.longpress off) || true
 engine="${FACTION_YOUTUBE_ENGINE:-$s_engine}"
 if [ "$engine" = auto ]; then
   if have_vacuumtube; then engine=vacuumtube; else engine=builtin; fi
@@ -154,5 +155,14 @@ bin="$(chromium_bin)" || { echo "faction-youtube: Chromium is not installed" >&2
 ext_flags=()
 if [ "${FACTION_YOUTUBE_EXTENSION:-$s_ext}" = on ]; then
   ext_flags=(--load-extension="$(writable_extension "$EXT_DIR")")
+fi
+# Long-press shim (holding OK opens YouTube's options menu): its own tiny extension, no network
+# rules, so it doesn't share the full extension's gray-screen suspicion. youtube.longpress = on enables it (off by default until verified on the MBP).
+if [ "$s_longpress" = on ] && [ -d "$LONGPRESS_DIR" ]; then
+  if [ "${#ext_flags[@]}" -gt 0 ]; then
+    ext_flags=("${ext_flags[0]},$LONGPRESS_DIR")
+  else
+    ext_flags=(--load-extension="$LONGPRESS_DIR")
+  fi
 fi
 exec "$bin" "${ext_flags[@]}" "${flags[@]}"

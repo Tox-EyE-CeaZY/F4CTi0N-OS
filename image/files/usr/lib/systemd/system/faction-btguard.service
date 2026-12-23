@@ -1,0 +1,16 @@
+[Unit]
+Description=F4CTi0N Bluetooth watchdog (keeps the controller on so remotes can reconnect)
+Documentation=file:///usr/share/doc/faction/HANDOFF.md
+After=dbus.service bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+# Root: rfkill, systemctl restart bluetooth, and re-plugging the controller on USB.
+ExecStart=/usr/bin/faction-btguard
+Restart=always
+RestartSec=5
+Nice=5
+MemoryHigh=48M
+
+[Install]
+WantedBy=multi-user.target

@@ -117,6 +117,8 @@ class BlueZ:
         self.on_device: Callable[[str, dict], None] = lambda p, d: None
         self.on_removed: Callable[[str], None] = lambda p: None
         self.on_adapter: Callable[[bool], None] = lambda ok: None
+        self.on_powered: Callable[[bool], None] = lambda on: None
+        self.powered = False
         self._agent: Agent | None = None
 
     # -- low level ---------------------------------------------------------
@@ -162,6 +164,7 @@ class BlueZ:
         adapters = sorted(p for p, i in objs.items() if ADAPTER in i)
         powered = [p for p in adapters if objs[p][ADAPTER].get("Powered")]
         self.adapter = (powered or adapters or [None])[0]
+        self.powered = bool(powered)
         for path, ifaces in objs.items():
             if DEVICE in ifaces:
                 self.devices[path] = ifaces[DEVICE]
@@ -272,7 +275,13 @@ class BlueZ:
                     asyncio.ensure_future(self.refresh())
             elif msg.interface == PROPS and msg.member == "PropertiesChanged":
                 iface, changed, invalidated = msg.body
-                if iface == DEVICE:
+                if iface == ADAPTER and msg.path == self.adapter:
+                    changed = unwrap(changed)
+                    if "Powered" in changed:
+                        self.powered = bool(changed["Powered"])
+                        log.info("adapter %s powered %s", msg.path, "on" if self.powered else "off")
+                        self.on_powered(self.powered)
+                elif iface == DEVICE:
                     d = self.devices.setdefault(msg.path, {})
                     d.update(unwrap(changed))
                     for k in invalidated:

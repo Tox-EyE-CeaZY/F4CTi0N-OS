@@ -4,10 +4,12 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: Holding OK on YouTube now opens the video options menu (the TV UI never saw the key being held). Off by default for now (setting youtube.longpress = on).
+- fixed: A remote button that got stuck (its release was lost) no longer blocks that button for every other remote; it is let go automatically.
 - improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
-- improved: Apps open faster. Opening an app no longer waits behind background downloads (cover art, Jellyfin, the TV guide), its window shows as soon as it appears, and the browser and YouTube launchers start quicker.
-- new: While the TV is idle, the apps you used most recently are preloaded into spare memory so they open from RAM. It stops on its own when memory runs low or a game is running. Turn it off with the setting prewarm.enabled = false.
 - improved: YouTube shows a splash screen while it loads instead of a blank gray window.
+- fixed: Bluetooth now repairs itself. If it gets switched off, blocked, or the Bluetooth chip stops answering, Faction turns it back on, restarts Bluetooth, and re-plugs the chip if needed, so your remote can reconnect.
+- fixed: A paired remote that fell asleep no longer brings up "Looking for remotes" over what you are watching. Press any button and it reconnects. Remotes that connect are also picked up more reliably.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
 - improved: The App Store uses four centered app cards per row, with centered tabs and search.
