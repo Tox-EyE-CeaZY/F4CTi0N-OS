@@ -22,8 +22,12 @@ FocusScope {
     function show() { if (!open) Nav.push(ov); else Nav.raise(ov) }
     function hide() { if (open) { Nav.pop(ov); closed() } }
 
+    // Bleeds past the 1080p stage on every side: the stage is scaled to fit the output, so on a screen
+    // that isn't exactly 16:9 (or rounds, e.g. 1366x768) it stops short and the app underneath
+    // (an overlay window is transparent) showed through as a strip at the bottom.
     Rectangle {
         anchors.fill: parent
+        anchors.margins: -1200
         visible: ov.dim
         color: Qt.rgba(0.01, 0.02, 0.05, ov.dimOpacity)
     }
