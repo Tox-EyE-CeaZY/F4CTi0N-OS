@@ -6,6 +6,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 ## Unreleased
 - fixed: Double-pressing Home opens Open apps from any screen and inside apps, not only from the main Home screen.
 - improved: Open apps is a big centered card carousel showing each app's last screen. Up closes the app on the card.
+- improved: YouTube shows a splash screen while it loads instead of a blank gray window.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
 - improved: The App Store uses four centered app cards per row, with centered tabs and search.
