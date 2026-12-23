@@ -110,6 +110,8 @@ BUILTINS = [
      "action": {"type": "builtin", "id": "browser"}},
     {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
      "action": {"type": "builtin", "id": "youtube"}},
+    {"id": "faction.paramount", "name": "Paramount+", "icon": "play", "color": "#0064ff",
+     "action": {"type": "builtin", "id": "paramount"}},
     {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#14112b",
      "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.store", "name": "Store", "icon": "store", "color": "#1d3b53",
@@ -1707,6 +1709,7 @@ class Shell(QObject):
         self._overlay_wid = 0                    # X id of the window drawn over running apps
         self._overlay_shown = False
         self._home_at = -1e9
+        self._home_seq = 0                       # every Home press; a reply for an older one is stale
         self._recents: list = []
         self._recents_shown = False
         self._launches = Launches()
@@ -1829,7 +1832,7 @@ class Shell(QObject):
     recentsChanged = Signal()
     recentsRequested = Signal()              # double-tap Home: show what's open
     recentsClose = Signal()                  # Home while recents is showing
-    HOME_DOUBLE_S = 0.5
+    HOME_DOUBLE_S = 0.6
     gameOverlay = Signal("QVariantList", bool)   # Guide while a game runs -> [{id,label}], over the app?
     appOverlayChanged = Signal()
     appOverlayClose = Signal()                   # Home while a menu is open over the app
@@ -1851,9 +1854,11 @@ class Shell(QObject):
                 self._show_volume()
                 return
         if member == "Action" and args[0] == "home" and not self._greeter:
-            now = time.monotonic()
-            double = now - self._home_at < self.HOME_DOUBLE_S
+            # inputd's press time as the bus thread saw it (see Bus._on_message); mocks send none
+            now = args[2] if len(args) > 2 and isinstance(args[2], float) else time.monotonic()
+            double = 0 <= now - self._home_at < self.HOME_DOUBLE_S
             self._home_at = -1e9 if double else now
+            self._home_seq += 1
             if double:                          # Apple TV style: double-tap Home = recents
                 self.openRecents()
             elif self._recents_shown:
@@ -1861,7 +1866,9 @@ class Shell(QObject):
             elif self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
             else:
-                self.providers.game_overlay(self._guide, over_ok=self.appOverlayReady)
+                seq = self._home_seq
+                self.providers.game_overlay(lambda acts, over: self._guide(acts, over, seq),
+                                            over_ok=self.appOverlayReady)
         if member == "Button":
             self.button.emit(args[0], args[1])
         elif member == "Action":
@@ -2128,6 +2135,8 @@ class Shell(QObject):
             # Dedicated app (browser/youtube): own Chromium instance with a TV identity, so
             # youtube.com/tv serves its TV interface instead of "get the YouTube app".
             "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
+            # Paramount+ needs Widevine: faction-paramount installs Google Chrome on first use.
+            "paramount": [["faction-paramount"]],
             "steam": [["steam", "-gamepadui"]],
             "waydroid": [["waydroid", "show-full-ui"]],
         }.get(bid, [])
@@ -2348,7 +2357,11 @@ class Shell(QObject):
         self._recents = [r for r in self._recents if r.get("id") != app_id]
         self.recentsChanged.emit()
 
-    def _guide(self, acts, over_app):
+    def _guide(self, acts, over_app, seq=None):
+        # The first tap of a double-tap asks for the game menu on a worker thread; if that answer
+        # lands after the second tap it would pop the menu over the recents switcher. Drop it.
+        if seq is not None and seq != self._home_seq:
+            return
         if acts:
             self.gameOverlay.emit(acts, bool(over_app))
 
