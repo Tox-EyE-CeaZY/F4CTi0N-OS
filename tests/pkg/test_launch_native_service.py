@@ -82,6 +82,12 @@ def test_service_introspection():
     del xml
 
 
+def test_android_apps_open_through_waydroid_launch(env, runner):
+    runner.tools.add(launch.WAYDROID_LAUNCH)
+    cmd = launch.command_for({"id": "a", "type": "android", "entry": "com.x", "android_package": "com.x"})[0]
+    assert cmd == [launch.WAYDROID_LAUNCH, "app", "launch", "com.x"]
+
+
 def test_service_lists_running_installs_for_the_shell(env, runner):
     """Jobs() lets the shell show (and re-find after a restart) installs in progress."""
     import asyncio

@@ -1,0 +1,13 @@
+[Unit]
+Description=F4CTi0N: Android apps (Waydroid images and container)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# First start downloads about 1 GB of Android images.
+TimeoutStartSec=45min
+ExecStart=/usr/libexec/faction/waydroid-setup
+# Zero background cost: the container only runs while Android is open (waydroid-launch stops us).
+ExecStop=-/usr/bin/systemctl stop waydroid-container.service

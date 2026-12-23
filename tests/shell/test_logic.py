@@ -941,6 +941,16 @@ def test_app_settings_navigation(qapp, tmp_path):
         view.close()
 
 
+def test_android_setup_state_and_failure_text(tmp_path):
+    from faction_shell.backend import android_failure, android_initialized
+    cfg = tmp_path / "waydroid.cfg"
+    assert not android_initialized(cfg)
+    cfg.write_text("[waydroid]\n")
+    assert android_initialized(cfg)
+    assert "allowed" in android_failure("Failed to start: Access denied")
+    assert "network" in android_failure("Job failed")
+
+
 def test_desktop_choice_asked_first_then_remembered(qapp, tmp_path):
     sh = make_shell(tmp_path)
     switched, pickers = [], []

@@ -11,6 +11,7 @@ from . import registry, storage, system
 REMOTE_API = "ws://127.0.0.1:7381/api"
 BROWSER_CANDIDATES = ("chromium-browser", "chromium", "google-chrome-stable", "google-chrome")
 BROWSER_EXTENSION = Path(os.environ.get("FACTION_BROWSER_EXT", str(paths.SYSTEM_SHARE / "browser/extension")))
+WAYDROID_LAUNCH = os.environ.get("FACTION_WAYDROID_LAUNCH", "/usr/libexec/faction/waydroid-launch")
 
 
 class LaunchError(RuntimeError):
@@ -74,7 +75,12 @@ def command_for(e: dict) -> tuple[list[str], str | None]:
     if t == "flatpak":
         return ["flatpak", "run", e.get("flatpak_ref") or e["entry"]], None
     if t == "android":
-        return ["waydroid", "app", "launch", e.get("android_package") or e["entry"]], None
+        # waydroid-launch sets up/starts the container and gives Waydroid a Wayland display (cage)
+        # under the TV session's gamescope; bare `waydroid app launch` had neither and quit.
+        pkg = e.get("android_package") or e["entry"]
+        if system.runner.which(WAYDROID_LAUNCH):
+            return [WAYDROID_LAUNCH, "app", "launch", pkg], None
+        return ["waydroid", "app", "launch", pkg], None
     raise LaunchError(f"unknown app type {t}")
 
 
