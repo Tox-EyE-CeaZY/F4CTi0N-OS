@@ -19,7 +19,7 @@ Overlay {
     }
 
     // ---- backdrop: the art, blurred and darkened ----
-    Rectangle { anchors.fill: parent; color: "#05070f" }
+    Rectangle { anchors.fill: parent; anchors.margins: -1200; color: "#05070f" }   // bleeds past the scaled stage
     Image {
         id: bgArt
         anchors.fill: parent

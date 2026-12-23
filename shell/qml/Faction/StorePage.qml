@@ -46,7 +46,7 @@ Overlay {
         } else Store.install(app)
     }
 
-    Rectangle { anchors.fill: parent; color: "#070915" }
+    Rectangle { anchors.fill: parent; anchors.margins: -1200; color: "#070915" }   // bleeds past the scaled stage
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
