@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import string
+import time
 
 from faction.common.actions import ACTION_TO_KEY
 
@@ -49,9 +50,16 @@ def all_keys() -> set[str]:
     return keys
 
 
+# A key written down for this long with nothing releasing it is stuck, not held (a real hold
+# on a TV remote lasts seconds); UInputEmitter lets go of it.
+STUCK_KEY_S = 30.0
+
+
 class Emitter:
     """Interface; RecordingEmitter for tests, UInputEmitter for real."""
     def key(self, keyname: str, value: int) -> None: ...
+    def release_stale(self, now: float, max_s: float = STUCK_KEY_S) -> list[str]:
+        return []
     def rel(self, dx: int, dy: int, wheel: int = 0, hwheel: int = 0) -> None: ...
     def close(self) -> None: ...
 
@@ -116,14 +124,37 @@ class UInputEmitter(Emitter):
                              vendor=VENDOR, product=PRODUCT, version=1)
         except (TypeError, ValueError, OSError):      # python-evdev without enable_type
             self.ui = UInput(caps, name=DEVICE_NAME, vendor=VENDOR, product=PRODUCT, version=1)
+        self._down: dict[int, float] = {}                # key code -> when it went down
         log.info("uinput %r at %s", DEVICE_NAME, getattr(self.ui, "devnode", "?"))
 
     def key(self, keyname, value):
         code = getattr(self.ec, keyname, None)
         if code is None:
             return
+        if value == 1 and code in self._down:
+            # Down already: its release never came (a remote dropped off, or two remotes share this
+            # key). The kernel ignores a second press of a held key, so every later press of it would
+            # do nothing. Let go first so this one counts.
+            self.ui.write(self.ec.EV_KEY, code, 0)
+            self.ui.syn()
+        if value == 1:
+            self._down[code] = time.monotonic()
+        elif value == 0:
+            self._down.pop(code, None)
         self.ui.write(self.ec.EV_KEY, code, value)
         self.ui.syn()
+
+    def release_stale(self, now, max_s=STUCK_KEY_S):
+        """Let go of keys held longer than max_s. Returns their names (for the log)."""
+        stale = [c for c, t in self._down.items() if now - t > max_s]
+        names = []
+        for code in stale:
+            del self._down[code]
+            self.ui.write(self.ec.EV_KEY, code, 0)
+            names.append(self.ec.keys.get(code, str(code)) if hasattr(self.ec, "keys") else str(code))
+        if stale:
+            self.ui.syn()
+        return names
 
     def rel(self, dx, dy, wheel=0, hwheel=0):
         ec = self.ec
