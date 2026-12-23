@@ -19,7 +19,7 @@ set -euo pipefail
 
 SHARE="${FACTION_SHARE:-/usr/share/faction}"
 EXT_DIR="${FACTION_YOUTUBE_EXT:-$SHARE/youtube/extension}"
-LONGPRESS_DIR="${FACTION_YOUTUBE_LONGPRESS:-$SHARE/youtube/longpress}"
+LONGPRESS_JS="${FACTION_YOUTUBE_LONGPRESS:-$SHARE/youtube/longpress.js}"
 VT_REF="rocks.shy.VacuumTube"
 
 setting() { # setting KEY DEFAULT
@@ -133,19 +133,13 @@ ext_flags=()
 if [ "${FACTION_YOUTUBE_EXTENSION:-$(setting youtube.extension off)}" = on ]; then
   ext_flags=(--load-extension="$(writable_extension "$EXT_DIR")")
 fi
-# Long-press shim (holding OK opens YouTube's options menu): its own tiny extension, no network
-# rules, so it doesn't share the full extension's gray-screen suspicion. youtube.longpress = on enables it (off by default until verified on the MBP).
-if [ "$(setting youtube.longpress off)" = on ] && [ -d "$LONGPRESS_DIR" ]; then
-  if [ "${#ext_flags[@]}" -gt 0 ]; then
-    ext_flags=("${ext_flags[0]},$LONGPRESS_DIR")
-  else
-    ext_flags=(--load-extension="$LONGPRESS_DIR")
-  fi
-fi
 # Picture-in-picture on Home (setting youtube.pip, on by default): the shell reads the video's frames
 # and pauses/plays it over Chromium's DevTools pipe, relayed to a socket only this user can open.
 relay="$(command -v faction-devtools-relay || true)"
-if [ -n "$relay" ] && [ "${FACTION_YOUTUBE_PIP:-$(setting youtube.pip on)}" != off ]; then
+# Holding OK opens YouTube's options menu: the relay injects longpress.js into the page (no extension).
+# If the relay is missing, it simply isn't injected. youtube.longpress = off disables it.
+if [ "$(setting youtube.longpress on)" = on ] && [ -r "$LONGPRESS_JS" ]; then export FACTION_DEVTOOLS_INJECT="$LONGPRESS_JS"; fi
+if [ -n "$relay" ] && { [ -n "${FACTION_DEVTOOLS_INJECT:-}" ] || [ "${FACTION_YOUTUBE_PIP:-$(setting youtube.pip on)}" != off ]; }; then
   exec "$relay" "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/youtube-devtools.sock" -- \
     "$bin" "${ext_flags[@]}" "${flags[@]}"
 fi
