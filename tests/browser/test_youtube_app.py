@@ -239,3 +239,79 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 """)
     r = subprocess.run(["node", str(harness), str(LONGPRESS / "longpress.js")], capture_output=True, text=True)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr
+
+
+# ---------------------------------------------------------------- picture-in-picture relay
+
+RELAY = APP / "bin/faction-devtools-relay"
+
+
+def test_launcher_runs_chromium_under_the_relay(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    relay = bindir / "faction-devtools-relay"
+    relay.write_text('#!/bin/sh\nprintf "relay\\n"; printf "%s\\n" "$@"\n')
+    relay.chmod(0o755)
+    args = run_launcher(tmp_path)
+    assert args[0] == "relay" and args[1] == f"{tmp_path}/faction/youtube-devtools.sock" and args[2] == "--"
+    assert args[3].endswith("chromium-browser") and "--app=https://www.youtube.com/tv" in args
+    plain = run_launcher(tmp_path, {"FACTION_YOUTUBE_PIP": "off"})
+    assert plain[0] != "relay"
+
+
+def test_relay_pipes_devtools_to_a_private_socket(tmp_path):
+    import os
+    import socket
+    import sys
+    import time
+    # a "browser" that answers each NUL-ended message on fd 3 with {"echo": ...} on fd 4
+    fake = tmp_path / "fake-chrome"
+    fake.write_text(f"""#!{sys.executable}
+import json, os, sys
+assert "--remote-debugging-pipe" in sys.argv
+buf = b""
+while True:
+    d = os.read(3, 65536)
+    if not d:
+        break
+    buf += d
+    while b"\\0" in buf:
+        m, buf = buf.split(b"\\0", 1)
+        msg = json.loads(m)
+        if msg.get("method") == "quit":
+            sys.exit(3)
+        os.write(4, json.dumps({{"echo": msg["id"]}}).encode()[:5])   # split across writes
+        os.write(4, json.dumps({{"echo": msg["id"]}}).encode()[5:] + b"\\0")
+""")
+    fake.chmod(0o755)
+    sock = tmp_path / "run/faction/dt.sock"
+    proc = subprocess.Popen([sys.executable, str(RELAY), str(sock), "--", str(fake)])
+    try:
+        for _ in range(100):
+            if sock.exists():
+                break
+            time.sleep(0.05)
+        assert sock.exists() and (os.stat(sock).st_mode & 0o777) == 0o600
+        c = socket.socket(socket.AF_UNIX)
+        c.connect(str(sock))
+        c.settimeout(5)
+        c.sendall(b'{"id": 1, "method": "a"}\0{"id": 2, "method": "b"}\0')
+        buf = b""
+        while buf.count(b"\0") < 2:
+            buf += c.recv(4096)
+        assert [json.loads(m) for m in buf.split(b"\0") if m] == [{"echo": 1}, {"echo": 2}]
+        c2 = socket.socket(socket.AF_UNIX)       # a new client replaces the old one
+        c2.connect(str(sock))
+        c2.settimeout(5)
+        time.sleep(0.2)
+        c2.sendall(b'{"id": 3, "method": "c"}\0')
+        buf = b""
+        while b"\0" not in buf:
+            buf += c2.recv(4096)
+        assert json.loads(buf.split(b"\0")[0]) == {"echo": 3}
+        c2.sendall(b'{"id": 4, "method": "quit"}\0')
+        assert proc.wait(10) == 3                # the browser's exit status
+        assert not sock.exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()

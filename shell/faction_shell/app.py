@@ -80,6 +80,8 @@ def main(argv=None) -> int:
 
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(QML_DIR))
+    from .pip import PipImages
+    engine.addImageProvider("pip", PipImages(shell.pip))
     ctx = engine.rootContext()
     for name, obj in {
         "Shell": shell, "Apps": shell.apps, "Media": shell.media, "Devices": shell.devices,
@@ -87,6 +89,7 @@ def main(argv=None) -> int:
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
         "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_, "Clock": shell.clock,
         "Jellyfin": shell.jellyfin, "Sfx": sfx, "Player": shell.player, "Volume": shell.volume, "LiveTV": shell.livetv, "Store": shell.store,
+        "Pip": shell.pip,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
@@ -107,6 +110,8 @@ def main(argv=None) -> int:
     if not args.screenshot:
         QTimer.singleShot(1500, sfx.preload)
 
+    if args.page == "pip":
+        shell.pip.demo(os.environ.get("FACTION_PIP_DEMO", ""))
     # Fill data after the first frame so the boot handoff frame is never delayed.
     QTimer.singleShot(0, shell.start)
     from PySide6.QtQuick import QQuickWindow
@@ -153,5 +158,6 @@ def main(argv=None) -> int:
         QTimer.singleShot(args.screenshot_delay, lambda: window.setProperty("screenshotPath", args.screenshot))
         QTimer.singleShot(args.screenshot_delay + 8000, app.quit)
 
+    app.aboutToQuit.connect(shell.pip.stop)            # stop the screencast in the YouTube app
     app.aboutToQuit.connect(shell.player.shutdown)     # music stops with the shell (profile switch)
     return app.exec()

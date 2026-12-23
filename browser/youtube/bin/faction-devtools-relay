@@ -1,0 +1,153 @@
+#!/usr/bin/python3
+"""faction-devtools-relay SOCKET -- CHROMIUM [ARGS...]
+
+Runs Chromium with --remote-debugging-pipe and relays that pipe to a Unix socket, so the TV shell
+can talk to the YouTube app (picture-in-picture on Home: it reads the video's frames and pauses or
+plays it). Nothing listens on the network: a debugging *port* would let any local user drive the
+signed-in YouTube profile, while the socket lives in the user's own runtime dir with mode 0600.
+
+The pipe protocol is Chromium's: JSON messages ended by NUL, Chromium reads fd 3 and writes fd 4.
+One client at a time (a new connection replaces the old one); Chromium's output is forwarded in
+whole messages only, so a client never starts mid-message. Exits with Chromium's exit status.
+"""
+from __future__ import annotations
+
+import fcntl
+import os
+import selectors
+import signal
+import socket
+import subprocess
+import sys
+
+
+def _high(fd: int) -> int:
+    new = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 10)
+    os.close(fd)
+    return new
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 4 or argv[2] != "--":
+        print(__doc__.strip().splitlines()[0], file=sys.stderr)
+        return 2
+    path, cmd = argv[1], argv[3:]
+
+    # Keep the pipe's own fds clear of 3 and 4, or the dup2 calls below would clobber them.
+    to_chrome_r, to_chrome_w, from_chrome_r, from_chrome_w = (_high(fd) for fd in (*os.pipe(), *os.pipe()))
+
+    def child_fds():
+        os.dup2(to_chrome_r, 3)
+        os.dup2(from_chrome_w, 4)
+
+    try:
+        proc = subprocess.Popen(cmd + ["--remote-debugging-pipe"], preexec_fn=child_fds, close_fds=False)
+    except OSError as e:
+        print(f"faction-devtools-relay: {e}", file=sys.stderr)
+        return 127
+    os.close(to_chrome_r)
+    os.close(from_chrome_w)
+
+    def forward(sig, _frame):
+        try:
+            proc.send_signal(sig)
+        except OSError:
+            pass
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, forward)
+
+    server = None
+    try:
+        os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        old = os.umask(0o177)
+        try:
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+        finally:
+            os.umask(old)
+        server.listen(2)
+        server.setblocking(False)
+    except OSError as e:   # no socket: Chromium still runs, just without picture-in-picture
+        print(f"faction-devtools-relay: can't listen on {path}: {e}", file=sys.stderr)
+        server = None
+
+    sel = selectors.DefaultSelector()
+    sel.register(from_chrome_r, selectors.EVENT_READ, "chrome")
+    if server is not None:
+        sel.register(server, selectors.EVENT_READ, "accept")
+    client: socket.socket | None = None
+    pending = b""          # Chromium output not yet ended by NUL
+
+    def drop_client():
+        nonlocal client
+        if client is not None:
+            try:
+                sel.unregister(client)
+            except (KeyError, ValueError):
+                pass
+            client.close()
+            client = None
+
+    try:
+        while True:
+            for key, _ev in sel.select(timeout=1.0):
+                what = key.data
+                if what == "accept":
+                    try:
+                        conn, _ = server.accept()
+                    except OSError:
+                        continue
+                    drop_client()
+                    conn.setblocking(True)
+                    client = conn
+                    sel.register(client, selectors.EVENT_READ, "client")
+                elif what == "client":
+                    try:
+                        data = client.recv(65536)
+                    except OSError:
+                        data = b""
+                    if not data:
+                        drop_client()
+                        continue
+                    try:
+                        os.write(to_chrome_w, data)
+                    except OSError:      # Chromium is gone; the wait below ends the loop
+                        drop_client()
+                elif what == "chrome":
+                    try:
+                        data = os.read(from_chrome_r, 1 << 20)
+                    except OSError:
+                        data = b""
+                    if not data:
+                        sel.unregister(from_chrome_r)
+                        continue
+                    pending += data
+                    end = pending.rfind(b"\0")
+                    if end < 0:
+                        continue
+                    whole, pending = pending[:end + 1], pending[end + 1:]
+                    if client is not None:
+                        try:
+                            client.sendall(whole)
+                        except OSError:
+                            drop_client()
+            if proc.poll() is not None:
+                break
+    finally:
+        drop_client()
+        if server is not None:
+            server.close()
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    rc = proc.wait()
+    return rc if rc >= 0 else 128 - rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

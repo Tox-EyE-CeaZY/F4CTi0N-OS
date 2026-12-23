@@ -142,4 +142,11 @@ if [ "$(setting youtube.longpress off)" = on ] && [ -d "$LONGPRESS_DIR" ]; then
     ext_flags=(--load-extension="$LONGPRESS_DIR")
   fi
 fi
+# Picture-in-picture on Home (setting youtube.pip, on by default): the shell reads the video's frames
+# and pauses/plays it over Chromium's DevTools pipe, relayed to a socket only this user can open.
+relay="$(command -v faction-devtools-relay || true)"
+if [ -n "$relay" ] && [ "${FACTION_YOUTUBE_PIP:-$(setting youtube.pip on)}" != off ]; then
+  exec "$relay" "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/youtube-devtools.sock" -- \
+    "$bin" "${ext_flags[@]}" "${flags[@]}"
+fi
 exec "$bin" "${ext_flags[@]}" "${flags[@]}"
