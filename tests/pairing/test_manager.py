@@ -191,3 +191,74 @@ def test_bridged_remote_counts_as_input():
         await asyncio.sleep(0)
         assert mgr.state == m.IDLE
     run(go())
+
+
+def _bond(bt, n="R", name="onn Remote", connected=False):
+    path = f"/org/bluez/hci0/dev_{n}"
+    bt.devices[path] = {"Address": n * 2, "Name": name, "Paired": True, "Bonded": True,
+                        "Trusted": True, "Connected": connected}
+    return path
+
+
+def test_sleeping_paired_remote_does_not_nag_later():
+    # BLE remotes drop the link when idle and reconnect on a key press: no "looking for remotes"
+    # overlay (and no discovery) over whatever is playing.
+    async def go():
+        bt, clk, mgr, ev = setup()
+        mgr.bt_ok = True
+        _bond(bt)
+        mgr.update_inputs(1)
+        for _ in range(60):
+            clk.t += 2
+            mgr.update_inputs(0)
+        await asyncio.sleep(0)
+        assert mgr.state == m.IDLE and not bt.discovering
+    run(go())
+
+
+def test_paired_remote_gets_longer_grace_at_boot():
+    async def go():
+        bt, clk, mgr, ev = setup()
+        mgr.bt_ok = True
+        _bond(bt)
+        mgr.update_inputs(0)
+        clk.t += m.NO_INPUT_GRACE_S + 1
+        mgr.update_inputs(0)
+        await asyncio.sleep(0)
+        assert mgr.state == m.IDLE
+        clk.t += m.BONDED_BOOT_GRACE_S
+        mgr.update_inputs(0)
+        await asyncio.sleep(0)
+        assert mgr.state == m.SEEKING and mgr.reason == "boot"
+    run(go())
+
+
+def test_connected_remote_counts_before_its_input_node_appears():
+    async def go():
+        bt, clk, mgr, ev = setup()
+        await mgr.start_seeking("boot")
+        _bond(bt, connected=True)
+        mgr.update_inputs(0)
+        await asyncio.sleep(0)
+        assert mgr.state == m.IDLE
+    run(go())
+
+
+def test_paired_headphones_are_not_a_remote():
+    async def go():
+        bt, clk, mgr, ev = setup()
+        mgr.bt_ok = True
+        _bond(bt, "H", "WH-1000XM4", connected=True)
+        assert mgr.bonded_inputs() == (0, 0)
+    run(go())
+
+
+def test_adapter_switched_off_is_switched_back_on(monkeypatch):
+    async def go():
+        monkeypatch.setattr(m, "REPOWER_DELAY_S", 0.01)
+        bt, clk, mgr, ev = setup()
+        mgr._on_powered(False)
+        assert mgr.bt_ok is False
+        await asyncio.sleep(0.05)
+        assert bt.powered == [False]
+    run(go())
