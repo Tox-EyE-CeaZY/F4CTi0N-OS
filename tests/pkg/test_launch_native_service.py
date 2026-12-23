@@ -80,3 +80,9 @@ def test_service_introspection():
     assert {s.name for s in svc.introspect().signals} >= {"JobProgress", "JobFinished", "AppsChanged",
                                                           "AddonsUpdated"}
     del xml
+
+
+def test_android_apps_open_through_waydroid_launch(env, runner):
+    runner.tools.add(launch.WAYDROID_LAUNCH)
+    cmd = launch.command_for({"id": "a", "type": "android", "entry": "com.x", "android_package": "com.x"})[0]
+    assert cmd == [launch.WAYDROID_LAUNCH, "app", "launch", "com.x"]

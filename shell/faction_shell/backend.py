@@ -60,6 +60,28 @@ def _alive(pid: int) -> bool:
         return True
 
 
+WAYDROID_LAUNCH = "/usr/libexec/faction/waydroid-launch"
+WAYDROID_CFG = Path("/var/lib/waydroid/waydroid.cfg")
+
+
+def android_initialized(cfg: Path = WAYDROID_CFG) -> bool:
+    """`waydroid init` has run (images downloaded). The cfg is world-readable."""
+    try:
+        return cfg.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def android_failure(stderr: str) -> str:
+    """One line for the toast from `systemctl start faction-waydroid.service`."""
+    e = (stderr or "").lower()
+    if "access denied" in e or "interactive authentication" in e:
+        return "This profile isn't allowed to set up Android"
+    if "timeout" in e or "timed out" in e:
+        return "The download took too long. Check the network and try again"
+    return "Setup failed. Check the network and try again (journalctl -u faction-waydroid)"
+
+
 class Launches:
     """Ignore repeat presses while an app is still starting. Old hardware takes 10-20 s to show
     Chromium; every extra press used to start another copy and slowed the TV to a crawl."""
@@ -1709,6 +1731,7 @@ class Shell(QObject):
         self._recents: list = []
         self._recents_shown = False
         self._launches = Launches()
+        self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
         self._pad_timer = None
         self.settings = Settings(self)
@@ -2124,11 +2147,17 @@ class Shell(QObject):
             # youtube.com/tv serves its TV interface instead of "get the YouTube app".
             "youtube": [["faction-youtube"], browser + ["--app=https://www.youtube.com/tv"]],
             "steam": [["steam", "-gamepadui"]],
-            "waydroid": [["waydroid", "show-full-ui"]],
+            "waydroid": [[WAYDROID_LAUNCH]] if shutil.which("waydroid") else [],
         }.get(bid, [])
         name = item.get("name", bid)
         if cmds and self._opening(f"builtin:{bid}", name):
             return
+        if bid == "waydroid" and not self._android_ready(item, cmds):
+            return
+        self._launch_builtin(bid, item, cmds)
+
+    def _launch_builtin(self, bid, item, cmds):
+        name = item.get("name", bid)
         for argv in cmds:
             if self._via_gamescope(f"builtin:{bid}", name, argv):
                 return
@@ -2138,6 +2167,40 @@ class Shell(QObject):
                 self.launching.emit(name)
                 return
         self.toast.emit("Not available", f"{item.get('name', bid)} isn't installed", "warning")
+
+    def _android_ready(self, item, cmds) -> bool:
+        """Android needs root setup first (images, container: faction-waydroid.service). Run it here,
+        not inside the launcher, so the first ~1 GB download and any failure show on screen instead
+        of the tile silently doing nothing. True = ready, launch now; False = handled (async)."""
+        if self._mock or not shutil.which("waydroid") or self.providers.tracked("builtin:waydroid"):
+            return True     # not installed falls through to "isn't installed"; open = bring forward
+        if self._android_setup is not None:
+            self.toast.emit("Setting up Android", "Still downloading, it opens when it's ready", "info")
+            return False
+        if android_initialized():
+            return True     # waydroid-launch starts the (already set up) container itself
+        self.toast.emit("Setting up Android",
+                        "Downloading Android (about 1 GB). It opens when it's ready.", "info")
+        proc = QProcess(self)
+        proc.setProgram(shutil.which("systemctl") or "systemctl")
+        proc.setArguments(["start", "faction-waydroid.service"])
+
+        def done(code, _status=None):
+            if self._android_setup is not proc:     # errorOccurred and finished can both fire
+                return
+            self._android_setup = None
+            err = bytes(proc.readAllStandardError()).decode(errors="replace")
+            proc.deleteLater()
+            if code == 0:
+                self._launch_builtin("waydroid", item, cmds)
+            else:
+                log.warning("faction-waydroid.service failed (%s): %s", code, err.strip())
+                self.toast.emit("Android didn't start", android_failure(err), "warning")
+        proc.finished.connect(done)
+        proc.errorOccurred.connect(lambda _e: proc.state() == QProcess.NotRunning and done(-1))
+        self._android_setup = proc
+        proc.start()
+        return False
 
     @Slot(str)
     def power(self, what):

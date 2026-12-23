@@ -903,3 +903,13 @@ def test_app_settings_navigation(qapp, tmp_path):
         assert view.activeFocusItem().property("text") == "Open library"
     finally:
         view.close()
+
+
+def test_android_setup_state_and_failure_text(tmp_path):
+    from faction_shell.backend import android_failure, android_initialized
+    cfg = tmp_path / "waydroid.cfg"
+    assert not android_initialized(cfg)
+    cfg.write_text("[waydroid]\n")
+    assert android_initialized(cfg)
+    assert "allowed" in android_failure("Failed to start: Access denied")
+    assert "network" in android_failure("Job failed")
