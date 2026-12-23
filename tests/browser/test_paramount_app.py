@@ -23,7 +23,9 @@ def setup_env(tmp_path, chrome_installed: bool, setup_ok: bool = True):
         flag.touch()
     fake(bindir, "flatpak", f'[ "$1" = info ] && [ -e "{flag}" ]')
     fake(bindir, "faction-browser-chrome-setup",
-         f'echo "setup $*" >> "{log}"; ' + (f'touch "{flag}"' if setup_ok else "exit 1"))
+         f'echo "setup $*" >> "{log}"; ' + (f'touch "{flag}"' if setup_ok else
+         "echo '[  3%] Installing app and runtimes…' >&2; "
+         "echo \"error: Couldn't install Google Chrome: error: No space left on device\" >&2; exit 1"))
     fake(bindir, "faction-browser", f'echo "browser $* hw=${{FACTION_BROWSER_HW_DECODE:-}}" >> "{log}"')
     fake(bindir, "busctl", f'echo "notify $*" >> "{log}"')
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "HOME": str(tmp_path),
@@ -39,23 +41,44 @@ def test_script_parses():
     subprocess.run(["bash", "-n", str(LAUNCHER)], check=True)
 
 
-def test_first_launch_installs_chrome_then_opens_app(tmp_path):
+def wait_for(path: Path, text: str, timeout=10.0):
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if path.exists() and text in path.read_text():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"{text!r} not in {path.read_text() if path.exists() else '(missing)'}")
+
+
+def test_first_launch_installs_chrome_in_background(tmp_path):
     env, log = setup_env(tmp_path, chrome_installed=False)
     r = run(env)
     assert r.returncode == 0, r.stderr
+    # Returns at once (the install takes minutes), then the detached setup reports back.
+    wait_for(log, "Paramount+ is ready")
     lines = log.read_text().splitlines()
     assert any(l.startswith("notify") and "Installing Google Chrome" in l for l in lines)
     assert "setup --keep-engine" in lines
-    assert lines[-1] == "browser --engine chrome --app https://www.paramountplus.com/ hw=off"
+    assert not any(l.startswith("browser ") for l in lines)
 
 
 def test_later_launch_skips_setup(tmp_path):
     env, log = setup_env(tmp_path, chrome_installed=False)
     run(env)
+    wait_for(log, "Paramount+ is ready")
     log.write_text("")
     r = run(env)
     assert r.returncode == 0, r.stderr
     assert log.read_text().splitlines() == ["browser --engine chrome --app https://www.paramountplus.com/ hw=off"]
+
+
+def test_chrome_already_installed_sets_up_inline_and_opens(tmp_path):
+    env, log = setup_env(tmp_path, chrome_installed=True)
+    r = run(env)
+    assert r.returncode == 0, r.stderr
+    assert log.read_text().splitlines() == ["setup --keep-engine",
+                                            "browser --engine chrome --app https://www.paramountplus.com/ hw=off"]
 
 
 def test_hardware_decode_setting(tmp_path):
@@ -68,10 +91,12 @@ def test_hardware_decode_setting(tmp_path):
 
 def test_failed_setup_reports_and_does_not_launch(tmp_path):
     env, log = setup_env(tmp_path, chrome_installed=False, setup_ok=False)
-    r = run(env)
+    r = run(env, "--setup")
     assert r.returncode == 1
     text = log.read_text()
     assert "couldn't be set up" in text and "browser --engine" not in text
+    # The real reason reaches the screen, not a generic "check the network".
+    assert "No space left on device" in text and "Check the network" not in text
 
 
 def test_setup_keeps_browser_engine_and_wired_into_image():
@@ -82,3 +107,20 @@ def test_setup_keeps_browser_engine_and_wired_into_image():
     assert '"paramount": [["faction-paramount"]]' in backend and '"faction.paramount"' in backend
     browser = (ROOT / "browser/bin/faction-browser").read_text()
     assert "FACTION_BROWSER_HW_DECODE" in browser
+
+
+def test_chrome_setup_installs_through_package_service(tmp_path):
+    """The TV user can't write the system Flatpak installation and has no user Flathub remote,
+    so Chrome goes through faction-pkg store-install (the Store's service)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "log"
+    fake(bindir, "flatpak", f'echo "flatpak $*" >> "{log}"; [ "$1" != info ]')
+    fake(bindir, "faction-pkg", f'echo "faction-pkg $*" >> "{log}"; exit 1')
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "HOME": str(tmp_path)}
+    r = subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser-chrome-setup"), "--keep-engine"],
+                       env=env, capture_output=True, text=True)
+    lines = log.read_text().splitlines()
+    assert r.returncode != 0
+    assert "faction-pkg store-install com.google.Chrome --name Google Chrome" in lines
+    assert not any(l.startswith("flatpak install") for l in lines)

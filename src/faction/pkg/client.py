@@ -33,7 +33,7 @@ def stage_local(source: str) -> str:
     return str(dst)
 
 
-async def _job(method: str, arg: str | None, progress: Callable[[int, str], None] | None) -> tuple[bool, str]:
+async def _job(method: str, arg, progress: Callable[[int, str], None] | None) -> tuple[bool, str]:
     iface = await lbus.proxy("Packages")
     done: asyncio.Future = asyncio.get_running_loop().create_future()
     job_id = {"id": None}
@@ -52,18 +52,25 @@ async def _job(method: str, arg: str | None, progress: Callable[[int, str], None
     iface.on_job_progress(on_progress)
     iface.on_job_finished(on_finished)
     call = getattr(iface, f"call_{method}")
-    job_id["id"] = await (call(arg) if arg is not None else call())
+    args = arg if isinstance(arg, tuple) else (() if arg is None else (arg,))
+    job_id["id"] = await call(*args)
     for job, ok, msg in early:
         if job == job_id["id"]:
             return ok, msg
     return await done
 
 
-def run_job(method: str, arg: str | None = None, progress=None) -> tuple[bool, str]:
+def run_job(method: str, arg: str | tuple | None = None, progress=None) -> tuple[bool, str]:
     try:
         return asyncio.run(_job(method, arg, progress))
     except Exception as e:  # noqa: BLE001 - bus/service unavailable
         raise ServiceError(f"package service unavailable: {e}") from e
+
+
+def store_install(app_id: str, name: str = "", progress=None) -> tuple[bool, str]:
+    """Install a Flathub app system-wide through the service (StoreInstall). The shell's Apps
+    page shows the job as an installing card, the same as a Store install."""
+    return run_job("store_install", (app_id, name), progress)
 
 
 def install(source: str, choice: int | None = None, accept_risk: bool = False, progress=None):

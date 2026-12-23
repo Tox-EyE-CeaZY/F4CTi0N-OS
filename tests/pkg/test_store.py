@@ -291,3 +291,56 @@ def test_real_runner_streams_lines(tmp_path):
     assert lines == ["one", "two"] and r.returncode == 3 and r.stdout == "one\ntwo\n" and r.stderr.strip() == "oops"
     with pytest.raises(subprocess.TimeoutExpired):
         system.Runner().stream(["sleep", "5"], lines.append, timeout=1)
+
+
+def test_cli_store_install_goes_through_service(monkeypatch, capsys):
+    """faction-pkg store-install (used by faction-paramount's Chrome setup) asks the system
+    service, because the TV user can't write the system Flatpak installation."""
+    from faction.pkg import cli, client, storage
+    calls = []
+
+    def fake_run_job(method, arg=None, progress=None):
+        calls.append((method, arg))
+        return False, "Couldn't install Google Chrome: error: No space left on device"
+
+    monkeypatch.setattr(storage, "shared_writable", lambda: False)
+    monkeypatch.setattr(client, "run_job", fake_run_job)
+    rc = cli.main(["store-install", "com.google.Chrome", "--name", "Google Chrome"])
+    assert rc == 1
+    assert calls == [("store_install", ("com.google.Chrome", "Google Chrome"))]
+    assert "No space left on device" in capsys.readouterr().err
+
+
+def test_client_store_install_over_dbus(env, runner, monkeypatch):
+    """The client side faction-paramount uses: StoreInstall with two arguments, then waits for
+    that job's JobFinished."""
+    import asyncio
+    import shutil
+    from faction.common import bus
+    from faction.pkg import client
+    from faction.pkg.service import Packages
+
+    if not shutil.which("dbus-daemon"):
+        pytest.skip("dbus-daemon unavailable")
+    monkeypatch.setattr(store, "_flatpak_roots", lambda: [env])
+
+    async def check():
+        service = Packages(asyncio.get_running_loop())
+        server = await bus.serve("Packages", service)
+        try:
+            seen = []
+            ok, msg = await asyncio.wait_for(
+                client._job("store_install", ("tv.kodi.Kodi", "Kodi"), lambda p, m: seen.append(p)), 5)
+            assert ok, msg
+            assert seen and "Kodi" in msg
+        finally:
+            service.pool.shutdown()
+            server.disconnect()
+
+    with subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
+                          stdout=subprocess.PIPE, text=True) as daemon:
+        try:
+            monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", daemon.stdout.readline().strip())
+            asyncio.run(check())
+        finally:
+            daemon.terminate()

@@ -6,6 +6,7 @@ Device-wide (forwarded to the system service when this user can't write /var/lib
   remove <id> [--keep-data]
   list | check [--if-due] | update [--all|<id>...] [--if-due]
   catalog [--refresh]                add-on store (official index + community indexes)
+  store-install <flatpak-id> [--name N]  install a Flathub app for every profile (as the Store does)
   scan <dir> [--depth N]             installable files in a folder / USB root
   serve                              system D-Bus service org.faction.Packages
 Per profile (run in the TV session):
@@ -93,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("update"); p.add_argument("ids", nargs="*"); p.add_argument("--all", action="store_true")
     p.add_argument("--if-due", action="store_true")
     p = sub.add_parser("catalog"); p.add_argument("--refresh", action="store_true")
+    p = sub.add_parser("store-install"); p.add_argument("id"); p.add_argument("--name", default="")
     p = sub.add_parser("scan"); p.add_argument("dir"); p.add_argument("--depth", type=int, default=0)
     p = sub.add_parser("run"); p.add_argument("id"); p.add_argument("--wait", action="store_true")
     p = sub.add_parser("custom"); p.add_argument("action", choices=["list", "enable", "disable"])
@@ -138,6 +140,17 @@ def main(argv: list[str] | None = None) -> int:
             if not a.all:
                 avail = [x for x in avail if x["id"] in set(a.ids)]
             _out(updates.apply(avail, _progress))
+        elif a.cmd == "store-install":
+            if remote_service:
+                from . import client
+                ok, msg = client.store_install(a.id, a.name, _progress)
+                if not ok:
+                    print(f"error: {msg}", file=sys.stderr)
+                    return 1
+                print(msg)
+            else:
+                from . import store
+                _out(store.install(a.id, _progress, a.name))
         elif a.cmd == "catalog":
             if a.refresh:
                 catalog.refresh()
