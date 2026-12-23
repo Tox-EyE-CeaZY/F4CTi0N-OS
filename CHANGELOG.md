@@ -5,6 +5,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 
 ## Unreleased
 - fixed: Holding OK on YouTube now opens the video options menu (the TV UI never saw the key being held). Turn off with the setting youtube.longpress = off.
+- improved: YouTube shows a splash screen while it loads instead of a blank gray window.
 - fixed: Switch to Desktop now asks which desktop you want the first time (KDE Plasma recommended, GNOME, or advanced others). Change it later in Settings → Desktop environment.
 - fixed: The Store uses Flatpak staging without FUSE so Kodi and other shared runtime installs can finish under the package service.
 - improved: The App Store uses four centered app cards per row, with centered tabs and search.

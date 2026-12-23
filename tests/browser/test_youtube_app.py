@@ -60,7 +60,7 @@ def run_launcher(tmp_path, extra_env=None):
     fake.chmod(0o755)
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(tmp_path),
            "FACTION_TIER": "full", "FACTION_YOUTUBE_EXT": str(EXT), "FACTION_YOUTUBE_ENGINE": "builtin",
-           "FACTION_YOUTUBE_EXTENSION": "on",
+           "FACTION_YOUTUBE_EXTENSION": "on", "FACTION_YOUTUBE_SPLASH": str(tmp_path / "none.html"),
            **(extra_env or {})}
     return subprocess.run(["bash", str(LAUNCHER)], env=env, capture_output=True, text=True,
                           check=True).stdout.splitlines()
@@ -88,6 +88,14 @@ def test_extension_is_off_by_default(tmp_path):
     assert "--app=https://www.youtube.com/tv" in args
 
 
+def test_splash_opens_first_then_hands_over(tmp_path):
+    splash = APP / "splash.html"
+    args = run_launcher(tmp_path, {"FACTION_YOUTUBE_SPLASH": str(splash)})
+    assert f"--app=file://{splash}#https%3A%2F%2Fwww.youtube.com%2Ftv" in args
+    html = splash.read_text()
+    assert "location.replace(target)" in html and "https://www.youtube.com/tv" in html
+
+
 def test_user_agent_setting_overrides(tmp_path):
     cfg = tmp_path / "cfg/faction"
     cfg.mkdir(parents=True)
@@ -100,7 +108,7 @@ def test_shell_prefers_the_youtube_app():
     src = (ROOT / "shell/faction_shell/backend.py").read_text()
     assert '"youtube": [["faction-youtube"],' in src
     install = (ROOT / "browser/install.sh").read_text()
-    assert "youtube/bin/faction-youtube" in install and "youtube/extension" in install
+    assert "youtube/bin/faction-youtube" in install and "youtube/splash.html" in install and "youtube/extension" in install
 
 
 # ---------------------------------------------------------------- real Chromium

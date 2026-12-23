@@ -83,6 +83,14 @@ if [ "$engine" = vacuumtube ]; then
   exec flatpak run "$VT_REF" --fullscreen
 fi
 
+# Open a local splash page first: it hands over to $url straight away, and Chromium keeps showing it
+# until $url has rendered, instead of a gray window. Without the file, open $url directly.
+SPLASH="${FACTION_YOUTUBE_SPLASH:-$SHARE/youtube/splash.html}"
+app_url="$url"
+if [ -r "$SPLASH" ]; then
+  app_url="file://$SPLASH#$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$url")"
+fi
+
 ua="$(setting youtube.user_agent "")"
 [ -n "$ua" ] || ua="$(tv_user_agent)"
 
@@ -95,7 +103,7 @@ flags=(
   # and ignore --user-agent. Per-profile (inside this user's home), never shared.
   --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/faction/youtube"
   --user-agent="$ua"
-  --app="$url" --kiosk                         # no browser UI, always full screen
+  --app="$app_url" --kiosk                         # no browser UI, always full screen
   --class=faction-youtube
   --force-device-scale-factor=1                # the TV UI lays itself out for the screen; 1.5 would cap it at 720p
   --no-first-run --no-default-browser-check --hide-crash-restore-bubble
