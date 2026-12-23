@@ -372,6 +372,13 @@ FocusScope {
                          value: Power.idleMinutes === 0 ? "Never" : (Power.idleMinutes >= 60 ? (Power.idleMinutes / 60) + (Power.idleMinutes === 60 ? " hour" : " hours") : Power.idleMinutes + " minutes")
                          detail: "After no input. Never while a video plays or a game is running."
                          onClicked: Power.cycleIdle() }
+            SettingRow { label: "Welcome back after waking"; icon: "tv"; toggle: true
+                         checked: Power.welcomeBack
+                         detail: "Waits for OK before carrying on. Power resends On if the TV missed it."
+                         onClicked: Power.setWelcomeBack(!checked) }
+            SettingRow { visible: Power.welcomeBack; label: "No OK, back to sleep after"; icon: "moon"; chevron: true
+                         value: Power.welcomeSeconds + " seconds"
+                         onClicked: Power.cycleWelcomeSeconds() }
             SettingRow { label: "Sleep now"; icon: "power"; onClicked: Power.sleep() }
             SettingRow { visible: Power.restoreSupported; label: "Power on after power loss"; icon: "restart"; toggle: true
                          checked: Power.restoreEnabled
