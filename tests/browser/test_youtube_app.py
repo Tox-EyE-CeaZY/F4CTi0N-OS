@@ -198,3 +198,44 @@ def test_software_fallback(tmp_path):
     args = run_launcher(tmp_path, {"FACTION_YOUTUBE_GPU": "off"})
     assert "--disable-gpu" in args and "--disable-accelerated-video-decode" in args
     assert not any("AcceleratedVideoDecodeLinuxGL" in arg for arg in args)
+
+
+LONGPRESS = APP / "longpress"
+
+
+def test_longpress_extension_package():
+    m = json.loads((LONGPRESS / "manifest.json").read_text())
+    assert m["manifest_version"] == 3 and "permissions" not in m
+    cs = m["content_scripts"][0]
+    assert cs["world"] == "MAIN" and cs["run_at"] == "document_start"
+    assert all((LONGPRESS / f).is_file() for f in cs["js"])
+    launcher = LAUNCHER.read_text()
+    assert "youtube.longpress" in launcher and "LONGPRESS_DIR" in launcher
+    assert "longpress" in (ROOT / "browser/install.sh").read_text()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_longpress_synthesises_repeats_only_for_a_hold(tmp_path):
+    harness = tmp_path / "t.js"
+    harness.write_text(r"""
+const L = {}; const seen = [];
+global.window = { addEventListener: (t, f) => (L[t] = L[t] || []).push(f) };
+global.document = { activeElement: null, body: { isConnected: true, dispatchEvent: (e) => seen.push(e) } };
+global.KeyboardEvent = class { constructor(t, i) { Object.assign(this, i, { type: t }); } };
+require(process.argv[2]);
+const fire = (t, o) => L[t].forEach((f) => f({ isTrusted: true, key: "Enter", target: global.document.body, ...o }));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  fire("keydown", { repeat: false }); await sleep(150); fire("keyup", {});
+  if (seen.length) throw new Error("tap produced repeats");
+  fire("keydown", { repeat: false }); await sleep(800); fire("keyup", {});
+  const n = seen.length; if (n < 2 || !seen.every((e) => e.repeat && e.type === "keydown")) throw new Error("hold: " + n);
+  await sleep(300); if (seen.length !== n) throw new Error("kept repeating after keyup");
+  seen.length = 0;
+  fire("keydown", { repeat: false }); fire("keydown", { repeat: true }); await sleep(800); fire("keyup", {});
+  if (seen.length) throw new Error("doubled real repeats");
+  console.log("ok");
+})();
+""")
+    r = subprocess.run(["node", str(harness), str(LONGPRESS / "longpress.js")], capture_output=True, text=True)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr

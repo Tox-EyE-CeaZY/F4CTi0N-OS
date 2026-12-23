@@ -218,3 +218,38 @@ def test_end_to_end_autopair(bus_address, monkeypatch):
             b.disconnect()
 
     asyncio.run(asyncio.wait_for(go(), 15))
+
+
+def test_adapter_switched_off_comes_back_on(bus_address, monkeypatch):
+    # Something (desktop applet, firmware hiccup) powers the adapter off: paird powers it back on
+    # so paired remotes can reconnect. faction-btguard handles the cases paird can't.
+    monkeypatch.setattr(m, "REPOWER_DELAY_S", 0.05)
+
+    async def go():
+        bz = await MessageBus(bus_address=bus_address).connect()
+        adapter = FakeAdapter()
+        bz.export("/org/bluez", FakeAgentManager())
+        bz.export("/org/bluez/hci0", adapter)
+        await bz.request_name("org.bluez")
+        paird_bus = await MessageBus(bus_address=bus_address).connect()
+        bt = BlueZ(bus=paird_bus)
+        mgr = m.PairingManager(bt, {})
+        await bt.start()
+        for _ in range(50):
+            if adapter._powered:
+                break
+            await asyncio.sleep(0.02)
+        assert adapter._powered                      # powered at startup
+        adapter._powered = False
+        adapter.emit_properties_changed({"Powered": False})
+        await asyncio.sleep(0.1)
+        assert mgr.bt_ok is False or adapter._powered
+        for _ in range(50):
+            if adapter._powered:
+                break
+            await asyncio.sleep(0.02)
+        assert adapter._powered
+        for b in (bz, paird_bus):
+            b.disconnect()
+
+    asyncio.run(asyncio.wait_for(go(), 10))
