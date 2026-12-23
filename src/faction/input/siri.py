@@ -13,7 +13,9 @@ BlueZ 5.72), all in input report 0xFC:
           0x10 Siri audio, 0xE0 unlock reply
   byte 2  buttons down right now, in every report:
           0x01 TV/home · 0x02 vol+ · 0x04 vol- · 0x08 play/pause · 0x10 Siri · 0x20 Menu · 0x80 click
-  touch   finger records of 7 bytes from byte 7: X = b0 | (b1 & 0x0F) << 8, Y = b1 >> 4 | b2 << 4,
+  touch   bytes 4-5: the remote's clock, 16-bit LE, 2000 ticks/s; a touch report every 20 ticks
+          (100 Hz). Passed on as MSC_TIMESTAMP so the mapper can undo Bluetooth's bunching.
+          finger records of 7 bytes from byte 7: X = b0 | (b1 & 0x0F) << 8, Y = b1 >> 4 | b2 << 4,
           both signed 12-bit, +Y up; record byte 6 bits 0-2 = state, finger down in states 3..6.
 Gen 2/3 (2021+, aluminium clickpad) remotes use other report ids and are not decoded here.
 """
@@ -25,6 +27,7 @@ import fcntl
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
 from .events import AbsRange, DeviceInfo, Ev
@@ -37,6 +40,8 @@ REPORT_ID = 0xFC
 UNLOCK = bytes([0xF0, 0xAF])           # feature report 0xF0 := 0xAF
 KIND_BUTTONS, KIND_TOUCH1, KIND_TOUCH2 = 0x00, 0x01, 0x02
 DOWN_STATES = range(3, 7)
+CLOCK_HZ = 2000                        # remote clock ticks per second (bytes 4-5 of touch reports)
+STATS_TOUCHES = 5                      # log link timing for this many touches per connection
 # Measured span: X -1818..-182, Y -1074..612 (+up). Y is flipped so that +y = down, like a screen.
 X_RANGE = AbsRange(-1850, -150)
 Y_RANGE = AbsRange(-650, 1100)
@@ -75,10 +80,24 @@ class SiriDecoder:
     def __init__(self):
         self.buttons = 0
         self.touching = False
+        self._clock: tuple[float, float] | None = None    # (unwrapped ticks, host time) of the last
+        self.arrivals: list[tuple[float, float]] = []     # this touch: (host time, remote seconds)
 
-    def feed(self, data: bytes) -> list[Ev]:
+    def _unwrap(self, raw: int, now: float) -> float:
+        """16-bit remote clock -> ticks that keep counting. The clock wraps every 32.8 s, so pick the
+        wrap that lands nearest to where our own clock says the remote should be by now."""
+        if self._clock is None:
+            ticks = float(raw)
+        else:
+            expect = self._clock[0] + (now - self._clock[1]) * CLOCK_HZ
+            ticks = expect + ((raw - expect + 32768) % 65536 - 32768)
+        self._clock = (ticks, now)
+        return ticks
+
+    def feed(self, data: bytes, now: float | None = None) -> list[Ev]:
         if len(data) < 3 or data[0] != REPORT_ID:
             return []
+        now = time.monotonic() if now is None else now
         out: list[Ev] = []
         b = data[2]
         changed = b ^ self.buttons
@@ -89,10 +108,14 @@ class SiriDecoder:
         kind = data[1]
         if kind in (KIND_TOUCH1, KIND_TOUCH2) and len(data) >= 14:
             x, y, state = finger(data[7:14])
+            ticks = self._unwrap(data[4] | data[5] << 8, now)
             if state in DOWN_STATES:
                 if not self.touching:
                     self.touching = True
+                    self.arrivals = []
                     out.append(Ev("EV_KEY", "BTN_TOUCH", 1))
+                self.arrivals.append((now, ticks / CLOCK_HZ))
+                out.append(Ev("EV_MSC", "MSC_TIMESTAMP", round(ticks * 1_000_000 / CLOCK_HZ)))
                 out.append(Ev("EV_ABS", "ABS_X", x))
                 out.append(Ev("EV_ABS", "ABS_Y", y))
             elif self.touching:
@@ -115,6 +138,24 @@ class SiriDecoder:
         if out:
             out.append(Ev("EV_SYN", "SYN_REPORT", 0))
         return out
+
+
+def link_stats(arrivals: list[tuple[float, float]]) -> str | None:
+    """One line on how a touch's reports reached us: the remote's own spacing against the arrival
+    spacing. Bunched = arrived within 3 ms of the previous one (same Bluetooth connection event)."""
+    if len(arrivals) < 20:
+        return None
+    host = sorted(b[0] - a[0] for a, b in zip(arrivals, arrivals[1:]))
+    remote = sorted(b[1] - a[1] for a, b in zip(arrivals, arrivals[1:]))
+    n = len(host)
+    bunched = sum(1 for d in host if d < 0.003)
+
+    def ms(v: float) -> str:
+        return f"{v * 1000:.0f}"
+
+    return (f"{len(arrivals)} reports, remote every {ms(remote[n // 2])} ms; arrivals p50 "
+            f"{ms(host[n // 2])} p90 {ms(host[int(n * 0.9)])} max {ms(host[-1])} ms, "
+            f"{100 * bunched // n}% bunched")
 
 
 def _hiocsfeature(length: int) -> int:
@@ -155,6 +196,7 @@ class SiriBridge:
         self.core, self.kick = core, kick
         self.sys_hidraw, self.dev = sys_hidraw, dev
         self.active: dict[str, tuple[int, str, SiriDecoder]] = {}   # node -> (fd, dev id, decoder)
+        self._touches: dict[str, int] = {}                           # node -> touches logged
         self._warned: set[str] = set()
 
     async def run(self) -> None:
@@ -199,6 +241,7 @@ class SiriBridge:
             return
         self._warned.discard(node)
         self.active[node] = (fd, dev.id, SiriDecoder())
+        self._touches[node] = 0
         asyncio.get_event_loop().add_reader(fd, self._readable, node)
         log.info("Siri Remote %s attached on %s", address, node)
 
@@ -220,12 +263,24 @@ class SiriBridge:
             if not data:
                 self._detach(node)
                 return
+            was_touching = dec.touching
             for ev in dec.feed(data):
                 self.core.handle(dev_id, ev)
+            if was_touching and not dec.touching:
+                self._log_touch(node, dec)
         self.kick()
+
+    def _log_touch(self, node: str, dec: SiriDecoder) -> None:
+        line = link_stats(dec.arrivals)
+        if not line:
+            return
+        n = self._touches.get(node, 0)
+        self._touches[node] = n + 1
+        log.log(logging.INFO if n < STATS_TOUCHES else logging.DEBUG, "Siri Remote touch: %s", line)
 
     def _detach(self, node: str) -> None:
         entry = self.active.pop(node, None)
+        self._touches.pop(node, None)
         if not entry:
             return
         fd, dev_id, dec = entry

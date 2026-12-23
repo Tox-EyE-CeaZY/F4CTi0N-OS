@@ -52,6 +52,7 @@ def action_catalog() -> list[dict[str, str]]:
 
 TRACKED = {"remote", "ir", "gamepad", "keyboard", "media", "touch"}
 LEARN_TIMEOUT = 20.0
+STUCK_S = 20.0          # a button "held" this long with the device otherwise silent lost its release
 HOLD_LEARN_S = 0.8      # in learn mode, holding a button this long binds it as a long press
 HOLD_MS = 700           # the long-press time stored for such a binding
 PASSTHROUGH_MODES = ("gamepad", "passthrough")
@@ -70,6 +71,8 @@ class Dev:
         self.id = info.id
         self.grabbed = False
         self.battery: int | None = None
+        self.held: dict[str, float] = {}     # actions this device pressed and has not released
+        self.last_seen = 0.0                 # last event of any kind, key repeats included
 
     @property
     def usable(self) -> bool:
@@ -217,6 +220,7 @@ class InputCore:
         if dev:
             now = self.clock() if now is None else now
             self._now = now
+            dev.last_seen = now              # key repeats (value 2) count: the button is still there
             self._dispatch(dev, dev.mapper.feed(ev, now))
             lp = self._learn_press
             if lp and lp[1] == dev_id and ev.type == "EV_KEY" and ev.code == lp[3] and ev.value == 0:
@@ -226,6 +230,8 @@ class InputCore:
         """Run timers (long-press, stick pointer, learn timeout). Returns next deadline."""
         now = self.clock() if now is None else now
         self._now = now
+        for name in self.emitter.release_stale(time.monotonic()):
+            log.warning("released %s: held with no release", name)
         if self.learning and now > self.learning[2]:
             log.info("learn timed out")
             self.learning = None
@@ -233,6 +239,9 @@ class InputCore:
             self._finish_learn(hold=True)
         deadlines = []
         for dev in list(self.devices.values()):
+            self._release_stuck(dev, now)
+            if dev.held:
+                deadlines.append(max(min(dev.held.values()), dev.last_seen) + STUCK_S)
             self._dispatch(dev, dev.mapper.poll(now))
             d = dev.mapper.next_deadline(now)
             if d is not None:
@@ -250,6 +259,23 @@ class InputCore:
             self._browser_held[(device_id, direction)] = started, due
             deadlines.append(due)
         return min(deadlines) if deadlines else None
+
+    def _release_stuck(self, dev: Dev, now: float) -> None:
+        """A remote that dropped off (or lost a Bluetooth packet) can leave a button down for good, and
+        a held key blocks that key for every other remote. A button still held after STUCK_S with the
+        device otherwise silent is let go; real holds keep sending key repeats (or other events)."""
+        if not dev.held or now - max(min(dev.held.values()), dev.last_seen) < STUCK_S:
+            return
+        log.warning("%s: %s still held after %.0f s with no events; releasing",
+                    dev.id, ", ".join(sorted(dev.held)), STUCK_S)
+        outs = dev.mapper.release_all()
+        for action in list(dev.held):                  # the mapper may not know it (state lost)
+            if not any(isinstance(o, Key) and o.action == action for o in outs):
+                outs.append(Key(action, 0))
+        self._dispatch(dev, outs)
+        dev.held.clear()
+        for key in [k for k in self._browser_held if k[0] == dev.id]:
+            del self._browser_held[key]
 
     def _emits(self, dev: Dev, action: str | None = None) -> bool:
         if dev.kind == "keyboard":
@@ -280,6 +306,10 @@ class InputCore:
             self.signal("Unbound", dev.id, lr.code)
         for o in outs:
             if isinstance(o, Key):
+                if o.value == 1:
+                    dev.held[o.action] = self._now
+                else:
+                    dev.held.pop(o.action, None)
                 if o.value == 1:
                     if o.action in CONSOLE_RETURN_FROM and self._text_vt():
                         self.signal("Action", "console_return", dev.id)
