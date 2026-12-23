@@ -89,11 +89,16 @@ and incognito would switch the overlay off. `FACTION_BROWSER_INCOGNITO=1` forces
 
 ## Streaming and TV browser controls
 
-- **Paramount+** has its own tile (`bin/faction-paramount`). Its first launch runs
-  `faction-browser-chrome-setup --keep-engine` (official Chrome from Flathub, which brings
-  Google's Widevine CDM; Widevine is never shipped in the image), then opens
-  paramountplus.com with `faction-browser --engine chrome --app`. Hardware decoding is off
-  for it by default (`paramount.hardware_decode` = `on` turns it back on).
+- **Paramount+** has its own tile (`bin/faction-paramount`). If Chrome is missing, the first
+  launch installs it in the background through the package service (`faction-pkg store-install`,
+  like the Store: the TV user can't write the system Flatpak installation) and runs
+  `faction-browser-chrome-setup --keep-engine`. Chrome brings Google's Widevine CDM; Widevine is
+  never shipped in the image. When it's done the setup asks the shell to open the tile
+  (`org.faction.Shell.OpenApp`), or says it's ready if another app is on screen; on failure the
+  toast gives the real error (`~/.local/state/faction/paramount-setup.log`). It opens
+  paramountplus.com with `faction-browser --engine chrome --app`. The remote drives it like
+  Browser: Menu toggles the pointer, the Siri touch surface is a trackpad, Back is browser Back.
+  Hardware decoding is off for it by default (`paramount.hardware_decode` = `on` turns it back on).
 - For protected video, install **Google Chrome** from the Faction Store, select it in
   **Settings → Apps → Browser**, then close and reopen Browser. Check `chrome://components`
   for Widevine Content Decryption Module and `chrome://media-internals` for the failed
