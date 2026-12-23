@@ -22,6 +22,12 @@ log = logging.getLogger("faction.paird")
 
 IDLE, SEEKING, PAIRING = "idle", "seeking", "pairing"
 NO_INPUT_GRACE_S = 5.0
+# A paired remote/pad that isn't connected is usually asleep: BLE remotes drop the link after a
+# few seconds idle and reconnect on the next key press. At boot give it time to do that before
+# offering to pair a new one; later, never pop up "looking for remotes" over a film because the
+# remote dozed off (that also starts discovery, which slows its reconnect on combo chips).
+BONDED_BOOT_GRACE_S = 30.0
+REPOWER_DELAY_S = 1.0
 SETTLE_S = 1.5            # after the first "near" device, wait this long so a nearer one can win
 FAIL_BLOCK_S = 30.0       # don't auto-retry a device that just failed
 USER_SEEK_TIMEOUT_S = 120.0
@@ -76,6 +82,8 @@ class PairingManager:
         bt.on_device = self._on_device
         bt.on_removed = self._on_removed
         bt.on_adapter = self._on_adapter
+        bt.on_powered = self._on_powered
+        self._last_inputs: tuple[int, int, int] | None = None
 
     # -- state -------------------------------------------------------------
     def snapshot(self) -> dict:
@@ -116,6 +124,17 @@ class PairingManager:
             # Paired remotes can only reconnect to a powered adapter. Don't rely on BlueZ's
             # AutoEnable (or the desktop's applet remembering "off"): a TV box keeps BT on.
             asyncio.ensure_future(self._power_on())
+        self._emit()
+
+    def _on_powered(self, on: bool) -> None:
+        self.bt_ok = on
+        if on and self.state == SEEKING:
+            asyncio.ensure_future(self._start_scan())
+        elif not on:
+            # Something switched it off (desktop applet, firmware hiccup). Switch it back on;
+            # faction-btguard (root) takes over if this doesn't work (rfkill, dead controller).
+            asyncio.get_event_loop().call_later(
+                REPOWER_DELAY_S, lambda: asyncio.ensure_future(self._power_on()))
         self._emit()
 
     async def _power_on(self) -> None:
@@ -289,11 +308,31 @@ class PairingManager:
         self._ir_active = True
         self.update_inputs(1)
 
+    def bonded_inputs(self) -> tuple[int, int]:
+        """(paired remotes/pads/keyboards, how many of them are connected right now)."""
+        bonded = connected = 0
+        for props in self.bt.devices.values():
+            if not (props.get("Paired") or props.get("Bonded")):
+                continue
+            if cls.classify(props) not in cls.AUTO_KINDS:
+                continue
+            bonded += 1
+            if props.get("Connected"):
+                connected += 1
+        return bonded, connected
+
     def update_inputs(self, count: int) -> None:
         """Called periodically with the number of usable input devices."""
         if self._ir_active:
             count += 1
         count += self.bridged_inputs
+        bonded, connected = self.bonded_inputs()
+        # A connected HID device counts even before its input node shows up.
+        count = max(count, connected)
+        if (count, bonded, connected) != self._last_inputs:
+            self._last_inputs = (count, bonded, connected)
+            log.info("inputs: %d usable; Bluetooth remotes/pads: %d paired, %d connected%s",
+                     count, bonded, connected, "" if self.bt_ok else " (Bluetooth off)")
         now = self.clock()
         if count > 0:
             self._no_input_since = None
@@ -305,9 +344,15 @@ class PairingManager:
             return
         if self._no_input_since is None:
             self._no_input_since = now
-        if (now - self._no_input_since >= NO_INPUT_GRACE_S and self.state == IDLE
-                and not self._dismissed):
-            reason = "lost" if self._had_input else "boot"
+        if self.state != IDLE or self._dismissed:
+            return
+        reason = "lost" if self._had_input else "boot"
+        grace = NO_INPUT_GRACE_S
+        if bonded and self.bt_ok:
+            if reason == "lost":
+                return               # paired remote asleep: it reconnects on a key press
+            grace = BONDED_BOOT_GRACE_S
+        if now - self._no_input_since >= grace:
             self._booted = True
             asyncio.ensure_future(self.start_seeking(reason))
 

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "F4CTi0N YouTube long-press",
+  "version": "1.0.0",
+  "description": "Holding OK on youtube.com/tv opens YouTube's options menu: the remote sends one key-down and one key-up, so this supplies the held-key repeats YouTube's TV UI waits for.",
+  "minimum_chrome_version": "121",
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/tv*"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["longpress.js"]
+    }
+  ]
+}
