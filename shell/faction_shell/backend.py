@@ -2697,3 +2697,16 @@ class Shell(QObject):
 
     def switch_to_desktop(self):
         self.switchToDesktop()
+
+    # Built-ins a background helper may open when it's done (faction-paramount after installing
+    # Chrome). Not arbitrary apps: this is on the session bus.
+    OPENABLE = frozenset({"faction.paramount"})
+
+    def open_app(self, app_id, resolve):
+        item = next((b for b in BUILTINS if b["id"] == app_id), None)
+        busy = self._front_id is not None or self._overlay_shown or getattr(self, "_greeter", False)
+        if item is None or app_id not in self.OPENABLE or busy:
+            resolve(False)
+            return
+        self.launch(item)
+        resolve(True)

@@ -1041,3 +1041,20 @@ def test_mouse_mode_toast_names_the_shortcut():
                             {"keys": {}, "hold": {"play_pause": {"ms": 700, "action": "mouse_mode"}}})
     assert rows[1]["buttons"] == "hold Play / pause" and rows[1]["system"]
     assert sweep_steps(rows)[-1]["action"] == "mouse_mode"
+
+
+def test_open_app_from_dbus_opens_paramount_only_when_nothing_else_is_on_screen(qapp, tmp_path, monkeypatch):
+    """faction-paramount asks the shell to open the tile once Chrome has installed, so the launch
+    goes through gamescope like a press. Never over another app or a menu, never other ids."""
+    sh = make_shell(tmp_path)
+    launched, answers = [], []
+    monkeypatch.setattr(sh, "launch", launched.append)
+    sh.open_app("faction.paramount", answers.append)
+    assert answers == [True] and launched[0]["action"] == {"type": "builtin", "id": "paramount"}
+    sh.open_app("faction.steam", answers.append)          # not on the allowlist
+    sh._front_id = "builtin:youtube"
+    sh.open_app("faction.paramount", answers.append)      # YouTube is on screen
+    sh._front_id = None
+    sh._overlay_shown = True
+    sh.open_app("faction.paramount", answers.append)      # a menu is open
+    assert answers == [True, False, False, False] and len(launched) == 1

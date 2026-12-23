@@ -2,7 +2,8 @@ import QtQuick
 
 // "Opening Steam…" while an app starts. Old hardware takes 10-30 s, and the app can also
 // come up behind the shell; without this the press looked like it did nothing.
-// Hides when the app takes over (shell loses focus), on any key, on a failure toast, or after 45 s.
+// Hides when the app takes over (shell loses focus), on any key, on any toast but "Opening…"
+// (a failure, or the app saying it went off to do something first), or after 45 s.
 Item {
     id: lo
     anchors.fill: parent
@@ -20,7 +21,9 @@ Item {
     Connections {
         target: Shell
         function onLaunching(n) { lo.show(n) }
-        function onToast(title, body, icon) { if (icon === "warning") lo.hide() }
+        // A failure, or news that the app went off to do something first (Paramount+ installing
+        // Chrome in the background): nothing is about to appear, so don't keep the screen dimmed.
+        function onToast(title, body, icon) { if (icon !== "info") lo.hide() }
     }
     Connections {
         target: Qt.application

@@ -14,13 +14,17 @@ from typing import Callable
 UI = "dpad"
 APP = "gamepad"
 # Apps that are navigated with a mouse: the Siri Remote's touch surface becomes a trackpad in them.
-POINTER_APPS = frozenset({"builtin:pluto-web"})
+POINTER_APPS = frozenset({"builtin:pluto-web", "builtin:paramount"})
+# Websites in their own Chrome/Chromium window, driven like the TV browser: arrows/OK as keys,
+# Menu toggles the pointer, Back = browser Back. Chrome may run without the TV overlay
+# (its policy install is unverified), so the pointer is how the remote clicks there.
+BROWSER_APPS = frozenset({"builtin:browser", "builtin:paramount"})
 
 
 def wanted(front_id: str | None, overlay_shown: bool) -> str:
     if front_id is None or overlay_shown:
         return UI
-    if front_id == "builtin:browser":
+    if front_id in BROWSER_APPS:
         return "browser"
     return APP
 
