@@ -416,11 +416,109 @@ def test_input_watcher_swallows_wake_press(qapp, tmp_path, monkeypatch):
     clk.t += 5
     assert w.eventFilter(None, press) and not sh.power_.screenOff         # wakes, press eaten
     assert w.eventFilter(None, rel)                                       # release eaten too
+    assert sh.power_.welcoming                                            # Welcome back waits for OK
+    clk.t += 1
+    assert w.eventFilter(None, press) and not sh.power_.welcoming         # OK continues, press eaten
     spin(qapp, until=lambda: not sh.power_.swallowing, timeout=1500)
     assert not w.eventFilter(None, press)
     pk = QKeyEvent(QEvent.KeyPress, Qt.Key_PowerOff, Qt.NoModifier)
     clk.t += 5
     assert w.eventFilter(None, pk) and sh.power_.screenOff                # power key = screen off
+
+
+def tv_calls(ran):
+    return [a[1:] for a in ran if a and a[0].endswith("tv-power")]
+
+
+def test_welcome_back_ok_continues(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    pa = []
+    sh.remoteAction.connect(lambda a, d: pa.append(a))
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])
+    spin(qapp)
+    assert sh.power_.screenOff and tv_calls(ran)[-1] == ["--send", "off", "--next", "on"]
+    clk.t += 600
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])      # next morning: Power wakes
+    spin(qapp)
+    assert not sh.power_.screenOff and sh.power_.welcoming
+    assert tv_calls(ran)[-1] == ["--send", "on", "--next", "on"]
+    clk.t += 2
+    sh.bus.factionSignal.emit("Input", "Action", ["down", "bt:onn"])       # ignored behind Welcome back
+    spin(qapp)
+    assert sh.power_.welcoming and "down" not in pa
+    sh.bus.factionSignal.emit("Input", "Action", ["select", "bt:onn"])     # OK
+    spin(qapp)
+    assert not sh.power_.welcoming and not sh.power_.screenOff
+    assert tv_calls(ran)[-1] == ["--next", "off"]
+    assert "select" not in pa                                             # the OK never reaches the page
+
+
+def test_welcome_back_power_resends_on_instead_of_sleeping(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.power_.enterScreenOff()
+    clk.t += 600
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])
+    spin(qapp)
+    assert sh.power_.welcoming
+    clk.t += 0.2
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])      # bounce of the wake press
+    spin(qapp)
+    n = len(tv_calls(ran))
+    clk.t += 25                                                           # TV still off: press Power again
+    retried = []
+    sh.power_.welcomeRetried.connect(lambda: retried.append(1))
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])
+    spin(qapp)
+    assert sh.power_.welcoming and not sh.power_.screenOff and retried
+    assert tv_calls(ran)[n:] == [["--send", "on", "--next", "on"]]
+    clk.t += 20                                                           # countdown restarted by the retry
+    sh.power_._welcome_tick()
+    assert sh.power_.welcoming and sh.power_.welcomeLeft == 10
+
+
+def test_welcome_back_times_out_to_sleep(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    raised, resumed = [], []
+    sh.providers.focus_shell = lambda cb=lambda _r: None: (raised.append(1), cb(True))
+    sh.providers.resume_game = lambda: resumed.append(1)
+    sh.power_.enterScreenOff()                                            # a game was in front
+    clk.t += 600
+    assert sh.power_.wake() and sh.power_.welcoming and not resumed       # game stays behind until OK
+    clk.t += 31
+    sh.power_._welcome_tick()
+    assert sh.power_.screenOff and not sh.power_.welcoming
+    assert tv_calls(ran)[-1] == ["--send", "off", "--next", "on"]
+    clk.t += 600
+    sh.power_.wake()
+    clk.t += 1
+    sh.power_.confirmWake()
+    assert resumed == [1] and len(raised) == 1                            # the game comes back after OK
+
+
+def test_welcome_back_off_wakes_straight_through(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.power_.setWelcomeBack(False)
+    assert not sh.power_.welcomeBack
+    sh.power_.enterScreenOff()
+    clk.t += 600
+    sh.power_.wake()
+    assert not sh.power_.welcoming and tv_calls(ran)[-1] == ["--send", "on", "--next", "off"]
+    assert sh.power_.welcomeSeconds == 30
+    sh.power_.cycleWelcomeSeconds()
+    assert sh.power_.welcomeSeconds == 60
+
+
+def test_tv_power_hook_runs_backends(tmp_path):
+    import subprocess
+    from pathlib import Path
+    hook = Path(__file__).resolve().parents[2] / "image/files/usr/libexec/faction/tv-power"
+    text = hook.read_text()
+    assert "/etc/faction/tv-power.d" in text and "--next" in text
+    run = tmp_path / "run"
+    p = subprocess.run(["bash", str(hook), "--send", "on", "--next", "on"], env={"XDG_RUNTIME_DIR": str(run),
+                       "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0, p.stderr
+    assert (run / "faction" / "tv-power").read_text().split(None, 1)[1].strip() == "--send on --next on"
 
 
 def test_power_restore_toggle(qapp, tmp_path, monkeypatch):
