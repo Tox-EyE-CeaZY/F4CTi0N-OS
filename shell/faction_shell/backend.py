@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import time
 from pathlib import Path
 
@@ -1503,6 +1504,8 @@ class Modes(QObject):
             self._rebuild()
             return
 
+        self.shell._pending_launch = (self.shell.providers.STEAM_ENTRY["id"],
+                                      self.shell.providers.tracked(self.shell.providers.STEAM_ENTRY["id"]))
         self.shell.launching.emit("Steam")
 
         def done(err):
@@ -2040,6 +2043,7 @@ class Shell(QObject):
         self._recents: list = []
         self._recents_shown = False
         self._launches = Launches()
+        self._pending_launch = ("", True)       # (launch key, was already open) of the newest launch
         self._prewarm_pid = 0
         self._prewarm_timer = QTimer(self)
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
@@ -2407,12 +2411,30 @@ class Shell(QObject):
         else:
             log.info("no launcher for %s", item)
 
+    @Slot()
+    def cancelLaunch(self):
+        """Back on the "Opening …" screen. An app that is only being brought back keeps running;
+        one that is still starting is stopped, or it would take over the screen a few seconds later."""
+        key, was_open = self._pending_launch
+        self._pending_launch = ("", True)
+        if not key or was_open:
+            return
+        pid = self._launches._started.pop(key, (0, 0))[0]
+        if pid > 0:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        self.providers.cancel_launch(key)
+
     def _opening(self, key, name) -> bool:
         if self.providers.tracked(key):         # already open: the press brings it to the front
+            self._pending_launch = (key, True)
             return False
         if self._launches.busy(key):
             self.toast.emit("Opening…", f"{name} is starting, give it a moment", "info")
             return True
+        self._pending_launch = (key, False)
         return False
 
     def playMedia(self, item):
