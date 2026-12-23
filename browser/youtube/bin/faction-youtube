@@ -141,8 +141,11 @@ if [ "${FACTION_YOUTUBE_GPU:-$s_gpu}" = off ]; then
 else
   flags+=(--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL)
 fi
-# NativeNotifications: see faction-browser (D-Bus activation of plasma_waitforname stalls ~60 s).
-disable_features=(DisableLoadExtensionCommandLineSwitch NativeNotifications)
+# NativeNotifications: see faction-browser (toasts when the shell serves them, else Chromium's own
+# box, because D-Bus activation of plasma_waitforname stalls ~60 s).
+disable_features=(DisableLoadExtensionCommandLineSwitch)
+timeout 2s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+  NameHasOwner s org.freedesktop.Notifications 2>/dev/null | grep -q true || disable_features+=(NativeNotifications)
 if [ "${tier:-full}" = lite ]; then
   flags+=(--disable-smooth-scrolling)
 fi

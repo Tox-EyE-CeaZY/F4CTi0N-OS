@@ -329,7 +329,40 @@ class Bus(QObject):
         bus.export("/org/faction/Shell", iface)
         await bus.request_name("org.faction.Shell")
         self._shell_iface = iface
+        await self._export_notifications(bus, handler)
         return True
+
+    async def _export_notifications(self, bus, handler):
+        """Own org.freedesktop.Notifications in the TV session: app notifications -> toasts."""
+        from . import notifications
+        if not notifications.wanted():
+            return
+        try:
+            try:
+                from dbus_fast.constants import NameFlag, RequestNameReply
+            except ImportError:  # pragma: no cover
+                from dbus_next.constants import NameFlag, RequestNameReply
+            from PySide6.QtCore import QMetaObject, Qt, QCoreApplication
+
+            def show(t, b, i):
+                helper = _Invoker(handler.notify, (t, b, i))
+                helper.moveToThread(QCoreApplication.instance().thread())
+                _Invoker.keep.add(helper)
+                QMetaObject.invokeMethod(helper, "run", Qt.QueuedConnection)
+            iface = notifications.make_interface(show, self._loop)
+            bus.export(notifications.PATH, iface)
+            # REPLACE_EXISTING: a leftover server from Desktop mode doesn't get the TV session's
+            # notifications. ALLOW_REPLACEMENT: a desktop's own server can still take the name.
+            reply = await bus.request_name(
+                notifications.NAME,
+                NameFlag.ALLOW_REPLACEMENT | NameFlag.REPLACE_EXISTING | NameFlag.DO_NOT_QUEUE)
+            if reply in (RequestNameReply.PRIMARY_OWNER, RequestNameReply.ALREADY_OWNER):
+                log.info("serving %s: app notifications show as toasts", notifications.NAME)
+            else:
+                log.warning("%s is owned by another server (%s); app notifications won't be toasts",
+                            notifications.NAME, reply)
+        except Exception as e:
+            log.warning("could not serve %s: %s", "org.freedesktop.Notifications", e)
 
     def emit_shell(self, member: str, *args):
         """Emit a signal on org.faction.Shell (e.g. OSKChanged)."""
