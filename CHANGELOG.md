@@ -4,8 +4,6 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
-- new: Installing an app adds a card to Apps right away with its download progress (percent, which part, speed). If it fails, the card says why. Select it to retry.
-- fixed: Store installs retry on their own when the download drops, for example when YouTube starts streaming at the same time. A full disk or a missing app still fails straight away.
 - fixed: Holding OK on YouTube now opens the video options menu (the TV UI never saw the key being held). Off by default for now (setting youtube.longpress = on).
 - fixed: A remote button that got stuck (its release was lost) no longer blocks that button for every other remote; it is let go automatically.
 - improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
