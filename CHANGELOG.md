@@ -4,6 +4,15 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- improved: Apps open faster. Opening an app no longer waits behind background downloads (cover art, Jellyfin, the TV guide), its window shows as soon as it appears, and the browser and YouTube launchers start quicker.
+- new: While the TV is idle, the apps you used most recently are preloaded into spare memory so they open from RAM. It stops on its own when memory runs low or a game is running. Turn it off with the setting prewarm.enabled = false.
+- new: Press Home during a YouTube video and it keeps playing in a small window on Home. Play/Pause pauses it; hold Home for Back to video or Close video. Turn it off in Settings → Apps → YouTube.
+- new: Installing an app adds a card to Apps right away with its download progress (percent, which part, speed). If it fails, the card says why. Select it to retry.
+- fixed: Store installs retry on their own when the download drops, for example when YouTube starts streaming at the same time. A full disk or a missing app still fails straight away.
+- fixed: Double-pressing Home opens Open apps from any screen and inside apps, not only from the main Home screen.
+- improved: Open apps is a big centered card carousel showing each app's last screen. Up closes the app on the card.
+- fixed: Android Apps opens. The first time, it downloads Android (about 1 GB) and says so on screen; setup failures now show a message instead of doing nothing.
+- new: Paramount+ app. The first launch installs Google Chrome from Flathub (it includes the Widevine DRM that Paramount+ needs), then it opens Paramount+ full screen. Your Browser engine setting stays as it is.
 - fixed: Holding OK on YouTube now opens the video options menu (the TV UI never saw the key being held). Off by default for now (setting youtube.longpress = on).
 - fixed: A remote button that got stuck (its release was lost) no longer blocks that button for every other remote; it is let go automatically.
 - improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
