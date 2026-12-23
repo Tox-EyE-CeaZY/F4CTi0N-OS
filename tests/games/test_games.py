@@ -416,3 +416,34 @@ def test_preview_thumbnail_keeps_aspect_and_skips_black():
     image = Image.open(io.BytesIO(base64.b64decode(url.split(",")[1])))
     assert image.size == (480, 360)
     assert image.getpixel((0, 0))[0] > 245
+
+
+def test_window_watch_reads_each_foreign_window_once(home):
+    """The watch polls fast (0.1 s) while an app starts; a window that isn't the app's is xprop'd once,
+    not on every poll."""
+    cmds, polls = [], []
+
+    class R:
+        def __init__(self, argv):
+            cmds.append(argv)
+            self.stdout = ""
+            if argv[0] == "xwininfo":
+                polls.append(1)
+                self.stdout = "  0x500001 \"other\": ()  10x10+0+0  +0+0"
+                if len(polls) >= 5:
+                    self.stdout += "\n  0x400001 \"chromium\": ()"
+            elif argv[:2] == ["xprop", "-id"] and "_NET_WM_PID" in argv:
+                self.stdout = "_NET_WM_PID(CARDINAL) = " + ("4242" if argv[2] == "0x400001" else "99")
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+
+    class P:
+        pid = 4242
+        def poll(self): return None
+    entry = {"id": "builtin:browser", "title": "Browser", "kind": "app", "source": "custom"}
+    s.started(entry, P())
+    slept = []
+    assert s.watch_windows(s.apps["builtin:browser"], sleep=slept.append)
+    reads = [c for c in cmds if c[:3] == ["xprop", "-id", "0x500001"] and "_NET_WM_PID" in c]
+    assert len(reads) == 1
+    assert slept and all(x == 0.1 for x in slept)

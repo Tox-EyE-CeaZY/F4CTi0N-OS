@@ -17,6 +17,9 @@ from . import mock
 log = logging.getLogger("faction.shell.providers")
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="faction-prov")
 _overlay_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="faction-overlay")   # show/hide stay in order
+# Opening/switching apps never waits behind slow network work (Jellyfin, Pluto guide, cover art)
+# on _pool: a press goes straight to its own worker, in order.
+_launch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="faction-launch")
 
 
 def _module(name):
@@ -35,8 +38,8 @@ class Providers(QObject):
         self.use_mock = use_mock
         self._done.connect(self._finish)
 
-    def run(self, fn, cb):
-        fut = _pool.submit(fn)
+    def run(self, fn, cb, pool=None):
+        fut = (pool or _pool).submit(fn)
         fut.add_done_callback(lambda f: self._done.emit(cb, f.result() if not f.exception() else None,
                                                         str(f.exception() or "")))
 
@@ -206,7 +209,7 @@ class Providers(QObject):
             if g is not None and hasattr(g, "launch"):
                 return g.launch(game)
             return None
-        self.run(work, lambda _r: None)
+        self.run(work, lambda _r: None, pool=_launch_pool)
 
 
     # --- mode switcher (F4CTi0N / Steam / Desktop) ---
@@ -264,7 +267,7 @@ class Providers(QObject):
                 g.back_to_home()
                 return front
             return False
-        self.run(work, cb)
+        self.run(work, cb, pool=_launch_pool)
 
     # --- recents (double-tap Home): what is open, switch to it, quit it ---
     def tracked(self, key: str) -> bool:
@@ -284,7 +287,7 @@ class Providers(QObject):
         def work():
             g = _module("faction.games")
             return bool(g is not None and hasattr(g, "resume") and g.resume(app_id))
-        self.run(work, cb)
+        self.run(work, cb, pool=_launch_pool)
 
     def quit_app(self, app_id, cb=lambda _r: None):
         def work():
@@ -299,4 +302,4 @@ class Providers(QObject):
             g = _module("faction.games")
             if g is not None and hasattr(g, "running") and g.running() is not None:
                 g.resume()
-        self.run(work, lambda _r: None)
+        self.run(work, lambda _r: None, pool=_launch_pool)

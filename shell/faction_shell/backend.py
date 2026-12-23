@@ -1887,6 +1887,10 @@ class Shell(QObject):
         self._recents: list = []
         self._recents_shown = False
         self._launches = Launches()
+        self._prewarm_pid = 0
+        self._prewarm_timer = QTimer(self)
+        self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
+        self._prewarm_timer.timeout.connect(self._prewarm)
         self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
         self._pad_timer = None
@@ -2461,9 +2465,28 @@ class Shell(QObject):
         self.quitRequested.emit()
         QTimer.singleShot(300, QCoreApplication.quit)
 
+    # --- prewarm: recently used apps' files into the page cache while idle (src/faction/prewarm.py) ---
+    PREWARM_FIRST_MS = 90_000          # after the first frame, once boot work has settled
+    PREWARM_EVERY_MS = 45 * 60_000     # again later: big videos and games push the cache out
+
+    def _prewarm(self):
+        """Only when nothing runs in front and no game is open; faction-prewarm itself also stops on
+        low memory, memory/IO pressure or a game starting, and skips what is still cached."""
+        if self._mock or _alive(self._prewarm_pid):
+            return
+
+        def go(apps):
+            if any(a.get("front") or a.get("kind", "app") == "game" for a in apps or []):
+                return
+            self._prewarm_pid = _start(["faction-prewarm"])
+        self.providers.running_apps(go)
+
     @Slot()
     def plymouthHandoff(self):
         """First frame is up: let plymouth go (keeps its last frame, we crossfade over it)."""
+        if not self._prewarm_timer.isActive():
+            QTimer.singleShot(self.PREWARM_FIRST_MS, self._prewarm)
+            self._prewarm_timer.start()
         up = os.environ.get("FACTION_SHELL_UP")
         if up:   # tells faction-session-tv the compositor + shell came up (no cage fallback)
             try:

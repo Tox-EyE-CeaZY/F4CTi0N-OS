@@ -22,17 +22,18 @@ EXT_DIR="${FACTION_YOUTUBE_EXT:-$SHARE/youtube/extension}"
 LONGPRESS_JS="${FACTION_YOUTUBE_LONGPRESS:-$SHARE/youtube/longpress.js}"
 VT_REF="rocks.shy.VacuumTube"
 
-setting() { # setting KEY DEFAULT
-  python3 - "$1" "$2" <<'PY' 2>/dev/null || printf '%s\n' "$2"
+settings() { # settings KEY DEFAULT [KEY DEFAULT ...]: one value per line, in order.
+  # One python3 start for every key (each start costs ~0.1-0.3 s on the MacBook, on every launch).
+  python3 - "$@" <<'PY' 2>/dev/null || { while [ $# -gt 1 ]; do printf '%s\n' "$2"; shift 2; done; }
 import json, os, sys
-key, default = sys.argv[1], sys.argv[2]
-val = default
+args, data = sys.argv[1:], {}
 for f in ("/etc/faction/settings.json", os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "faction/settings.json")):
     try:
-        val = json.load(open(f)).get(key, val)
-    except (OSError, ValueError):
+        data.update(json.load(open(f)))
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
-print(val)
+for key, default in zip(args[0::2], args[1::2]):
+    print(str(data.get(key, default)).replace("\n", " "))
 PY
 }
 
@@ -67,14 +68,36 @@ writable_extension() {
   printf '%s\n' "$dest"
 }
 
-have_vacuumtube() { command -v flatpak >/dev/null && flatpak info "$VT_REF" >/dev/null 2>&1; }
+# Installed = its deploy directory exists (system or per-user). `flatpak info` costs a few hundred ms.
+flatpak_installed() {
+  local d
+  for d in /var/lib/flatpak "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak"; do
+    [ -e "$d/app/$1/current/active" ] && return 0
+  done
+  return 1
+}
+urlencode() { # percent-encode everything but A-Z a-z 0-9 . _ ~ - (urllib.parse.quote(s, safe=""))
+  local LC_ALL=C s="$1" out="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [a-zA-Z0-9._~-]) out+="$c" ;;
+      *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
+    esac
+  done
+  printf '%s\n' "$out"
+}
+have_vacuumtube() { command -v flatpak >/dev/null && flatpak_installed "$VT_REF"; }
 chromium_bin() {
   for b in chromium-browser chromium; do command -v "$b" >/dev/null && { command -v "$b"; return; }; done
   return 1
 }
 
 url="${1:-https://www.youtube.com/tv}"
-engine="${FACTION_YOUTUBE_ENGINE:-$(setting youtube.engine auto)}"
+s_engine=auto s_ua="" s_gpu=on s_ext=off s_longpress=on s_pip=on
+{ read -r s_engine; read -r s_ua; read -r s_gpu; read -r s_ext; read -r s_longpress; read -r s_pip; } < <(settings youtube.engine auto \
+  youtube.user_agent "" youtube.gpu on youtube.extension off youtube.longpress on youtube.pip on) || true
+engine="${FACTION_YOUTUBE_ENGINE:-$s_engine}"
 if [ "$engine" = auto ]; then
   if have_vacuumtube; then engine=vacuumtube; else engine=builtin; fi
 fi
@@ -88,10 +111,10 @@ fi
 SPLASH="${FACTION_YOUTUBE_SPLASH:-$SHARE/youtube/splash.html}"
 app_url="$url"
 if [ -r "$SPLASH" ]; then
-  app_url="file://$SPLASH#$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$url")"
+  app_url="file://$SPLASH#$(urlencode "$url")"
 fi
 
-ua="$(setting youtube.user_agent "")"
+ua="$s_ua"
 [ -n "$ua" ] || ua="$(tv_user_agent)"
 
 tier="${FACTION_TIER:-}"
@@ -113,7 +136,7 @@ flags=(
   --check-for-update-interval=31536000
 )
 # Opt-in fallback for GPU/decoder problems. Keep hardware decoding on by default.
-if [ "${FACTION_YOUTUBE_GPU:-$(setting youtube.gpu on)}" = off ]; then
+if [ "${FACTION_YOUTUBE_GPU:-$s_gpu}" = off ]; then
   flags+=(--disable-gpu --disable-accelerated-video-decode)
 else
   flags+=(--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiVideoDecoder,VaapiVideoDecodeLinuxGL)
@@ -130,7 +153,7 @@ bin="$(chromium_bin)" || { echo "faction-youtube: Chromium is not installed" >&2
 # loading it left every network page flat gray. Without it youtube.com/tv loads with the TV user agent.
 # Setting youtube.extension = on brings it back (client hints, and Exit closes the app).
 ext_flags=()
-if [ "${FACTION_YOUTUBE_EXTENSION:-$(setting youtube.extension off)}" = on ]; then
+if [ "${FACTION_YOUTUBE_EXTENSION:-$s_ext}" = on ]; then
   ext_flags=(--load-extension="$(writable_extension "$EXT_DIR")")
 fi
 # Picture-in-picture on Home (setting youtube.pip, on by default): the shell reads the video's frames
@@ -138,8 +161,8 @@ fi
 relay="$(command -v faction-devtools-relay || true)"
 # Holding OK opens YouTube's options menu: the relay injects longpress.js into the page (no extension).
 # If the relay is missing, it simply isn't injected. youtube.longpress = off disables it.
-if [ "$(setting youtube.longpress on)" = on ] && [ -r "$LONGPRESS_JS" ]; then export FACTION_DEVTOOLS_INJECT="$LONGPRESS_JS"; fi
-if [ -n "$relay" ] && { [ -n "${FACTION_DEVTOOLS_INJECT:-}" ] || [ "${FACTION_YOUTUBE_PIP:-$(setting youtube.pip on)}" != off ]; }; then
+if [ "$s_longpress" = on ] && [ -r "$LONGPRESS_JS" ]; then export FACTION_DEVTOOLS_INJECT="$LONGPRESS_JS"; fi
+if [ -n "$relay" ] && { [ -n "${FACTION_DEVTOOLS_INJECT:-}" ] || [ "${FACTION_YOUTUBE_PIP:-$s_pip}" != off ]; }; then
   exec "$relay" "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/youtube-devtools.sock" -- \
     "$bin" "${ext_flags[@]}" "${flags[@]}"
 fi
