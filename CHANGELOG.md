@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- improved: The Siri Remote touch surface moves the cursor smoothly instead of in small jumps, and slow, fine moves are no longer lost.
 - improved: Apps open faster. Opening an app no longer waits behind background downloads (cover art, Jellyfin, the TV guide), its window shows as soon as it appears, and the browser and YouTube launchers start quicker.
 - new: While the TV is idle, the apps you used most recently are preloaded into spare memory so they open from RAM. It stops on its own when memory runs low or a game is running. Turn it off with the setting prewarm.enabled = false.
 - improved: YouTube shows a splash screen while it loads instead of a blank gray window.
