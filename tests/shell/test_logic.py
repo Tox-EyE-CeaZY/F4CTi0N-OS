@@ -922,3 +922,63 @@ def test_desktop_choice_asked_first_then_remembered(qapp, tmp_path):
     sh.requestDesktop(True)
     spin(qapp)
     assert len(pickers) == 2 and pickers[1][1] is False
+
+
+def test_store_install_shows_a_card_in_apps(qapp, tmp_path):
+    """Installing from the Store puts a card with live progress at the end of Apps."""
+    sh = make_shell(tmp_path)
+    sh.store.install({"id": "org.videolan.VLC", "name": "VLC"})
+    assert spin(qapp, until=lambda: sh.apps.installs)
+    card = sh.apps.installs[0]
+    assert (card["id"], card["name"], card["installing"], card["failed"]) == ("org.videolan.VLC", "VLC", True, False)
+    assert spin(qapp, until=lambda: sh.apps.installProgress.get(card["key"], {}).get("percent", 0) >= 40)
+    assert "Downloading" in sh.apps.installProgress[card["key"]]["message"]
+    assert spin(qapp, until=lambda: not sh.apps.installs)
+    assert spin(qapp, until=lambda: any(a["id"] == "org.videolan.VLC" for a in sh.apps.apps))
+
+
+def test_failed_install_card_explains_and_retries(qapp, tmp_path):
+    from faction_shell.backend import _install_card
+    sh = make_shell(tmp_path)
+    apps = sh.apps
+    apps._on_signal("Packages", "JobProgress", ["j1", 0, "Starting…"])   # unknown job: ask the service
+    apps.sync_jobs()   # mock Jobs() has nothing; add the card the way a Jobs() answer would
+    apps._installs["j1"] = _install_card("j1", {"id": "tv.kodi.Kodi", "name": "Kodi", "store": True})
+    apps._on_signal("Packages", "JobProgress", ["j1", 37, "Downloading 2 of 3 · 1.0 MB/s"])
+    assert apps.installProgress["j1"] == {"percent": 37, "message": "Downloading 2 of 3 · 1.0 MB/s"}
+    apps._on_signal("Packages", "JobFinished", ["j1", False,
+                    "Couldn't install Kodi: error: While pulling runtime/org.kde.Platform: Timeout was reached\nInfo: x"])
+    [card] = apps.installs
+    assert card["failed"] and card["message"] == "While pulling runtime/org.kde.Platform: Timeout was reached"
+    retried = []
+    apps.retry_install = retried.append
+    apps.installAction(card)
+    assert retried == [{"id": "tv.kodi.Kodi", "name": "Kodi"}] and not apps.installs
+
+
+def test_install_prompt_questions_are_not_failures(qapp, tmp_path):
+    from faction_shell.backend import _install_card
+    sh = make_shell(tmp_path)
+    sh.apps._installs["j2"] = _install_card("j2", {"id": "install:/x.zip", "name": "x.zip"})
+    sh.apps._on_signal("Packages", "JobFinished", ["j2", False, '{"needs_choice": [], "src": "/x.zip"}'])
+    assert not sh.apps.installs
+
+
+def test_interrupted_installs_are_marked_failed(qapp, tmp_path):
+    from faction_shell.backend import _install_card
+    sh = make_shell(tmp_path)
+    sh.apps._installs["j3"] = _install_card("j3", {"id": "tv.kodi.Kodi", "name": "Kodi", "store": True})
+    sh.apps._availability("Packages", False)
+    [card] = sh.apps.installs
+    assert card["failed"] and "interrupted" in card["message"]
+    sh.apps.dismissInstall(card)
+    assert not sh.apps.installs
+
+
+def test_other_jobs_are_not_asked_about_twice(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    asked = []
+    sh.bus.call_json = lambda comp, member, *a, cb=None, default=None: (asked.append(member), cb([], ""))
+    for _ in range(3):
+        sh.apps._on_signal("Packages", "JobProgress", ["update-job", 10, "Updating"])
+    assert asked == ["Jobs"] and not sh.apps.installs

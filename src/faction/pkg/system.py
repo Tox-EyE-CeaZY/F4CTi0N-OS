@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from faction.common import paths
@@ -14,6 +15,37 @@ class Runner:
 
     def run(self, cmd: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+    def stream(self, cmd: list[str], on_line, timeout: int = 1800, env: dict | None = None) -> subprocess.CompletedProcess:
+        """Like run(), but calls on_line(text) for each stdout line as it arrives (progress)."""
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                text=True, errors="replace", env=env, bufsize=1)
+        err: list[str] = []
+        reader = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+        reader.start()
+        timed_out = threading.Event()
+
+        def expire():
+            timed_out.set()
+            proc.kill()
+        watchdog = threading.Timer(timeout, expire)
+        watchdog.daemon = True
+        watchdog.start()
+        out: list[str] = []
+        try:
+            for line in proc.stdout:
+                out.append(line)
+                try:
+                    on_line(line.rstrip("\r\n"))
+                except Exception:  # noqa: BLE001 - a progress callback must never break the install
+                    pass
+            proc.wait()
+        finally:
+            watchdog.cancel()
+            reader.join(5)
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, "".join(out), "".join(err))
 
     def which(self, name: str) -> str | None:
         return shutil.which(name)

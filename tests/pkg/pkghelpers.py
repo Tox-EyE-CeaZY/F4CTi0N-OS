@@ -28,6 +28,17 @@ class FakeRunner:
             self.android.add("com.example.tv")
         return subprocess.CompletedProcess(cmd, 0, out, "")
 
+    stream_lines = ("Installing 1/2…", "Installing 1/2… ██████          50%  1.2 MB/s  00:10",
+                    "Installing 2/2…", "Installing 2/2… ████████████   100%  3.0 MB/s")
+
+    def stream(self, cmd, on_line, timeout=0, env=None):
+        """Progress lines as flatpak prints them on a pipe, then the same result as run()."""
+        r = self.run(cmd, timeout)
+        if r.returncode == 0:
+            for line in self.stream_lines:
+                on_line(line)
+        return r
+
     def spawn(self, cmd, env, cwd=None):
         self.spawned.append((cmd, env, cwd))
 
