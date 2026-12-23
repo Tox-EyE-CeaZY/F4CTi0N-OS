@@ -22,6 +22,10 @@ SupplementaryGroups=
 ExecStart=/usr/bin/faction-pkg serve
 Restart=on-failure
 RestartSec=2
+# Under memory pressure (YouTube/Chromium opening mid-install) prefer killing the app, not the
+# install (flatpak runs as our child). See flatpak-system-helper.service.d/60-faction-oom.conf.
+OOMScoreAdjust=-500
+ManagedOOMPreference=avoid
 NoNewPrivileges=yes
 ProtectHome=read-only
 StateDirectory=faction

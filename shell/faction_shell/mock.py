@@ -22,7 +22,7 @@ def color_for(key: str) -> str:
 
 def running_apps():
     """Recents in --mock: a few open apps so the switcher has something to show."""
-    return [{"id": "builtin:youtube", "title": "YouTube", "kind": "app", "front": False},
+    return [{"id": "builtin:youtube", "title": "YouTube", "kind": "app", "front": True},
             {"id": "steam:bigpicture", "title": "Steam", "kind": "game", "icon": "gamepad", "front": False},
             {"id": "builtin:browser", "title": "Browser", "kind": "app", "front": False}]
 
@@ -233,6 +233,7 @@ class Packages(MockService):
             {"id": "io.github.alice.twitch", "name": "Twitch", "version": "0.4", "type": "web", "category": "video"},
         ]
         self._job = 0
+        self.active = {}
 
     def List(self):
         return json.dumps(self.apps)
@@ -245,14 +246,29 @@ class Packages(MockService):
                            "kind": ["app"], "risk": "unsafe" if "theme" in src.lower() else ("caution" if "provider" in src.lower() else "safe"),
                            "verified": "github.com/faction" in src, "changelog": ""})
 
-    def Install(self, src):
+    def _track(self, job, key, name, steps, message):
+        self.active[job] = {"job": job, "kind": "install", "id": key, "name": name, "icon": "",
+                            "percent": 0, "message": "Starting…"}
+        self.later(0, lambda: self.emit("JobProgress", job, 0, "Starting…"))
+        for i, p in enumerate(steps):
+            def step(p=p):
+                if job in self.active:
+                    self.active[job].update(percent=p, message=message)
+                self.emit("JobProgress", job, p, message)
+            self.later(400 * (i + 1), step)
+
+    def Jobs(self):
+        return json.dumps(list(self.active.values()))
+
+    def Install(self, arg):
         self._job += 1
         job = f"job{self._job}"
+        src = json.loads(arg).get("src", "") if arg.lstrip().startswith("{") else arg
         info = json.loads(self.Inspect(src))
-        for i, p in enumerate((15, 40, 70, 100)):
-            self.later(400 * (i + 1), lambda p=p: self.emit("JobProgress", job, p, "Installing…"))
+        self._track(job, "install:" + src, info["name"], (15, 40, 70, 100), "Installing…")
 
         def fin():
+            self.active.pop(job, None)
             self.apps.append({k: info[k] for k in ("id", "name", "version", "type")})
             self.emit("JobFinished", job, True, f"{info['name']} installed")
             self.emit("AppsChanged")
@@ -289,10 +305,11 @@ class Packages(MockService):
     def StoreInstall(self, app_id, name):
         self._job += 1
         job = f"job{self._job}"
-        for i, p in enumerate((15, 40, 70)):
-            self.later(400 * (i + 1), lambda p=p: self.emit("JobProgress", job, p, "Downloading…"))
+        self._track(job, app_id, name, (15, 40, 70), "Downloading 1 of 2 · 2.4 MB/s")
+        self.active[job]["store"] = True
 
         def fin():
+            self.active.pop(job, None)
             self.apps.append({"id": app_id, "name": name, "version": "flatpak", "type": "flatpak"})
             self.emit("JobFinished", job, True, f"{name} installed")
             self.emit("AppsChanged")

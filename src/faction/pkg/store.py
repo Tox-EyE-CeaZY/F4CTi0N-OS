@@ -11,8 +11,10 @@ show up in Apps and launch through `faction-pkg run` like anything else.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -21,6 +23,7 @@ from faction.common import settings
 
 from . import catalog, installer, manifest as mf, registry, system
 
+log = logging.getLogger(__name__)
 REMOTE = "flathub"
 REMOTE_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
@@ -188,6 +191,65 @@ def search(query: str, apps: list[dict[str, str]] | None = None) -> list[dict[st
     return [_decorate(a, installed) for _, _, a in scored[:MAX_RESULTS]]
 
 
+# `flatpak install` with stdout on a pipe prints one plain line per progress update
+# (app/flatpak-cli-transaction.c): "Installing 2/3…", then "Installing 2/3… ███▌  45%  1.2 MB/s  00:20".
+# A single operation is just "Installing…".
+_FP_LINE = re.compile(r"^(Installing|Updating)(?: (\d+)/(\d+))?(?:…|\.\.\.)(?:.*?(\d{1,3})%)?(?:\s+([\d.,]+\s?[kMGT]?B/s))?")
+# Errors a retry can't fix. Anything else (dropped Wi-Fi, a stalled mirror, a server hiccup while
+# another app streams video) gets another attempt; finished runtimes stay installed between tries.
+_PERMANENT = re.compile(r"no space|not enough space|nothing matches|no remote refs|not found|"
+                        r"unable to find|permission denied|not authorized|invalid", re.I)
+INSTALL_ATTEMPTS = 3
+RETRY_DELAYS_S = (5, 20)
+PROGRESS_START, PROGRESS_END = 3, 94
+
+
+class _FlatpakProgress:
+    """Turns flatpak's plain progress lines into one overall 0-100 figure and a short message."""
+
+    def __init__(self, progress):
+        self.progress = progress
+        self.last = (-1, "")
+
+    def __call__(self, line: str) -> None:
+        m = _FP_LINE.match(line.strip())
+        if not m:
+            return
+        op, ops = int(m.group(2) or 1), max(1, int(m.group(3) or 1))
+        pct = min(100, int(m.group(4) or 0))
+        done = (min(op, ops) - 1 + pct / 100) / ops
+        overall = PROGRESS_START + int(done * (PROGRESS_END - PROGRESS_START))
+        msg = "Downloading" if ops == 1 else f"Downloading {min(op, ops)} of {ops}"
+        if m.group(5):
+            msg += f" · {m.group(5)}"
+        if (overall, msg) != self.last:
+            self.last = (overall, msg)
+            self.progress(overall, msg)
+
+
+def _flatpak_install(remote: str, app_id: str, name: str, progress) -> None:
+    cmd = ["flatpak", "install", system.FLATPAK_SCOPE, "-y", "--noninteractive", "--app", remote, app_id]
+    stream = getattr(system.runner, "stream", None)
+    if stream and system.runner.which("stdbuf"):
+        cmd = ["stdbuf", "-oL", *cmd]  # flatpak's stdout is block-buffered on a pipe: get lines as they're printed
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "FLATPAK_FANCY_OUTPUT": "0"}
+    for attempt in range(1, INSTALL_ATTEMPTS + 1):
+        progress(PROGRESS_START, "Installing app and runtimes…")
+        if stream:
+            r = stream(cmd, _FlatpakProgress(progress), timeout=3600, env=env)
+        else:
+            r = system.runner.run(cmd, timeout=3600)
+        if r.returncode == 0 and app_id in system.flatpak_apps():
+            return
+        output = f"{r.stderr}\n{r.stdout}"
+        if r.returncode == 0 or attempt == INSTALL_ATTEMPTS or _PERMANENT.search(output):
+            raise _flatpak_error(f"Couldn't install {name}", r)
+        log.warning("install %s attempt %d failed, retrying: %s", app_id, attempt, output.strip()[-2000:])
+        delay = RETRY_DELAYS_S[min(attempt, len(RETRY_DELAYS_S)) - 1]
+        progress(PROGRESS_START, f"Connection dropped. Retrying ({attempt + 1} of {INSTALL_ATTEMPTS})…")
+        time.sleep(delay)
+
+
 def install(app_id: str, progress=None, name: str = "", remote: str = "") -> dict[str, Any]:
     """Install a Flathub app system-wide and register it so it appears in Apps."""
     progress = progress or (lambda p, m: None)
@@ -212,11 +274,7 @@ def install(app_id: str, progress=None, name: str = "", remote: str = "") -> dic
             progress(0, "Connecting to Flathub" if remote == REMOTE else f"Connecting to {remote}")
             if remote == REMOTE:
                 ensure_remote()
-            progress(0, "Installing app and runtimes…")
-            r = system.runner.run(["flatpak", "install", system.FLATPAK_SCOPE, "-y", "--noninteractive",
-                                   "--app", remote, app_id], timeout=3600)
-            if r.returncode or app_id not in system.flatpak_apps():
-                raise _flatpak_error(f"Couldn't install {name}", r)
+            _flatpak_install(remote, app_id, name, progress)
     except subprocess.TimeoutExpired as exc:
         raise installer.InstallError(f"{name}: Flatpak {exc.cmd[1]} timed out. Check the network and retry.") from exc
     progress(95, f"Adding {name} to Apps")
