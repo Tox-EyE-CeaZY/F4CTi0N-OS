@@ -363,3 +363,15 @@ def test_playing_media_blocks_restart(fa, monkeypatch):
     assert fa.shell_can_reload("tv")
     monkeypatch.setattr(fa, "shell_call", lambda u, m: "[false]")
     assert not fa.shell_can_reload("tv")
+
+
+def test_classify_app_vs_os(tmp_path):
+    ab = load(REPO / "image/scripts/app_bundle.py", "app_bundle4")
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    res = ab.classify(head)
+    # Whatever this checkout changes vs HEAD; at least the call works and reports a known value.
+    assert res["ships_as"] in ("app", "os") and isinstance(res["base_changes"], list)
+    assert "app" in ab.summary_md({"ships_as": "app", "base_changes": []}).lower()
+    md = ab.summary_md({"ships_as": "os", "base_changes": ["usr/lib/systemd/system/x.service"]})
+    assert "full OS update" in md and "x.service" in md

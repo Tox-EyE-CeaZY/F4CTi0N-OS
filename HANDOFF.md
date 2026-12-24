@@ -32,10 +32,13 @@ A 2015 MacBook Pro (i5) used as a TV box over HDMI. Its keyboard and trackpad ar
 - ISOs: `interactive` (needs a keyboard or mouse once) and `autoinstall-ERASES-DISK`. Release assets are split in parts if over 2 GiB (see `docs/BUILD.md`). The install step "Deployment starting" takes 20+ minutes with a frozen bar; that is normal. The autoinstall ISO disables the anaconda Users module in `image/iso/auto.toml`.
 - Releases so far: v0.1.0, v0.1.1.
 
+### Update rule (owner's decision, 2026-12-24)
+Anything that isn't a main system change ships as an **app update** (small signed bundle, restarts only Faction, no reboot); only main system changes (packages, units, udev, `/etc`, image scripts) ship as a **full OS update**. Details and the exact split: `AGENTS.md`. The `ships-as` check on each PR says which one it is. `build-image.yml` no longer runs on app-only pushes (the daily build still does); `app-bundle.yml` publishes app updates to the rolling `faction-app` release, signed with the `FACTION_APP_SIGNING_KEY` secret.
+
 ## Test and deploy
 - Tests: `pip install pytest pytest-asyncio pytest-aiohttp cryptography dbus-fast evdev pyudev aiohttp qrcode pillow PySide6`, then `QT_QPA_PLATFORM=offscreen python -m pytest -q`.
 - Shell without daemons: `cd shell && python -m faction_shell --mock --no-dbus --windowed --page home`. For true visuals in a container use `xvfb-run` with `QT_QPA_PLATFORM=xcb` and `grabWindow()` (offscreen grabs drop MultiEffect and layer items).
-- Deploy to the MBP: merge to main, wait for `build-image`, then Settings > Updates > Check now (or `bootc upgrade` over SSH) and reboot. Cloud sessions can't reach the owner's LAN. The owner runs a Claude Code Remote Control session on the MBP and on their PC, and relays prompts and findings.
+- Deploy to the MBP: merge to main. App updates: wait for "Faction app update", then Settings > Updates > Check now (Faction restarts by itself when idle). Full OS updates: wait for `build-image`, Check now (or `bootc upgrade` over SSH), then reboot. Cloud sessions can't reach the owner's LAN. The owner runs a Claude Code Remote Control session on the MBP and on their PC, and relays prompts and findings.
 - Gotchas: Tailscale on a client machine hangs LAN pairing and SSH to the box (turn it off); don't run `gamescope-type` on the MBP (it crashed gamescope); scripts need exec bits; don't install Fedora `bluez` over Bazzite's `terra-bluez`.
 
 ## MBP recovery
