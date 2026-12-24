@@ -8,7 +8,8 @@
 # Per-profile by design (docs/USERS.md): uses the profile's default ~/.config/chromium, never a
 # shared --user-data-dir. Settings (~/.config/faction/settings.json):
 #   browser.engine  auto|chromium|chrome   (auto = Chrome Flatpak if it's installed, else Chromium)
-#   browser.scale   number                  (device scale factor; default 1.5 for 10-foot reading)
+#   browser.scale   number | "auto"         (device scale factor; auto = screen height / 720, so a
+#                                            1080p TV gets 1.5 and a 768p one 1.0; 1.5 if unknown)
 #   browser.hardware_decode on|off          (env FACTION_BROWSER_HW_DECODE overrides it for one run)
 set -euo pipefail
 
@@ -31,9 +32,26 @@ for key, default in zip(args[0::2], args[1::2]):
 PY
 }
 
-engine=auto scale=1.5 hardware_decode=on
-{ read -r engine; read -r scale; read -r hardware_decode; } < <(settings browser.engine auto browser.scale 1.5 browser.hardware_decode on) || true
+engine=auto scale=auto hardware_decode=on
+{ read -r engine; read -r scale; read -r hardware_decode; } < <(settings browser.engine auto browser.scale auto browser.hardware_decode on) || true
 scale="${FACTION_BROWSER_SCALE:-$scale}"
+# The screen in X pixels (gamescope's Xwayland root), when there is one to read.
+root_size() {
+  [ -n "${DISPLAY:-}" ] && command -v xwininfo >/dev/null || return 1
+  xwininfo -root 2>/dev/null | awk '/^ *Width:/ {w=$2} /^ *Height:/ {h=$2}
+    END { if (w > 0 && h > 0) print w, h; else exit 1 }'
+}
+root_w="" root_h=""
+read -r root_w root_h < <(root_size) || true
+if [ "$scale" = auto ]; then
+  # Pages are laid out for a 720-CSS-pixel-tall screen: 1.5 on 1080p made a 768p TV only 512 CSS
+  # pixels tall, so streaming players didn't fit and their controls sat below the screen.
+  if [ -n "$root_h" ]; then
+    scale="$(awk -v h="$root_h" 'BEGIN { s = int(h / 720 * 4 + 0.5) / 4; if (s < 1) s = 1; print s }')"
+  else
+    scale=1.5
+  fi
+fi
 hardware_decode="${FACTION_BROWSER_HW_DECODE:-$hardware_decode}"
 app_url=""
 args=()
@@ -133,13 +151,8 @@ flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
 # window kept Chromium's default size and its default 10,10 position (15,15 at scale 1.5): on the TV
 # that showed as a black bar along the top and a page that never filled the screen. Open it at the
 # screen's own size instead. --window-size is in device-independent pixels, so divide by the scale.
-screen_size() {
-  [ -n "${DISPLAY:-}" ] && command -v xwininfo >/dev/null || return 1
-  xwininfo -root 2>/dev/null | awk -v s="$scale" '
-    /^ *Width:/ {w=$2} /^ *Height:/ {h=$2}
-    END { if (w > 0 && h > 0 && s > 0) printf "%d,%d\n", int(w / s + 0.5), int(h / s + 0.5); else exit 1 }'
-}
-if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && size="$(screen_size)"; then
+if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && [ -n "$root_w" ]; then
+  size="$(awk -v w="$root_w" -v h="$root_h" -v s="$scale" 'BEGIN { printf "%d,%d", int(w / s + 0.5), int(h / s + 0.5) }')"
   flags+=(--window-position=0,0 --window-size="$size")
 fi
 

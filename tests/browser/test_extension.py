@@ -187,5 +187,13 @@ def test_launcher_opens_at_screen_size_under_gamescope(tmp_path):
 
     args = launch({**base, "GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"})
     assert "--window-position=0,0" in args and "--window-size=1280,720" in args
+    # Automatic scale: 1080p -> 1.5; a 768p TV (the MacBook on the plasma) -> 1.0, not a
+    # 512-CSS-pixel-tall page.
+    auto = {k: v for k, v in base.items() if k != "FACTION_BROWSER_SCALE"}
+    args = launch({**auto, "GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"})
+    assert "--force-device-scale-factor=1.5" in args and "--window-size=1280,720" in args
+    (tmp_path / "xwininfo").write_text('#!/bin/sh\necho "  Width: 1360"\necho "  Height: 768"\n')
+    args = launch({**auto, "GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"})
+    assert "--force-device-scale-factor=1" in args and "--window-size=1360,768" in args
     # Desktop mode has a real window manager: leave Chromium alone there.
     assert not any(a.startswith("--window-size") for a in launch(base))

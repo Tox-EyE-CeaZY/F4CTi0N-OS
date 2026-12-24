@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>player that cannot be pinned</title>
+<style>
+html { transform: translateY(150px); }  /* a layout the pinning cannot undo */
+body { margin: 0; font: 20px sans-serif; background: #222; }
+header { height: 120px; background: #446; position: sticky; top: 0; z-index: 10; }
+#player { position: relative; width: 70vw; margin: 40px; }
+#player video { width: 100%; height: 60vh; background: #000; display: block; }
+#controls { position: absolute; bottom: 0; left: 0; right: 0; height: 40px; background: rgba(0,0,0,.5); }
+#preview { width: 60vw; height: 40vh; }
+.tall { height: 2000px; }
+</style></head>
+<body>
+<header>Site header</header>
+<button id="play">Watch</button>
+<div id="player"><video id="v" playsinline></video><div id="controls"></div>
+  <button id="skipintro" style="display:none;position:absolute;right:20px;bottom:60px" onclick="window.skipped=true">Skip Intro</button></div>
+<video id="preview" muted loop></video>
+<div class="tall"></div>
+<script>
+// A 30 fps canvas stream stands in for the site's video (no media files needed).
+function stream() {
+  const c = document.createElement("canvas"); c.width = 320; c.height = 180;
+  const g = c.getContext("2d"); let n = 0;
+  setInterval(() => { g.fillStyle = `hsl(${n++ % 360},60%,40%)`; g.fillRect(0, 0, 320, 180); }, 33);
+  return c.captureStream(30);
+}
+document.getElementById("preview").srcObject = stream();
+document.getElementById("preview").play();
+document.getElementById("play").addEventListener("click", () => {
+  const v = document.getElementById("v"); v.srcObject = stream(); v.play();
+});
+</script>
+</body></html>

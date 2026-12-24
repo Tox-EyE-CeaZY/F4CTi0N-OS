@@ -103,7 +103,7 @@
     return box;
   }
   function wantsTV(v) {
-    if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || passthrough()) return false;
+    if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || declined.has(v) || passthrough()) return false;
     if (v.muted || v.volume === 0) return false;              // autoplay previews and hero trailers
     const skinInput = (window.__factionTvApp && window.__factionTvApp.lastInput) || 0;  // keys content/tvapp.js took
     const inSession = tvSession === location.href;
@@ -183,6 +183,24 @@
     fitBox(box);   // pinned over the window right away; also makes the video fill the box in full screen
     tellParent(true);
     wantFullscreen();
+    requestAnimationFrame(() => requestAnimationFrame(checkPinned));
+  }
+  // Scrolling is locked only while the player really covers the window. If the site's layout still
+  // keeps it from filling the screen (part of it, and its controls, off screen with no way to
+  // scroll there), give the page back: no TV video mode for that video, normal navigation and
+  // scrolling, the player scrolled into view.
+  const declined = new WeakSet();
+  function pinnedOk() {
+    if (!tvVideo || tvVideo.mode === "fullscreen" || document.fullscreenElement) return true;
+    const r = tvVideo.box.getBoundingClientRect();
+    return r.top <= 1 && r.left <= 1 && r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1;
+  }
+  function checkPinned() {
+    if (pinnedOk()) return;
+    const { video, box } = tvVideo;
+    declined.add(video);
+    leaveTV(false);
+    box.scrollIntoView({ block: "center" });
   }
   function swapTV(v) {
     // The ad ended and the show's own video started (or the other way round): move over to it.
@@ -195,6 +213,7 @@
     // the window meanwhile) and go back to full screen on the next key press.
     if (fs) document.exitFullscreen().catch(() => {});
     wantFullscreen();
+    requestAnimationFrame(() => requestAnimationFrame(checkPinned));
   }
   function leaveTV(endSession = true) {
     if (!tvVideo) return;
@@ -208,7 +227,12 @@
   function tvKey(act) {
     const v = tvVideo.video;
     wantFullscreen();   // a key press is a fresh gesture
-    if (act === "select") { v.paused ? v.play() : v.pause(); return true; }
+    if (act === "select") {
+      const skip = playerSkipButton();
+      if (skip) { activate(skip); return true; }
+      v.paused ? v.play() : v.pause();
+      return true;
+    }
     if (act === "left" || act === "right") {
       if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration - 1, v.currentTime + (act === "left" ? -10 : 10)));
       wakeControls();
@@ -217,6 +241,22 @@
     if (act === "up" || act === "down") { wakeControls(); return true; }
     if (act === "back") { leaveTV(); goBack(); return true; }
     return false;
+  }
+  // The player's own "Skip Intro" / "Skip Recap" / "Next Episode" buttons: in full screen the ring
+  // is hidden, so OK presses one while it is on screen. Ads have no such button on these sites
+  // and nothing here skips them: an ad's own "skip" is left to the site.
+  const SKIP_RE = /^\s*(skip (intro|recap|credits|opening|preview)|next episode|play next|watch next)\b/i;
+  function playerSkipButton() {
+    const box = tvVideo.box;
+    for (const b of box.querySelectorAll("button, [role=button], a")) {
+      const label = (b.innerText || b.getAttribute("aria-label") || "").trim();
+      if (!SKIP_RE.test(label) || /\bad\b|advert/i.test(label)) continue;
+      const r = b.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) continue;
+      if (b.checkVisibility && !b.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      return b;
+    }
+    return null;
   }
   function wakeControls() {
     const r = tvVideo.box.getBoundingClientRect();
@@ -237,7 +277,8 @@
   // (the site's own navigation) ends the session.
   setInterval(() => {
     if (tvSession && tvSession !== location.href) { tvVideo ? leaveTV() : (tvSession = null); return; }
-    if (tvVideo && !tvVideo.video.isConnected) leaveTV(false);
+    if (tvVideo && !tvVideo.video.isConnected) { leaveTV(false); return; }
+    if (tvVideo) checkPinned();   // the site re-laid out the page under the pinned player
   }, 1000);
 
   // ------------------------------------------------------------------ candidates
