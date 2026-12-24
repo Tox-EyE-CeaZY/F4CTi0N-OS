@@ -67,7 +67,7 @@ Overlay {
                    color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.body }
             // risk notices (docs/PACKAGE-FORMAT.md)
             Rectangle {
-                visible: pd.risk !== "safe"
+                visible: pd.isInstall && (pd.risk !== "safe" || (pd.p.warnings || []).length > 0)
                 width: parent.width; height: riskText.height + 40; radius: 20
                 color: pd.unsafe ? Qt.rgba(0.96, 0.25, 0.37, 0.22) : Qt.rgba(0.98, 0.75, 0.14, 0.18)
                 border.color: pd.unsafe ? Theme.bad : Theme.warn; border.width: 2
@@ -78,7 +78,9 @@ Overlay {
                         id: riskText
                         width: body.width - 110; wrapMode: Text.WordWrap
                         color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.small + 2
-                        text: pd.unsafe
+                        // The package service's own warnings (src/faction/pkg/risk.py), else a summary.
+                        text: (pd.p.warnings || []).length ? pd.p.warnings.join("\n")
+                              : pd.unsafe
                               ? "This can break " + Theme.brand + " or change it in ways that stop it working. Updates to " + Theme.brand + " may also break it."
                               : "This add-on runs code in the background and can change what you see."
                     }
