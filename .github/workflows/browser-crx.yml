@@ -46,8 +46,13 @@ jobs:
       - name: Pack CRX3
         if: steps.key.outputs.ok == 'true'
         run: |
-          version=$(jq -r .version browser/extension/manifest.json)
-          npx --yes crx3@1 -p "$RUNNER_TEMP/key.pem" -o faction-tv.crx browser/extension
+          # Chrome only installs an update when the version goes up, so every build gets its own:
+          # manifest major.minor + this workflow's run number.
+          base_version=$(jq -r .version browser/extension/manifest.json | cut -d. -f1-2)
+          version="$base_version.${{ github.run_number }}"
+          cp -r browser/extension "$RUNNER_TEMP/extension"
+          jq --arg v "$version" '.version = $v' browser/extension/manifest.json > "$RUNNER_TEMP/extension/manifest.json"
+          npx --yes crx3@1 -p "$RUNNER_TEMP/key.pem" -o faction-tv.crx "$RUNNER_TEMP/extension"
           base="https://github.com/${{ github.repository }}/releases/download/$TAG"
           cat > update.xml <<XML
           <?xml version='1.0' encoding='UTF-8'?>

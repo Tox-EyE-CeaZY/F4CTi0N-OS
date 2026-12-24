@@ -81,7 +81,7 @@ def test_later_launch_skips_setup(tmp_path):
     log.write_text("")
     r = run(env)
     assert r.returncode == 0, r.stderr
-    assert log.read_text().splitlines() == ["browser --engine chrome --app https://www.paramountplus.com/ hw=off"]
+    assert log.read_text().splitlines() == ["browser --engine chrome --app https://www.paramountplus.com/ --kiosk --hide-scrollbars hw=off"]
 
 
 def test_chrome_already_installed_sets_up_inline_and_opens(tmp_path):
@@ -89,7 +89,7 @@ def test_chrome_already_installed_sets_up_inline_and_opens(tmp_path):
     r = run(env)
     assert r.returncode == 0, r.stderr
     assert log.read_text().splitlines() == ["setup --keep-engine",
-                                            "browser --engine chrome --app https://www.paramountplus.com/ hw=off"]
+                                            "browser --engine chrome --app https://www.paramountplus.com/ --kiosk --hide-scrollbars hw=off"]
 
 
 def test_hardware_decode_setting(tmp_path):
@@ -135,3 +135,16 @@ def test_chrome_setup_installs_through_package_service(tmp_path):
     assert r.returncode != 0
     assert "faction-pkg store-install com.google.Chrome --name Google Chrome" in lines
     assert not any(l.startswith("flatpak install") for l in lines)
+
+
+def test_image_ships_chrome_policy_that_force_installs_the_overlay(tmp_path):
+    """Flathub Chrome reads managed policy only from the host's /etc/opt/chrome/policies (its
+    launcher links them into the sandbox); per-user folders are ignored. Without this file the TV
+    overlay (highlight, on-screen keyboard, cursor) never loaded in Paramount+."""
+    import json
+    (tmp_path / "usr/share/faction/browser").mkdir(parents=True)
+    (tmp_path / "usr/share/faction/browser/chrome-update-url").write_text("https://example.invalid/update.xml\n")
+    subprocess.run(["bash", str(ROOT / "browser/install.sh"), str(tmp_path)], check=True)
+    policy = json.loads((tmp_path / "etc/opt/chrome/policies/managed/faction.json").read_text())
+    assert policy["ExtensionInstallForcelist"] == ["mokjfccjecogefgboilnhdkgbcpimamh;https://example.invalid/update.xml"]
+    assert policy["NativeMessagingAllowlist"] == ["org.faction.browser"]

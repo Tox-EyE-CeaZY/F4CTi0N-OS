@@ -224,3 +224,25 @@ def test_install_prompt_round_trip(pwr, tmp_path, server):
         assert "tube.faction" in log.read_text()
     finally:
         c.close()
+
+
+def test_started_video_fills_the_screen_and_back_leaves(ctx, server):
+    """A video the person starts fills the TV (no site header, no scrolling); a muted autoplay
+    preview doesn't. OK pauses, Back leaves the video like the page's Back."""
+    pg = ctx.new_page()
+    pg.goto(server + "/grid.html")
+    pg.goto(server + "/player.html")
+    pg.wait_for_timeout(500)
+    assert pg.evaluate("document.fullscreenElement === null && !document.documentElement.hasAttribute('data-faction-tv-video')")
+    pg.focus("#play")
+    press(pg, "Enter")
+    pg.wait_for_timeout(800)
+    box = pg.evaluate("""(() => { const v = document.getElementById('v').getBoundingClientRect();
+        const f = document.fullscreenElement; return {fs: f && f.id, w: v.width, h: v.height}; })()""")
+    assert box["fs"] == "player" or (box["w"] >= 1270 and box["h"] >= 710), box
+    press(pg, "Enter")
+    assert pg.evaluate("document.getElementById('v').paused")
+    press(pg, "Escape")
+    pg.wait_for_timeout(500)
+    assert pg.url.endswith("/grid.html")
+    pg.close()

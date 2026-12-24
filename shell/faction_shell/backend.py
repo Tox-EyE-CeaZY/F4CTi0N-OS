@@ -759,6 +759,19 @@ class Devices(QObject):
     def refresh(self):
         self.bus.call_json("Input", "ListDevices", cb=self._got_devices, default=[])
         self.bus.call_json("Pairing", "State", cb=self._got_state, default=None)
+        self._send_screen_size()
+
+    def _send_screen_size(self):
+        """inputd tracks the cursor for edge scrolling in mouse mode; under gamescope our screen
+        is the size apps get, which is what the cursor is clamped to."""
+        try:
+            from PySide6.QtGui import QGuiApplication
+            size = QGuiApplication.primaryScreen().size()
+            w, h = size.width(), size.height()
+        except Exception:
+            return
+        if w > 0 and h > 0:
+            self.bus.call("Input", "SetScreenSize", int(w), int(h))
 
     def _got_devices(self, res, err):
         self._devices = res or []

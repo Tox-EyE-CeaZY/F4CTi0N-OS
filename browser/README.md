@@ -81,7 +81,9 @@ The remote drives it the way YouTube on a TV is driven: arrows, OK, Back (= Esca
   the `DisableLoadExtensionCommandLineSwitch` feature is turned off, so the launcher turns it off.
 - **Google Chrome Flatpak** (optional, for Widevine): `faction-browser-chrome-setup`. Branded Chrome dropped `--load-extension`
   in v137, so the extension is force-installed by policy from a signed CRX that CI publishes
-  (`/usr/share/faction/browser/chrome-update-url`). The native host runs on the host through `flatpak-spawn --host`.
+  (`/usr/share/faction/browser/chrome-update-url`). The policy is `/etc/opt/chrome/policies/managed/faction.json`
+  in the image: the Flatpak has host-etc access and its launcher links those files into the sandbox
+  (per-user policy folders are ignored). Each CRX build gets version `<major>.<minor>.<run number>` so Chrome updates it. The native host runs on the host through `flatpak-spawn --host`.
 
 Profiles: each F4CTi0N profile is a Linux user, so the launcher uses the default `~/.config/chromium` and never a
 shared `--user-data-dir`. Guest runs in normal mode because its home is wiped at sign-out
