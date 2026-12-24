@@ -81,7 +81,7 @@ def test_later_launch_skips_setup(tmp_path):
     log.write_text("")
     r = run(env)
     assert r.returncode == 0, r.stderr
-    assert log.read_text().splitlines() == ["browser --engine chrome --app https://www.paramountplus.com/ --kiosk --hide-scrollbars hw=off"]
+    assert log.read_text().splitlines() == ["browser --engine chrome --app https://www.paramountplus.com/home/ --kiosk --hide-scrollbars hw=off"]
 
 
 def test_chrome_already_installed_sets_up_inline_and_opens(tmp_path):
@@ -89,7 +89,7 @@ def test_chrome_already_installed_sets_up_inline_and_opens(tmp_path):
     r = run(env)
     assert r.returncode == 0, r.stderr
     assert log.read_text().splitlines() == ["setup --keep-engine",
-                                            "browser --engine chrome --app https://www.paramountplus.com/ --kiosk --hide-scrollbars hw=off"]
+                                            "browser --engine chrome --app https://www.paramountplus.com/home/ --kiosk --hide-scrollbars hw=off"]
 
 
 def test_hardware_decode_setting(tmp_path):
