@@ -15,8 +15,11 @@ wasn't built for. A change to any base file therefore needs a new OS image.
   app_bundle.py info                      -> JSON {seq, commit, fingerprint}
   app_bundle.py build --out DIR --source OWNER/REPO
                                           -> DIR/faction-app-<seq>.tar.gz + DIR/manifest.json
+<<<<<<< HEAD
   app_bundle.py classify BASE_REF [--summary FILE]
                                           -> JSON {ships_as: app|os, base_changes: [...]}
+=======
+>>>>>>> origin/main
   app_bundle.py sign DIR/manifest.json    -> DIR/manifest.json.sig (Ed25519 key in env
                                              FACTION_APP_SIGNING_KEY, PEM)
 
@@ -74,6 +77,7 @@ def _copytree(src: Path, dst: Path) -> None:
                     ignore=shutil.ignore_patterns(*SKIP_PARTS, "*.pyc"))
 
 
+<<<<<<< HEAD
 def stage(root: Path, repo: Path = REPO) -> None:
     """Lay out the files the Containerfile adds to the image, the same way it does."""
     _copytree(repo / "image/files", root)
@@ -82,6 +86,16 @@ def stage(root: Path, repo: Path = REPO) -> None:
     _copytree(repo / "shell", root / "usr/share/faction/shell")
     _copytree(repo / "sdk", root / "usr/share/faction/sdk")
     subprocess.run(["bash", str(repo / "browser/install.sh"), str(root)], check=True,
+=======
+def stage(root: Path) -> None:
+    """Lay out the files the Containerfile adds to the image, the same way it does."""
+    _copytree(REPO / "image/files", root)
+    py = root / "usr/lib/faction/python/faction"
+    _copytree(REPO / "src/faction", py)
+    _copytree(REPO / "shell", root / "usr/share/faction/shell")
+    _copytree(REPO / "sdk", root / "usr/share/faction/sdk")
+    subprocess.run(["bash", str(REPO / "browser/install.sh"), str(root)], check=True,
+>>>>>>> origin/main
                    stdout=subprocess.DEVNULL)
     # configure.sh: chmod +x /usr/bin/faction-* /usr/libexec/faction/*
     for pattern in ("usr/bin/faction-*", "usr/libexec/faction/*"):
@@ -112,6 +126,7 @@ def _entry_hash(rel: str, p: Path) -> str:
     return f"{rel}\0{h.hexdigest()}\n"
 
 
+<<<<<<< HEAD
 def base_entries(root: Path, repo: Path = REPO) -> list[str]:
     """One line per base input: staged non-app files plus the image recipe."""
     out = [_entry_hash(rel, p) for rel, p in walk(root) if not is_app(rel) and rel not in GENERATED]
@@ -166,6 +181,23 @@ def summary_md(res: dict) -> str:
             "\n\nIf this is really app work, move it out of base (AGENTS.md, update rule).\n")
 
 
+=======
+def fingerprint(root: Path) -> str:
+    """Hash of every base input: staged non-app files plus the image recipe."""
+    h = hashlib.sha256()
+    for rel, p in walk(root):
+        if not is_app(rel) and rel not in GENERATED:
+            h.update(_entry_hash(rel, p).encode())
+    recipe = [("Containerfile", REPO / "image/Containerfile")]
+    # This builder isn't part of the image; what it changes shows up in the staged files.
+    recipe += [(f"scripts/{rel}", p) for rel, p in walk(REPO / "image/scripts")
+               if rel != "app_bundle.py"]
+    for rel, p in recipe:
+        h.update(_entry_hash("@image/" + rel, p).encode())
+    return h.hexdigest()[:32]
+
+
+>>>>>>> origin/main
 def info() -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -225,9 +257,12 @@ def main(argv: list[str]) -> int:
     b = sub.add_parser("build")
     b.add_argument("--out", required=True, type=Path)
     b.add_argument("--source", required=True, help="OWNER/REPO the release lives in")
+<<<<<<< HEAD
     c = sub.add_parser("classify")
     c.add_argument("base_ref")
     c.add_argument("--summary", type=Path, help="append a Markdown summary here (CI)")
+=======
+>>>>>>> origin/main
     sg = sub.add_parser("sign")
     sg.add_argument("manifest", type=Path)
     a = ap.parse_args(argv)
@@ -237,6 +272,7 @@ def main(argv: list[str]) -> int:
             raise SystemExit("FACTION_APP_SIGNING_KEY is not set: refusing to publish unsigned")
         print(sign(a.manifest, key))
         return 0
+<<<<<<< HEAD
     if a.cmd == "classify":
         res = classify(a.base_ref)
         if a.summary:
@@ -244,6 +280,8 @@ def main(argv: list[str]) -> int:
                 f.write(summary_md(res))
         print(json.dumps(res, indent=1))
         return 0
+=======
+>>>>>>> origin/main
     res = info() if a.cmd == "info" else build(a.out, a.source)
     print(json.dumps(res, indent=1))
     return 0

@@ -99,7 +99,8 @@
   function wantsTV(v) {
     if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || passthrough()) return false;
     if (v.muted || v.volume === 0) return false;              // autoplay previews and hero trailers
-    if (Date.now() - lastInputAt > TV_INPUT_WINDOW_MS) return false;
+    const skinInput = (window.__factionTvApp && window.__factionTvApp.lastInput) || 0;  // keys content/tvapp.js took
+    if (Date.now() - Math.max(lastInputAt, skinInput) > TV_INPUT_WINDOW_MS) return false;
     const r = v.getBoundingClientRect();
     return r.width >= innerWidth * 0.4 && r.height >= innerHeight * 0.3;
   }
@@ -813,8 +814,9 @@
   }
 
   // ------------------------------------------------------------------ keyboard wiring
+  const tvApp = () => TOP && window.__factionTvApp && window.__factionTvApp.active; // content/tvapp.js owns the keys
   function onKeyDown(e) {
-    if (!e.isTrusted) return;
+    if (!e.isTrusted || tvApp()) return;
     // Home belongs to F4CTi0N (the shell takes over); don't let Chromium also jump to its home page.
     if (e.key === "BrowserHome") { e.preventDefault(); e.stopImmediatePropagation(); return; }
     const act = Keys.action(e);
@@ -838,7 +840,7 @@
     if (doAction(act, "down", e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); }
   }
   function onKeyUp(e) {
-    if (!e.isTrusted) return;
+    if (!e.isTrusted || tvApp()) return;
     const act = Keys.action(e);
     if (!act) return;
     if (state.mode === "cursor" && ["up", "down", "left", "right"].includes(act)) { cursorHold(act, false); e.preventDefault(); return; }
@@ -848,7 +850,7 @@
   }
   // Escape the page did not handle → our Back.
   function onKeyDownBubble(e) {
-    if (!e.isTrusted || Keys.action(e) !== "back" || e.defaultPrevented) return;
+    if (!e.isTrusted || tvApp() || Keys.action(e) !== "back" || e.defaultPrevented) return;
     if (osk || oskRemote || layers.length || state.mode === "cursor" || passthrough()) return;
     if (fullscreenMedia()) return;
     if (pageBack()) e.preventDefault();
