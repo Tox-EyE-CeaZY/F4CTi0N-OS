@@ -508,6 +508,38 @@ def test_welcome_back_off_wakes_straight_through(qapp, tmp_path, monkeypatch):
     assert sh.power_.welcomeSeconds == 60
 
 
+def test_remote_reports_what_its_power_sent(qapp, tmp_path, monkeypatch):
+    """onn remote: its Power fires the stored IR code before we can change it. Believe what it sent."""
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.power_.enterScreenOff()                                            # idle screen-off, TV left on
+    clk.t += 600
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_off", "onn-ir"])    # stored Off: TV just went off
+    spin(qapp)
+    assert sh.power_.screenOff and not sh.power_.welcoming               # stays asleep
+    assert tv_calls(ran)[-1] == ["--next", "on"]
+    clk.t += 5
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_on", "onn-ir"])     # next press: On
+    spin(qapp)
+    assert not sh.power_.screenOff and sh.power_.welcoming
+    clk.t += 10
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_on", "onn-ir"])     # TV missed it, pressed again
+    spin(qapp)
+    assert sh.power_.welcoming and sh.power_.welcomeLeft == sh.power_.welcomeSeconds
+    clk.t += 2
+    sh.power_.confirmWake()
+    assert tv_calls(ran)[-1] == ["--next", "off"]
+    clk.t += 60
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_off", "onn-ir"])    # Power while awake: TV off
+    spin(qapp)
+    assert sh.power_.screenOff and tv_calls(ran)[-1] == ["--send", "off", "--next", "on"]
+
+
+def test_tv_actions_are_injectable_not_remappable():
+    from faction.input.core import action_catalog, signal_only, valid_action
+    assert valid_action("tv_on") and valid_action("tv_off") and signal_only("tv_off")
+    assert not any(a["action"].startswith("tv_") for a in action_catalog())
+
+
 def test_tv_power_hook_runs_backends(tmp_path):
     import subprocess
     from pathlib import Path
