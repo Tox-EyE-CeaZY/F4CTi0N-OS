@@ -13,12 +13,19 @@ The fix: when a real (spontaneous) key arrives at one of our windows while Qt's 
 something else (or nothing), bounce the X input focus (PointerRoot, then that window) so X sends
 a fresh FocusIn, which reactivates the window. Then replay the presses that arrived meanwhile.
 Nothing is lost and nothing is done twice. Only on xcb (gamescope's Xwayland); a no-op elsewhere.
+
+Second way in (Check now, Input switcher, a launch that never showed a window): the X input focus
+itself ends up on nothing (None/root) or on the hidden overlay window, so no key reaches the shell
+at all and the check above never runs. inputd also announces every remote press over D-Bus
+(org.faction.Input.Action), which still arrives, so each press also checks where X sends keys. When
+nobody valid has them, the focus goes to the window gamescope shows (GAMESCOPE_FOCUSED_WINDOW, the
+shell's when that is unset), and if that is the shell, the press is replayed as its key.
 """
 from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtQuick import QQuickWindow
 
@@ -28,11 +35,19 @@ RETRY_MS = 60          # wait for the FocusIn this long, then check
 TRIES = 5              # then give up on this batch (the next press tries again)
 MAX_PENDING = 8        # presses kept for replay while recovering
 
+# remote actions (org.faction.Input.Action) that are plain keys in the shell, for replay
+ACTION_KEYS = {"up": Qt.Key_Up, "down": Qt.Key_Down, "left": Qt.Key_Left, "right": Qt.Key_Right,
+               "select": Qt.Key_Return, "back": Qt.Key_Escape}
+
 
 class KeyFocusRescue(QObject):
-    def __init__(self, parent=None, refocus=None, focus_window=None):
+    def __init__(self, parent=None, refocus=None, focus_window=None, main=None, overlay=None, x_state=None,
+                 bounce=None):
         super().__init__(parent)
         self._refocus_fn = refocus or self._x_refocus   # tests pass fakes
+        self._main, self._overlay = main, overlay       # the shell's two windows (for the D-Bus check)
+        self._x_state_fn = x_state or self._x_state
+        self._bounce_fn = bounce or self._x_bounce
         self._focus_window = focus_window or QGuiApplication.focusWindow
         self._dpy = None
         self._window = None
@@ -75,6 +90,89 @@ class KeyFocusRescue(QObject):
             self._timer.start()
         return True
 
+    def attach(self, main, overlay, bus=None):
+        """After QML loads: the shell's windows, and the bus whose remote actions trigger the X check."""
+        self._main, self._overlay = main, overlay
+        if bus is not None:
+            bus.factionSignal.connect(self.on_bus_signal)
+
+    # ---- the X focus itself lost (no key reaches us at all) ----
+    def on_bus_signal(self, comp, member, args):
+        """Connected to Bus.factionSignal (queued to this thread)."""
+        if comp == "Input" and member == "Action" and args:
+            self.on_remote_action(str(args[0]))
+
+    def on_remote_action(self, action: str) -> bool:
+        """A remote press, as inputd announced it. True when the X focus had to be fixed."""
+        main = self._main
+        if main is None or self._window is not None:
+            return False
+        try:
+            focus, shown = self._x_state_fn()
+        except Exception as e:                   # no X connection: nothing to check
+            log.debug("X state unavailable: %s", e)
+            return False
+        ours = {int(main.winId())}
+        ov = self._overlay
+        ov_id = int(ov.winId()) if ov is not None else 0
+        if ov_id and ov.isVisible() and ov.property("hasKeys"):
+            ours.add(ov_id)                      # a menu over an app: the overlay should have the keys
+        if focus in ours:
+            return False                         # keys reach us; a deaf window is the key filter's job
+        if focus and focus != ov_id:
+            return False                         # another app has the keys (it's on screen): fine
+        target = shown if shown and shown != ov_id else int(main.winId())
+        self.rescues += 1
+        log.warning("remote %r pressed but X sends keys to %s: giving them to %s", action,
+                    hex(focus) if focus else "nothing", hex(target))
+        if target != int(main.winId()):
+            self._safe_bounce(target)
+            return True
+        key = ACTION_KEYS.get(action)
+        if key is not None:
+            self._pending.append((int(key), 0, "\r" if action == "select" else ""))
+        self._window = main
+        self._tries = 0
+        self._refocus(main)
+        self._timer.start()
+        return True
+
+    def _safe_bounce(self, wid):
+        try:
+            self._bounce_fn(wid)
+        except Exception as e:
+            log.warning("X focus bounce failed: %s", e)
+
+    def _display(self):
+        from Xlib import display              # python3-xlib, in the image
+        if self._dpy is None:
+            self._dpy = display.Display()
+        return self._dpy
+
+    def _x_state(self):
+        """(window with the X input focus or 0 for none/root, GAMESCOPE_FOCUSED_WINDOW or 0)."""
+        if QGuiApplication.platformName() != "xcb":
+            raise RuntimeError("not X")
+        from Xlib import X
+        d = self._display()
+        root = d.screen().root
+        f = d.get_input_focus().focus
+        focus = 0 if isinstance(f, int) else int(f.id)
+        if focus == int(root.id):
+            focus = 0
+        prop = root.get_full_property(d.intern_atom("GAMESCOPE_FOCUSED_WINDOW"), X.AnyPropertyType)
+        shown = int(prop.value[0]) if prop is not None and len(prop.value) else 0
+        return focus, shown
+
+    def _x_bounce(self, wid: int):
+        from Xlib import X
+        d = self._display()
+        # Setting the focus to the window it already has makes X send nothing. Going through
+        # PointerRoot first makes the second call a real change, with a FocusIn Qt acts on.
+        d.set_input_focus(X.PointerRoot, X.RevertToPointerRoot, X.CurrentTime)
+        d.set_input_focus(wid, X.RevertToParent, X.CurrentTime)
+        d.sync()
+
     # ---- recovery ----
     def _refocus(self, window):
         try:
@@ -86,15 +184,7 @@ class KeyFocusRescue(QObject):
     def _x_refocus(self, window):
         if QGuiApplication.platformName() != "xcb":
             return
-        from Xlib import X, display              # python3-xlib, in the image
-        if self._dpy is None:
-            self._dpy = display.Display()
-        d = self._dpy
-        # Setting the focus to the window it already has makes X send nothing. Going through
-        # PointerRoot first makes the second call a real change, with a FocusIn Qt acts on.
-        d.set_input_focus(X.PointerRoot, X.RevertToPointerRoot, X.CurrentTime)
-        d.set_input_focus(int(window.winId()), X.RevertToParent, X.CurrentTime)
-        d.sync()
+        self._x_bounce(int(window.winId()))
 
     def _check(self):
         w = self._window
@@ -126,7 +216,8 @@ def _mods(value: int):
 
 
 def install(app) -> KeyFocusRescue | None:
-    """Only under X (gamescope's Xwayland); Wayland and offscreen manage focus themselves."""
+    """Only under X (gamescope's Xwayland); Wayland and offscreen manage focus themselves.
+    Call attach() once the windows exist."""
     if QGuiApplication.platformName() != "xcb":
         return None
     r = KeyFocusRescue(app)

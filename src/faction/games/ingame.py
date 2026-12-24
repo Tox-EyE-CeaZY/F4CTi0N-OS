@@ -435,6 +435,15 @@ class Session:
             log.warning("launch %s: only small windows after %.0f s", app.id, waited)
             return True
         log.warning("launch %s: no window after %.0f s", app.id, waited)
+        with self._lock:
+            # Nothing on screen: stop treating it as the app in front. Otherwise every menu and toast
+            # went to the overlay window "over" an app that isn't there, and the focus list kept
+            # pointing gamescope at a window that never came (the remote then reached nothing).
+            if self.front == app.id and self.apps.get(app.id) is app:
+                log.info("launch %s: Faction back in front", app.id)
+                self._show(None)
+                self.release_foreign_input()
+        self._start_guard()
         return False
 
     def _stack(self) -> list[int]:

@@ -460,7 +460,7 @@ FocusScope {
         Panel {
             Heading { text: "Updates" }
             SettingRow { label: "System"; value: (Updates.status.os && Updates.status.os.current) || "—"
-                         detail: Updates.status.error ? "Status unavailable · select Check now to retry"
+                         detail: Updates.status.error ? Updates.status.error + " · select Check now to retry"
                                : !Updates.status.os ? "Loading update status…"
                                : Updates.status.os.checking ? "Checking…"
                                : Updates.ready ? "Update ready: restart to apply"

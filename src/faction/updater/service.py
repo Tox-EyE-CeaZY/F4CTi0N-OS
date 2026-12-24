@@ -66,6 +66,7 @@ class UpdaterInterface(ServiceInterface):
         super().__init__("org.faction.Updater")
         self._checking = False
         self._task: asyncio.Task | None = None
+        self._last_os: dict | None = None        # last good answer, for while bootc is busy
 
     # ---------- queries ----------
     @method()
@@ -77,12 +78,20 @@ class UpdaterInterface(ServiceInterface):
             st, running = await asyncio.wait_for(asyncio.gather(
                 asyncio.to_thread(upd.bootc_status), asyncio.to_thread(timer_running)), timeout=8)
         except (TimeoutError, OSError, subprocess.SubprocessError):
-            return json.dumps({"error": "Update status unavailable"})
+            # `bootc status` waits while an update is downloading (Check now, or the 6-hourly timer).
+            # That isn't an error: show what we last knew, marked as checking.
+            if self._last_os:
+                return json.dumps({"os": dict(self._last_os, checking=True)})
+            if self._checking:
+                return json.dumps({"error": "Downloading an update. Details show when it finishes."})
+            return json.dumps({"error": "The system is busy. Try again in a minute."})
         os_ = {"current": _label(st.get("booted")), "checking": self._checking or running}
         if st.get("staged"):
             os_["staged"] = _label(st["staged"])
         if st.get("rollback"):
             os_["rollback"] = _label(st["rollback"])
+        if os_["current"]:
+            self._last_os = {k: v for k, v in os_.items() if k != "checking"}
         return json.dumps({"os": os_})
 
     @method()

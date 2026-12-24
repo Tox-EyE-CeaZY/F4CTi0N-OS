@@ -96,3 +96,24 @@ def test_status_shape(monkeypatch, iface):
 ])
 def test_friendly_error(err, want):
     assert svc.friendly_error(err) == want
+
+
+def test_status_while_bootc_is_busy_keeps_the_last_answer(monkeypatch, iface):
+    """Check now starts a download; `bootc status` then waits on it. Settings showed "Status unavailable"."""
+    monkeypatch.setattr(core, "bootc_status", lambda: {"booted": {"version": "42.270", "digest": "sha256:1"}})
+    assert json.loads(asyncio.run(iface.status()))["os"]["current"] == "42.270"
+
+    def busy():
+        raise OSError("bootc is busy")
+    monkeypatch.setattr(core, "bootc_status", busy)
+    st = json.loads(asyncio.run(iface.status()))
+    assert st == {"os": {"current": "42.270", "checking": True}}
+
+
+def test_status_busy_with_nothing_known_says_why(monkeypatch, iface):
+    def busy():
+        raise OSError("bootc is busy")
+    monkeypatch.setattr(core, "bootc_status", busy)
+    assert "busy" in json.loads(asyncio.run(iface.status()))["error"]
+    iface._checking = True
+    assert "Downloading" in json.loads(asyncio.run(iface.status()))["error"]

@@ -5,6 +5,8 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 
 ## Unreleased
 - fixed: The quick menu fits the screen. With a YouTube video in picture-in-picture, the video moves up above the menu and stays in view, and the menu's now-playing row (press Up) has back, play/pause, next and stop. OK on the title goes back to the video. The menu's background is now solid enough to read over Home.
+- fixed: The remote could also stop working after "Check now" in Updates or after opening a menu while an app was still starting. The next button press now brings it back (and still does what you pressed).
+- fixed: Updates no longer says "Status unavailable" while an update is downloading. It keeps showing your version with "Checking…", or says why it can't check.
 - improved: YouTube now avoids video formats your device would have to decode on its processor. On the MacBook it asks for H.264, which the graphics chip plays in hardware, so it runs cooler and uses less power (YouTube usually offers H.264 only up to 1080p). A PC with a graphics card that handles VP9/AV1 keeps them and 4K. Change it in Settings › Apps › YouTube › Video format.
 - fixed: Siri Remote swipes go the way you swipe. The thumb's landing no longer counts as a swipe the other way, a quick flick moves one item, and a light tap on an edge no longer moves focus.
 - improved: The touch surface works like a laptop trackpad in mouse mode: slow moves are precise, quick ones cross the screen. Cursor mode in the browser now uses the real mouse pointer, so the touch surface moves it smoothly.
