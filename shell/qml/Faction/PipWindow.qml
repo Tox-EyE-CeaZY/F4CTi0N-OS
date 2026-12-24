@@ -1,13 +1,22 @@
 import QtQuick
 
 // Picture-in-picture: the YouTube video keeps playing in a corner after Home.
-// Play/Pause pauses it; hold Home (quick menu) for "Back to video" and "Close video".
+// Play/Pause pauses it. Hold Home (quick menu): the window lifts above the menu's bar and stays in
+// view, and the bar's now-playing row (Up) has back / play-pause / next / stop and OK = back to video.
 Item {
     id: pip
     readonly property bool shown: Pip.active && !Shell.greeter
+    // the quick menu is open: sit just above its bar (liftedBottom = its top), drawn over its dim
+    property bool lifted: false
+    property real liftedBottom: 330
+    property real liftedZ: 61
+    property real liftedRight: 64
     width: 512; height: 288
-    anchors { right: parent.right; bottom: parent.bottom; rightMargin: 64; bottomMargin: 64 }
+    anchors { right: parent.right; bottom: parent.bottom; rightMargin: lifted ? liftedRight : 64; bottomMargin: lifted ? liftedBottom + 24 : 64 }
+    Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+    Behavior on anchors.rightMargin { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
     z: 4
+    Binding on z { when: pip.lifted; value: pip.liftedZ }     // just over the quick menu, still under toasts
     visible: opacity > 0
     opacity: shown ? 1 : 0
     scale: shown ? 1 : 0.9
@@ -58,11 +67,12 @@ Item {
                 }
                 Text {
                     width: parent.width; elide: Text.ElideRight
-                    text: "Play/Pause  ·  Hold Home: back to video or close"
+                    text: pip.lifted ? "Press Up for video controls" : "Play/Pause  ·  Hold Home for controls"
                     color: Theme.textDim; font.family: Theme.font; font.pixelSize: 17
                 }
             }
         }
-        MouseArea { anchors.fill: parent; enabled: pip.shown; onClicked: Pip.expand() }
+        // the window itself is only a picture; the quick menu's row has the controls
+        MouseArea { anchors.fill: parent; enabled: pip.shown && !pip.lifted; onClicked: Pip.expand() }
     }
 }
