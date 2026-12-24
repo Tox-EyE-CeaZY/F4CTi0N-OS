@@ -117,3 +117,50 @@ def test_status_busy_with_nothing_known_says_why(monkeypatch, iface):
     assert "busy" in json.loads(asyncio.run(iface.status()))["error"]
     iface._checking = True
     assert "Downloading" in json.loads(asyncio.run(iface.status()))["error"]
+
+
+# ---- app updates waiting to install ("next") ----
+
+def test_check_now_installs_a_waiting_app_update(iface, monkeypatch):
+    monkeypatch.setattr(svc.UpdaterInterface, "_check_app",
+                        staticmethod(lambda: {"result": "up-to-date", "seq": 224}))
+    monkeypatch.setattr(core, "stage_os", lambda: {"ok": True, "staged": None, "error": ""})
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 224})
+    monkeypatch.setattr(core, "apply_pending", lambda detach=False: "started")
+    assert _check(iface) == [("CheckFinished", True,
+                              "Installing Faction update 224. Faction restarts in a moment.")]
+
+
+def test_check_now_says_waiting_instead_of_up_to_date(iface, monkeypatch):
+    monkeypatch.setattr(svc.UpdaterInterface, "_check_app",
+                        staticmethod(lambda: {"result": "up-to-date", "seq": 224}))
+    monkeypatch.setattr(core, "stage_os", lambda: {"ok": True, "staged": None, "error": ""})
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 224})
+    monkeypatch.setattr(core, "apply_pending", lambda detach=False: "busy")
+    ev = _check(iface)
+    assert ev[0] == ("UpdateReady", "app", "224")
+    assert ev[1][0] == "CheckFinished" and ev[1][1] and "downloaded" in ev[1][2]
+
+
+def test_apply_pending_waits_while_busy(monkeypatch):
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 224})
+    monkeypatch.setattr(core, "tv_idle", lambda: False)
+    monkeypatch.setattr(core, "_run", lambda *a, **k: pytest.fail("must not apply"))
+    assert core.apply_pending() == "busy"
+    monkeypatch.setattr(core, "app_status", lambda: {"next": None})
+    assert core.apply_pending() == "none"
+
+
+def test_apply_pending_runs_detached_when_idle(monkeypatch):
+    calls = []
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 224})
+    monkeypatch.setattr(core, "tv_idle", lambda: True)
+    monkeypatch.setattr(core, "_run", lambda cmd, timeout=0: calls.append(cmd) or _proc())
+    assert core.apply_pending(detach=True) == "started"
+    assert calls[0][0] == "systemd-run" and calls[0][-2:] == ["apply", "224"]
+
+
+def test_status_shows_pending_app_update(iface, monkeypatch):
+    monkeypatch.setattr(core, "app_status",
+                        lambda: {"image": {"seq": 218}, "linked": None, "next": 224})
+    assert svc.UpdaterInterface._app_info() == {"current": "218", "pending": "224"}

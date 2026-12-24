@@ -466,6 +466,12 @@ FocusScope {
                                : Updates.ready ? "Update ready: restart to apply"
                                : Updates.checkFailed ? "Last update check failed" : "No update staged"
                          activeFocusOnTab: true }
+            SettingRow { label: "Faction"; visible: !!Updates.status.app
+                         value: (Updates.status.app && Updates.status.app.current) || "—"
+                         detail: Updates.status.app && Updates.status.app.pending
+                                 ? "Update " + Updates.status.app.pending + " downloaded: installs when nothing is open or playing"
+                                 : "Up to date"
+                         activeFocusOnTab: true }
             // One vertical stop, with horizontal navigation inside the row.
             FocusScope {
                 activeFocusOnTab: true
