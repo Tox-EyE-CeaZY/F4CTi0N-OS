@@ -1299,3 +1299,72 @@ def test_player_pause_all_resumes_only_what_it_paused(qapp):
     tok = pl.pause_all()
     pl.resume_all(tok)
     assert pl._mpris.calls == []
+
+
+def test_kodi_playing_keeps_screen_on_and_gets_paused(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.modes._current = "tv"
+    kodi = {"ids": [1]}
+    paused = []
+    monkeypatch.setattr(sh.providers, "kodi_playing", lambda cb: cb(list(kodi["ids"])))
+    monkeypatch.setattr(sh.providers, "kodi_set_paused", lambda ids, p: paused.append((list(ids), p)))
+    monkeypatch.setattr(sh.providers, "game_in_front", lambda cb: cb(False))
+    monkeypatch.setattr(sh.providers, "focus_shell", lambda cb=None: cb and cb(False))
+    p = sh.power_
+    clk.t += 31 * 60                                     # a Kodi movie, 31 min without a button
+    p.checkIdle(); spin(qapp, ms=300)
+    assert not p.screenOff and not p.askingStillWatching
+    clk.t += 3 * 3600                                    # 3 h: Kodi paused, then the question
+    p.checkIdle()
+    assert spin(qapp, until=lambda: p.askingStillWatching)
+    assert paused == [([1], True)]
+    clk.t += 2
+    p.confirmWatching()
+    assert paused[-1] == ([1], False)
+    kodi["ids"] = []                                     # Kodi stopped: idle counts from here
+    clk.t += 31 * 60
+    p.checkIdle()
+    assert spin(qapp, until=lambda: p.screenOff)
+
+
+def test_kodi_jsonrpc_client():
+    import json
+    import socket
+    import threading
+    from faction_shell import kodi
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    port = srv.getsockname()[1]
+    calls = []
+
+    def serve():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            with c:
+                req = json.loads(c.recv(65536))
+                calls.append((req["method"], req.get("params")))
+                res = {"Player.GetActivePlayers": [{"playerid": 1, "type": "video"}, {"playerid": 0, "type": "audio"}],
+                       "Player.GetProperties": {"speed": 1 if (req.get("params") or {}).get("playerid") == 1 else 0},
+                       "Player.PlayPause": {"speed": 0}}[req["method"]]
+                # a notification first, then the reply split over two sends
+                c.sendall(b'{"jsonrpc":"2.0","method":"Player.OnAVChange","params":{}}')
+                body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": res}).encode()
+                c.sendall(body[:7])
+                c.sendall(body[7:])
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        assert kodi.playing(port=port) == [1]
+        kodi.set_paused([1], True, port=port)
+        assert calls[-1] == ("Player.PlayPause", {"playerid": 1, "play": False})
+    finally:
+        srv.close()
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    free = s.getsockname()[1]
+    s.close()
+    assert kodi.playing(port=free) == []                 # no Kodi: nothing playing, no error

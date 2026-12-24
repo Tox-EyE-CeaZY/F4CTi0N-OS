@@ -1775,8 +1775,7 @@ class Power(QObject):
         pip = getattr(self.shell, "pip", None)
         return bool((player is not None and player.playing) or (pip is not None and pip.playing))
 
-    @Slot()
-    def askStillWatching(self):
+    def askStillWatching(self, kodi_ids=None):
         """Long playback, no button pressed: pause first (autoplay stops here), then ask."""
         if self._off or self._welcome or self._asking:
             return
@@ -1784,6 +1783,9 @@ class Power(QObject):
         token = player.pause_all() if player is not None else {"own": False, "web": []}
         pip = getattr(self.shell, "pip", None)
         token["pip"] = bool(pip is not None and pip.playing and pip.set_paused(True))
+        token["kodi"] = list(kodi_ids or [])
+        if token["kodi"]:
+            self.shell.providers.kodi_set_paused(token["kodi"], True)
         self._ask_token = token
         self._asking = True
         self._entered = self._clock()
@@ -1813,6 +1815,8 @@ class Power(QObject):
         pip = getattr(self.shell, "pip", None)
         if token and token.get("pip") and pip is not None:
             pip.set_paused(False)
+        if token and token.get("kodi"):
+            self.shell.providers.kodi_set_paused(token["kodi"], False)
 
     @Slot()
     def demoStillWatching(self):
@@ -1885,7 +1889,7 @@ class Power(QObject):
     # --- idle ---
     @Slot()
     def checkIdle(self):
-        mins = self.idleMinutes
+        mins, hours = self.idleMinutes, self.stillHours
         if self._off or self._welcome or self._asking or self.shell._greeter or self._busy:
             return
         if self.shell.modes._current != "tv":
@@ -1894,21 +1898,37 @@ class Power(QObject):
         # screensaver APIs nobody serves), so our own view of playback is the real guard.
         if self._media_playing():
             self._last_active = self._clock()   # the nothing-playing countdown starts when it stops
-            hours = self.stillHours
             if hours > 0 and self._clock() - self._last_input >= hours * 3600:
                 self.askStillWatching()
             return
-        if mins <= 0 or self._clock() - self._last_active < mins * 60:
+        idle_due = mins > 0 and self._clock() - self._last_active >= mins * 60
+        still_due = hours > 0 and self._clock() - self._last_input >= hours * 3600
+        if not (idle_due or still_due):         # still_due alone: only Kodi can be playing unseen
             return
         self._busy = True
 
         def done(result, err):
             self._busy = False
-            if self._off or self._asking or self._clock() - self._last_active < mins * 60:
+            if self._off or self._asking:
                 return
             if not err and inhibited(result):
                 return
             if self._media_playing():
+                return
+            self._busy = True
+            self.shell.providers.kodi_playing(kodi_checked)
+
+        def kodi_checked(ids):
+            # Kodi (X11 under gamescope) has no MPRIS and nothing sees its screensaver inhibit
+            self._busy = False
+            if self._off or self._asking:
+                return
+            if ids:
+                self._last_active = self._clock()
+                if hours > 0 and self._clock() - self._last_input >= hours * 3600:
+                    self.askStillWatching(ids)
+                return
+            if mins <= 0 or self._clock() - self._last_active < mins * 60:
                 return
             self._busy = True
             self.shell.providers.game_in_front(game_checked)

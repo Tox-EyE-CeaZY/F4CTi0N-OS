@@ -59,6 +59,10 @@ Debug: `journalctl -t faction-tv-power -b`, `cat $XDG_RUNTIME_DIR/faction/tv-pow
   - **Power** → sleep now.
   - **No answer in 60 s** → sleep (screen off and `tv-power --send off --next on`, as in the table above).
     The video stays paused; after waking, press Play.
+- **Kodi** is seen through its JSON-RPC on `127.0.0.1:9090` (on by default: Settings › Services › Control ›
+  *Allow remote control from applications on this system*). Under gamescope Kodi is an X11 app with no
+  MPRIS, so this is the only way the shell knows it's playing. A Kodi movie keeps the screen on and gets
+  paused by "Still watching?" like anything else. If that Kodi setting is off, Kodi looks idle.
 - While the screen is off the power profile is set to `power-saver` (power-profiles-daemon or tuned-ppd,
   through `busctl`) and the previous profile comes back on wake. Skipped while a game is open.
 
