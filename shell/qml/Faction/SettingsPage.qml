@@ -538,6 +538,10 @@ FocusScope {
             SettingRow { label: "Desktop environment"; icon: "desktop"; chevron: true
                          detail: "Choose KDE Plasma, GNOME or another desktop for Desktop mode"
                          onClicked: Shell.requestDesktop(true) }
+            SettingRow { visible: !Shell.lite; label: "Android"; icon: "android"; chevron: true
+                         value: Shell.androidBusy ? "Downloading…" : ({ "tv": "Android TV", "tablet": "Tablet Android" }[Shell.androidFlavor] || "Not set up")
+                         detail: "Switch between Android TV and tablet Android. Each keeps its own apps."
+                         onClicked: Shell.switchAndroid() }
             SettingRow { label: Shell.safeMode ? "Leave Safe Mode" : "Safe Mode"; icon: "shield"
                          detail: Shell.safeMode ? "Customizations are off" : "Restart with all customizations off (or hold Back + Home for 10 s)"
                          onClicked: Shell.safeMode ? Shell.leaveSafeMode() : Shell.enterSafeMode() }

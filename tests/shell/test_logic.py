@@ -1413,3 +1413,15 @@ def test_kodi_jsonrpc_client():
     free = s.getsockname()[1]
     s.close()
     assert kodi.playing(port=free) == []                 # no Kodi: nothing playing, no error
+
+
+def test_android_flavor(tmp_path):
+    from faction_shell.backend import android_flavor
+    cfg, mark = tmp_path / "waydroid.cfg", tmp_path / "faction-flavor"
+    assert android_flavor(cfg, mark) == ""            # not set up: ask first
+    cfg.write_text("[waydroid]\n")
+    assert android_flavor(cfg, mark) == "tablet"      # set up before flavors existed
+    mark.write_text("tv\n")
+    assert android_flavor(cfg, mark) == "tv"
+    mark.write_text("garbage")
+    assert android_flavor(cfg, mark) == "tablet"
