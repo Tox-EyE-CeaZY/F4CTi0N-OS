@@ -137,3 +137,42 @@ def test_banner_carousel_becomes_the_hero(ctx, server):  # noqa: F811
     press(pg, "ArrowUp")
     assert skin(pg)["focus"] == "Home", "the site's menu button is not a tab"
     pg.close()
+
+
+@pytest.fixture
+def endless(ctx, server):  # noqa: F811
+    pg = ctx.new_page()
+    pg.goto(server + "/endless.html#faction-tvapp")
+    pg.wait_for_function("document.querySelector('faction-tv-app') && document.querySelector('faction-tv-app').dataset.rows", timeout=5000)
+    pg.wait_for_timeout(1500)
+    yield pg
+    pg.close()
+
+
+def test_reads_a_page_that_never_stops_changing(endless):
+    """A page that changes every 40 ms used to put reading off forever (the 'hang')."""
+    titles = [r[0] for r in skin(endless)["rows"]]
+    assert titles[:3] == ["Row 1", "Row 2", "Row 3"], titles
+
+
+def test_moving_down_goes_row_by_row_and_keeps_dropped_rows(endless):
+    """Rows load a screen ahead of the highlight, never by jumping to the bottom, and rows the site
+    removes far from view stay in the TV list."""
+    press(endless, "ArrowDown")
+    seen = []
+    for _ in range(14):
+        seen.append(skin(endless)["focus"])
+        press(endless, "ArrowDown")
+        endless.wait_for_timeout(350)
+    rows = [f.split(" ")[0] for f in seen]
+    assert rows == [f"R{i}" for i in range(1, 15)], rows
+    titles = [r[0] for r in skin(endless)["rows"]]
+    assert titles[:15] == [f"Row {i}" for i in range(1, 16)], titles
+    # the hidden page was scrolled a row at a time, not slammed to the end while loading
+    assert endless.evaluate("document.getElementById('s1').childElementCount") == 0, "row 1 was dropped by the site"
+    # a row the site dropped can still be opened
+    press(endless, "ArrowUp", 14)          # from Row 15 back to Row 1
+    assert skin(endless)["focus"] == "R1 T0"
+    press(endless, "ArrowRight")
+    press(endless, "Enter")
+    endless.wait_for_function("window.clicked === 'r1-1'", timeout=4000)

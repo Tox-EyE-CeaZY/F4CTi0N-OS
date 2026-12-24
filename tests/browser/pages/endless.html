@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Endless</title><meta property="og:site_name" content="Streamy">
+<style>
+body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
+section { height: 300px; }
+.tile { display: inline-block; width: 240px; height: 135px; margin: 4px; }
+.tile img { width: 100%; height: 100%; }
+.spin { width: 10px; height: 10px; }
+</style></head>
+<body>
+<!-- Like a big streaming home page: rows load in batches as you scroll, rows far from view are
+     removed (their space kept), and something on the page changes all the time. -->
+<header><nav><a href="#">Streamy</a> <a href="#" aria-current="page">Home</a> <a href="#shows">Shows</a></nav></header>
+<h1>Home</h1><button onclick="window.clicked='play'">Play</button>
+<div class="spin" id="spin"></div>
+<main id="rows"></main>
+<script>
+const TOTAL = 15, BATCH = 4;
+let loaded = BATCH;
+window.clicked = null; window.maxScroll = 0;
+const main = document.getElementById("rows");
+function rowHTML(i) {
+  let h = `<h2>Row ${i}</h2>`;
+  for (let j = 0; j < 5; j++) h += `<a class="tile" href="#r${i}-${j}" onclick="event.preventDefault(); window.clicked='r${i}-${j}'"><img src="tile.svg?r=${i}&t=${j}" alt="R${i} T${j}"></a>`;
+  return h;
+}
+function draw() {
+  const top = scrollY, h = innerHeight;
+  for (let i = 1; i <= loaded; i++) {
+    let s = document.getElementById("s" + i);
+    if (!s) { s = document.createElement("section"); s.id = "s" + i; main.append(s); }
+    const near = s.offsetTop > top - 1.5 * h && s.offsetTop < top + 2.5 * h;
+    if (near && !s.firstChild) s.innerHTML = rowHTML(i);
+    if (!near && s.firstChild) s.replaceChildren();      // virtualized away, space kept
+  }
+}
+addEventListener("scroll", () => {
+  window.maxScroll = Math.max(window.maxScroll, scrollY);
+  if (scrollY + innerHeight > document.documentElement.scrollHeight - 400 && loaded < TOTAL) {
+    setTimeout(() => { loaded = Math.min(TOTAL, loaded + BATCH); draw(); }, 200);
+  }
+  draw();
+});
+draw();
+// never quiet: a class flips every 40 ms
+setInterval(() => document.getElementById("spin").classList.toggle("on"), 40);
+</script>
+</body></html>
