@@ -80,6 +80,10 @@
   // styling. While it's on: OK = play/pause, left/right = seek 10 s, up/down wake the player's own
   // controls, Back leaves the video (the page's Back, e.g. to the show page).
   let tvVideo = null;        // { video, box, mode: "fullscreen" | "fit" }
+  // The page the person started a video on. Streaming players play an ad first and then swap in
+  // another <video> for the show, often long after the last key press, so on that page any large,
+  // unmuted video that starts is the same viewing session. Back (or leaving the page) ends it.
+  let tvSession = null;
   let lastInputAt = 0;
   const TV_INPUT_WINDOW_MS = 20000;
   addEventListener("keydown", (e) => { if (e.isTrusted) lastInputAt = Date.now(); }, true);
@@ -100,47 +104,108 @@
     if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || passthrough()) return false;
     if (v.muted || v.volume === 0) return false;              // autoplay previews and hero trailers
     const skinInput = (window.__factionTvApp && window.__factionTvApp.lastInput) || 0;  // keys content/tvapp.js took
-    if (Date.now() - Math.max(lastInputAt, skinInput) > TV_INPUT_WINDOW_MS) return false;
+    const inSession = tvSession === location.href;
+    if (!inSession && Date.now() - Math.max(lastInputAt, skinInput) > TV_INPUT_WINDOW_MS) return false;
     const r = v.getBoundingClientRect();
     return r.width >= innerWidth * 0.4 && r.height >= innerHeight * 0.3;
   }
   let tvStyle = null;
+  // Pinning the player over the window. Everything outside it is hidden (the site's header and
+  // show bars sat on top of the video before), and the player's ancestors lose the transforms,
+  // filters and containment that would make position: fixed relative to them instead of the window
+  // (that left the player offset under a black bar). Only the ancestors and the rest of the page
+  // are touched: the player's own controls keep their own show/hide rules.
   function fitBox(box) {
     if (!tvStyle) {
       tvStyle = document.createElement("style");
       tvStyle.textContent = `
-        html[data-faction-tv-video], html[data-faction-tv-video] body { overflow: hidden !important; }
+        html[data-faction-tv-video], html[data-faction-tv-video] body { overflow: hidden !important; background: #000 !important; }
+        html[data-faction-tv-video] body *:not([data-faction-tv-box]):not([data-faction-tv-box] *):not([data-faction-tv-anc]):not(faction-tv-overlay) {
+          visibility: hidden !important; }
+        [data-faction-tv-anc] { transform: none !important; filter: none !important; backdrop-filter: none !important;
+          perspective: none !important; contain: none !important; will-change: auto !important; clip-path: none !important;
+          mask: none !important; container-type: normal !important; }
         [data-faction-tv-box] { position: fixed !important; inset: 0 !important; width: 100vw !important;
           height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important;
-          transform: none !important; z-index: 2147483646 !important; background: #000 !important; }
-        [data-faction-tv-box] video { width: 100% !important; height: 100% !important; object-fit: contain !important; }`;
+          transform: none !important; z-index: 2147483646 !important; background: #000 !important; visibility: visible !important; }
+        [data-faction-tv-box] video, video[data-faction-tv-box] { width: 100% !important; height: 100% !important; object-fit: contain !important; }
+        iframe[data-faction-tv-box] { border: 0 !important; }`;
     }
     (document.head || document.documentElement).appendChild(tvStyle);
     document.documentElement.setAttribute("data-faction-tv-video", "");
+    for (let p = box.parentElement; p && p !== document.documentElement; p = p.parentElement) p.setAttribute("data-faction-tv-anc", "");
     box.setAttribute("data-faction-tv-box", "");
+  }
+  function unfitBox(box) {
+    box.removeAttribute("data-faction-tv-box");
+    document.querySelectorAll("[data-faction-tv-anc]").forEach((e) => e.removeAttribute("data-faction-tv-anc"));
+    document.documentElement.removeAttribute("data-faction-tv-video");
+  }
+  // A player inside an iframe can only pin itself over its frame, so each page above it pins the
+  // iframe element over its own window in turn.
+  const parentFits = new Map();   // iframe element -> true while it is pinned for a player inside
+  function tellParent(on) {
+    if (!TOP) try { parent.postMessage({ factionTvFit: on }, "*"); } catch (_) {}
+  }
+  addEventListener("message", (e) => {
+    if (!e.data || typeof e.data.factionTvFit !== "boolean") return;
+    const frame = [...document.querySelectorAll("iframe,frame")].find((f) => f.contentWindow === e.source);
+    if (!frame) return;
+    if (e.data.factionTvFit) {
+      if (tvVideo) return;   // a player in this page already has the screen
+      parentFits.set(frame, true);
+      fitBox(frame);
+      tellParent(true);
+    } else if (parentFits.delete(frame)) {
+      unfitBox(frame);
+      tellParent(false);
+    }
+  });
+  function wantFullscreen() {
+    // Element full screen needs a user gesture. If an ad used up the one from the Watch press, the
+    // next remote key (a trusted key press) provides one; the player is pinned until then anyway.
+    if (!tvVideo || tvVideo.mode === "fullscreen" || document.fullscreenElement || !TOP) return;
+    const box = tvVideo.box;
+    const gesture = navigator.userActivation ? navigator.userActivation.isActive : true;
+    if (gesture && box.requestFullscreen) {
+      box.requestFullscreen({ navigationUI: "hide" })
+        .then(() => { if (tvVideo?.box === box) tvVideo.mode = "fullscreen"; })
+        .catch(() => {});
+    }
   }
   function enterTV(v) {
     const box = playerBox(v);
     tvVideo = { video: v, box, mode: "fit" };
+    tvSession = location.href;
     showRing();   // its tick sees tvVideo and hides the ring
     fitBox(box);   // pinned over the window right away; also makes the video fill the box in full screen
-    const gesture = navigator.userActivation ? navigator.userActivation.isActive : true;
-    if (gesture && box.requestFullscreen && !document.fullscreenElement) {
-      box.requestFullscreen({ navigationUI: "hide" })
-        .then(() => { if (tvVideo?.box === box) tvVideo.mode = "fullscreen"; })
-        .catch(() => {});    // no gesture left (an ad loaded first): stay pinned
-    }
+    tellParent(true);
+    wantFullscreen();
   }
-  function leaveTV() {
+  function swapTV(v) {
+    // The ad ended and the show's own video started (or the other way round): move over to it.
+    const old = tvVideo, box = playerBox(v), fs = document.fullscreenElement;
+    if (old.box === box || old.box.contains(box) || (fs && fs.contains(box))) { tvVideo.video = v; return; }
+    unfitBox(old.box);
+    tvVideo = { video: v, box, mode: "fit" };
+    fitBox(box);
+    // The old full-screen element no longer holds the video: leave it (the new box is pinned over
+    // the window meanwhile) and go back to full screen on the next key press.
+    if (fs) document.exitFullscreen().catch(() => {});
+    wantFullscreen();
+  }
+  function leaveTV(endSession = true) {
     if (!tvVideo) return;
     const { box, mode } = tvVideo;
     tvVideo = null;
-    box.removeAttribute("data-faction-tv-box");
-    document.documentElement.removeAttribute("data-faction-tv-video");
+    if (endSession) tvSession = null;
+    unfitBox(box);
+    tellParent(false);
     if (mode === "fullscreen" && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
   function tvKey(act) {
     const v = tvVideo.video;
+    wantFullscreen();   // a key press is a fresh gesture
     if (act === "select") { v.paused ? v.play() : v.pause(); return true; }
     if (act === "left" || act === "right") {
       if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration - 1, v.currentTime + (act === "left" ? -10 : 10)));
@@ -157,12 +222,21 @@
     tvVideo.box.dispatchEvent(new MouseEvent("mousemove", o));
     tvVideo.video.dispatchEvent(new MouseEvent("mousemove", o));
   }
-  document.addEventListener("playing", (e) => { if (wantsTV(e.target)) enterTV(e.target); }, true);
+  document.addEventListener("playing", (e) => {
+    if (!wantsTV(e.target)) return;
+    tvVideo ? swapTV(e.target) : enterTV(e.target);
+  }, true);
   document.addEventListener("fullscreenchange", () => {
     if (!document.fullscreenElement && tvVideo?.mode === "fullscreen") leaveTV();  // Esc / the player's own button
   });
-  addEventListener("popstate", leaveTV);
-  setInterval(() => { if (tvVideo && !tvVideo.video.isConnected) leaveTV(); }, 1000);
+  addEventListener("popstate", () => leaveTV());
+  // The video was removed (the ad's player torn down before the show's starts): unpin but keep the
+  // session, so the next video on this page goes straight back to full screen. A different page
+  // (the site's own navigation) ends the session.
+  setInterval(() => {
+    if (tvSession && tvSession !== location.href) { tvVideo ? leaveTV() : (tvSession = null); return; }
+    if (tvVideo && !tvVideo.video.isConnected) leaveTV(false);
+  }, 1000);
 
   // ------------------------------------------------------------------ candidates
   const SEL = [

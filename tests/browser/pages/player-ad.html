@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>player with ad</title>
+<style>
+body { margin: 0; font: 20px sans-serif; background: #222; }
+header { height: 120px; background: #446; position: sticky; top: 0; z-index: 10; }
+/* A transformed wrapper, like many site layouts: position: fixed inside it is relative to it. */
+#wrap { transform: translateY(0); margin-top: 60px; }
+#player { position: relative; width: 70vw; margin: 40px; }
+#player video { width: 100%; height: 60vh; background: #000; display: block; }
+.tall { height: 2000px; }
+</style></head>
+<body>
+<header>Site header</header>
+<button id="play">Watch</button>
+<div id="wrap"><div id="player"></div></div>
+<div class="tall"></div>
+<script>
+function stream() {
+  const c = document.createElement("canvas"); c.width = 320; c.height = 180;
+  const g = c.getContext("2d"); let n = 0;
+  setInterval(() => { g.fillStyle = `hsl(${n++ % 360},60%,40%)`; g.fillRect(0, 0, 320, 180); }, 33);
+  return c.captureStream(30);
+}
+function video(id) {
+  const v = document.createElement("video"); v.id = id; v.playsInline = true; v.srcObject = stream();
+  document.getElementById("player").appendChild(v); v.play(); return v;
+}
+// Like a streaming player: an ad in its own <video>, torn down, then the show in a new one.
+document.getElementById("play").addEventListener("click", () => {
+  const ad = video("ad");
+  setTimeout(() => { ad.remove(); setTimeout(() => video("show"), 1500); }, 1500);
+});
+</script>
+</body></html>
