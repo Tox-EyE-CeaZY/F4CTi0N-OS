@@ -18,7 +18,7 @@
       "all_frames": true,
       "match_about_blank": true,
       "run_at": "document_idle",
-      "js": ["lib/keys.js", "lib/spatial.js", "lib/osk.js", "content/style.js", "content/overlay.js"]
+      "js": ["lib/keys.js", "lib/spatial.js", "lib/osk.js", "lib/tvapp-read.js", "lib/tvapp-sites.js", "content/tvapp.js", "content/style.js", "content/overlay.js"]
     },
     {
       "matches": ["https://www.youtube.com/tv*"],
