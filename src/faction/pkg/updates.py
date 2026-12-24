@@ -100,3 +100,21 @@ def apply(items: list[dict[str, Any]] | None = None, progress=None, downloader=N
     st["available"] = [a for a in st.get("available", []) if a["id"] not in done]
     _save_state(st)
     return results
+
+
+def update_all(progress=None) -> dict[str, Any]:
+    """Update everything the package service owns: system Flatpaks (shared by every profile)
+    and add-ons. Runs inside org.faction.Packages (root); the TV session reaches it through the
+    UpdateAll job, never by calling this directly (it can't write the system install)."""
+    out: dict[str, Any] = {"flatpak": None, "addons": []}
+    if system.flatpak_available()[0]:
+        if progress:
+            progress(5, "Updating Flatpak apps…")
+        r = system.runner.run(["flatpak", "update", system.FLATPAK_SCOPE, "-y", "--noninteractive"], timeout=3600)
+        out["flatpak"] = r.returncode
+        if r.returncode:
+            out["flatpak_error"] = (r.stderr or r.stdout or "").strip()[-300:]
+    if progress:
+        progress(50, "Checking add-ons…")
+    out["addons"] = apply(check(), progress)
+    return out

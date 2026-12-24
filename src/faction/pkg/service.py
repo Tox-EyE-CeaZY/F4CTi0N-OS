@@ -151,7 +151,7 @@ class Packages(ServiceInterface):
 
     @method()
     def UpdateAll(self) -> "s":  # noqa: N802
-        return self._job(lambda prog: updates.apply(updates.check(), prog))
+        return self._job(updates.update_all)
 
     @method()
     def Launch(self, app_id: "s") -> "b":  # noqa: N802
