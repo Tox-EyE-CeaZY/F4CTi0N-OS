@@ -1,0 +1,83 @@
+name: Faction app update
+# Faction's own code (Python, shell, SDK, launchers) as a small bundle on the rolling
+# "faction-app" release. Devices install it over the OS image with systemd-sysext and restart
+# only Faction: no image build, no reboot. See image/scripts/app_bundle.py and
+# image/files/usr/libexec/faction-app/faction-app. Changes to base files (units, udev, /etc,
+# packages, image scripts) change the fingerprint and wait for a new OS image instead.
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "shell/**", "sdk/**", "browser/**", "image/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: app-bundle
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: .github/workflows/app-bundle.yml }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libfontconfig1 dbus nodejs
+      - run: pip install pytest pytest-asyncio pytest-aiohttp pytest-xdist cryptography dbus-fast evdev pyudev aiohttp qrcode pillow PySide6
+      - run: python -m pytest -q -n auto
+        env: { QT_QPA_PLATFORM: offscreen }
+
+  bundle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Build bundle
+        run: python3 image/scripts/app_bundle.py build --out dist --source "${{ github.repository }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: faction-app, path: dist/, retention-days: 7 }
+
+  publish:
+    needs: [test, bundle]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: "${{ github.token }}"
+      TAG: faction-app
+      REPO: "${{ github.repository }}"
+      # Ed25519 private key (PEM). Its public half is image/files/usr/lib/faction-app/signing.pub;
+      # devices refuse anything it didn't sign.
+      FACTION_APP_SIGNING_KEY: "${{ secrets.FACTION_APP_SIGNING_KEY }}"
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: image/scripts }
+      - uses: actions/download-artifact@v4
+        with: { name: faction-app, path: dist }
+      - name: Sign
+        id: sign
+        run: |
+          if [ -z "$FACTION_APP_SIGNING_KEY" ]; then
+            echo "::warning::FACTION_APP_SIGNING_KEY secret is not set; not publishing (devices only take signed updates)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          pip install -q cryptography
+          python3 image/scripts/app_bundle.py sign dist/manifest.json
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Publish
+        if: steps.sign.outputs.ok == 'true'
+        run: |
+          seq=$(jq -r .seq dist/manifest.json)
+          gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$REPO" --title "Faction app (rolling)" --prerelease \
+              --notes "Faction's own code, installed by F4CTi0N OS without a new image. Updated automatically."
+          # Never move devices backwards (an older run finishing late).
+          cur=$(curl -fsSL "https://github.com/$REPO/releases/download/$TAG/manifest.json" | jq -r .seq || echo 0)
+          if [ "${cur:-0}" -gt "$seq" ]; then echo "published $cur is newer than $seq; skipping"; exit 0; fi
+          # Bundle first, manifest last: a device never sees a manifest without its file.
+          gh release upload "$TAG" dist/faction-app-*.tar.gz --clobber -R "$REPO"
+          gh release upload "$TAG" dist/manifest.json.sig dist/manifest.json --clobber -R "$REPO"
+          # Keep the newest 5 bundles.
+          gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' \
+            | grep -E '^faction-app-[0-9]+\.tar\.gz$' | sort -t- -k3 -n | head -n -5 \
+            | while read -r old; do gh release delete-asset "$TAG" "$old" -R "$REPO" -y; done
+          jq . dist/manifest.json

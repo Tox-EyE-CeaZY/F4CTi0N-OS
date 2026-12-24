@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep a new F4CTi0N app version only if Faction starts on it
+Documentation=file:///usr/libexec/faction-app/faction-app
+After=graphical.target
+ConditionPathExists=/run/extensions/faction-app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/faction-app/faction-app confirm
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=graphical.target

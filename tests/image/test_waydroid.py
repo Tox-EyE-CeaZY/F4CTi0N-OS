@@ -56,7 +56,9 @@ def test_launch_under_gamescope_uses_cage_and_marks_its_window(tmp_path):
     assert subprocess.run(["bash", str(LAUNCH)], env=env).returncode == 0
     log = calls.read_text().splitlines()
     assert log[0] == "systemctl start faction-waydroid.service"
-    assert log[1].startswith("cage -- bash -c") and log[1].endswith("show-full-ui")
+    # cage and the window search run at once, so their lines can come in either order.
+    cage = [l for l in log if l.startswith("cage ")]
+    assert cage and cage[0].startswith("cage -- bash -c") and cage[0].endswith("show-full-ui")
     # wlroots sets no _NET_WM_PID: without it the window was never tagged and stayed behind Home
     tag = [l for l in log if l.startswith("xprop")]
     assert tag and tag[0].startswith("xprop -id 0x400003 -f _NET_WM_PID 32c -set _NET_WM_PID ")

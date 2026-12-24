@@ -1,0 +1,18 @@
+[Unit]
+Description=Choose the F4CTi0N app version for this boot
+Documentation=file:///usr/libexec/faction-app/faction-app
+# Runs before systemd-sysext merges /run/extensions over /usr. Decides again every boot, so a
+# bundle that never got confirmed (Faction froze or the machine restarted) is dropped here.
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-sysext.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/var/lib/faction-app/state.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/faction-app/faction-app select
+
+[Install]
+WantedBy=sysinit.target

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import time
 from pathlib import Path
 
 from dbus_fast.service import ServiceInterface, method, signal
@@ -123,21 +124,44 @@ class UpdaterInterface(ServiceInterface):
         return True
 
     async def _check(self):
+        app: dict = {}
         try:
             # The 6-hourly timer may be pulling right now; bootc allows one upgrade at a time.
             while await asyncio.to_thread(timer_running):
                 await asyncio.sleep(3)
+            # Faction's own code first (small, no reboot). If it installs, applying restarts
+            # Faction, this service included: the new shell gets its own "Faction updated".
+            app = await asyncio.to_thread(self._check_app)
             res = await asyncio.to_thread(upd.stage_os)
         except Exception as e:  # never leave the button stuck on "Checking…"
             res = {"ok": False, "error": str(e) or type(e).__name__}
         finally:
             self._checking = False
+        if app.get("result") == "next-boot":
+            self.UpdateReady("app", str(app.get("seq", "")))
         if not res["ok"]:
             self.CheckFinished(False, friendly_error(res.get("error", "")))
         elif res.get("staged"):
             self.UpdateReady("os", _label(res["staged"]))
+        elif app.get("result") in ("error", "failed"):
+            self.CheckFinished(False, app.get("message") or "the Faction update didn't install")
+        elif app.get("result") == "next-boot":
+            pass
         else:
             self.CheckFinished(True, "up to date")
+
+    @staticmethod
+    def _check_app() -> dict:
+        """Run faction-app-update.service (its own unit: applying restarts this service)."""
+        if not Path(upd.FACTION_APP).exists():
+            return {}
+        started = time.time()
+        r = subprocess.run(["systemctl", "start", "faction-app-update.service"],
+                           capture_output=True, text=True, timeout=3600)
+        last = _read_json(upd.APP_RESULT, {})
+        if not isinstance(last, dict) or last.get("at", 0) < started - 5:
+            return {"result": "error", "message": (r.stderr or "").strip()[-200:]} if r.returncode else {}
+        return last
 
     @method()
     def RebootToApply(self):

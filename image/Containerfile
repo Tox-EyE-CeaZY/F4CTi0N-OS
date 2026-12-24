@@ -22,6 +22,15 @@ COPY browser/ /tmp/faction-browser/
 COPY sdk/ /usr/share/faction/sdk/
 
 RUN bash /tmp/faction-browser/install.sh / && rm -rf /tmp/faction-browser
+
+# What this image was built from, for Faction app updates (image/scripts/app_bundle.py):
+# a bundle is used only on an image with the same fingerprint and a lower seq.
+ARG FACTION_SEQ=0
+ARG FACTION_FINGERPRINT=dev
+ARG FACTION_COMMIT=
+ARG FACTION_SOURCE=
+RUN mkdir -p /usr/lib/faction-app && printf '{"seq": %d, "fingerprint": "%s", "commit": "%s", "source": "%s"}\n' \
+      "${FACTION_SEQ}" "${FACTION_FINGERPRINT}" "${FACTION_COMMIT}" "${FACTION_SOURCE}" > /usr/lib/faction-app/image.json
 RUN echo "${FACTION_VERSION}" > /usr/share/faction/version && \
     /tmp/faction-scripts/configure.sh && \
     rm -rf /tmp/faction-scripts /var/cache/* /var/log/* && \

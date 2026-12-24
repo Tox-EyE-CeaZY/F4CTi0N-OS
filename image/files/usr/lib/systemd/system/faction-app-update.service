@@ -1,0 +1,13 @@
+[Unit]
+Description=Install a newer F4CTi0N app version (Settings > Updates > Check now)
+Documentation=file:///usr/libexec/faction-app/faction-app
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/run/ostree-live
+
+[Service]
+# Started by org.faction.Updater. Its own unit because applying restarts faction-system, which
+# hosts the Updater service: the update must outlive it.
+Type=oneshot
+ExecStart=/usr/libexec/faction-app/faction-app check --apply now
+TimeoutStartSec=30min
