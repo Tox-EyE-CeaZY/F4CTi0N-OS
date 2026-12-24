@@ -2,7 +2,7 @@
 # System configuration: autologin TV user, fast boot, services.
 set -euxo pipefail
 
-chmod +x /usr/bin/faction-* /usr/libexec/faction/* 2>/dev/null || true
+chmod +x /usr/bin/faction-* /usr/libexec/faction/* /usr/libexec/faction-app/faction-app 2>/dev/null || true
 
 # Profiles are created by first-time setup; greetd runs the greeter/auto sign-in.
 systemctl disable sddm.service gdm.service 2>/dev/null || true
@@ -20,6 +20,8 @@ done
 systemctl enable bluetooth.service faction-update-system.timer faction-firstboot.service \
   faction-power-restore.service faction-system.service faction-inputd.service faction-paird.service faction-mediad.service faction-remote.service faction-pkgd.service faction-tvird.service \
   faction-powerkeyd.service faction-btguard.service faction-bt-shutdown.service
+# Faction app updates: bundles merge over /usr with systemd-sysext (faction-app).
+systemctl enable systemd-sysext.service faction-app-select.service faction-app-confirm.service
 systemctl enable mbpfan.service 2>/dev/null || true   # fan control on Macs (if packaged)
 systemctl --global enable faction-downloads.service faction-update-apps.timer
 

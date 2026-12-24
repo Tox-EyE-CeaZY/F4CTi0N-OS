@@ -104,9 +104,31 @@ def stage_os() -> dict:
     return {"ok": True, "staged": None, "error": ""}
 
 
+FACTION_APP = "/usr/libexec/faction-app/faction-app"
+APP_RESULT = Path("/run/faction-app/last.json")
+
+
+def update_app(apply: str = "idle") -> dict:
+    """Install (and apply) a newer Faction app bundle; see /usr/libexec/faction-app/faction-app.
+
+    Returns its result: {"result": up-to-date|applied|next-boot|needs-os|unsupported|error|failed,
+    "seq": int, "message": str}. Images older than app updates have no faction-app: unsupported.
+    """
+    if not Path(FACTION_APP).exists():
+        return {"result": "unsupported", "message": ""}
+    r = _run([FACTION_APP, "check", "--apply", apply], timeout=3600)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"result": "error", "message": (r.stderr or "faction-app failed").strip()[-300:]}
+
+
 def update_os() -> int:
     if not settings.load().get("updates.auto", True):
         return 0
+    # Faction's own code first: small download, restarts only Faction (when nothing is playing).
+    app = update_app("idle")
+    print(f"app: {json.dumps(app)}")
     res = stage_os()
     if not res["ok"]:
         print(res["error"], file=sys.stderr)
@@ -153,7 +175,8 @@ def main(argv: list[str]) -> int:
     if cmd == "apps":
         return update_apps()
     if cmd == "status":
-        print(json.dumps({"os": bootc_status()}, indent=2))
+        app = _run([FACTION_APP, "status"], timeout=30).stdout if Path(FACTION_APP).exists() else ""
+        print(json.dumps({"os": bootc_status(), "app": json.loads(app or "null")}, indent=2))
         return 0
     if cmd == "check":
         return subprocess.call(["systemctl", "start", "--no-block", "faction-update-system.service"])

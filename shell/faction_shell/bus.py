@@ -419,6 +419,21 @@ def make_shell_interface(handler, loop):
         def SwitchToDesktop(self):
             on_qt(handler.switch_to_desktop)
 
+        # A Faction app update (faction-app, root) asks before restarting the shell, then asks
+        # it to restart. Restarting only drops what the shell itself draws.
+        @method()
+        async def CanReload(self) -> "b":
+            fut = loop.create_future()
+
+            def resolve(ok: bool):
+                loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(bool(ok)))
+            on_qt(handler.can_reload, resolve)
+            return await fut
+
+        @method()
+        def Reload(self):
+            on_qt(handler.reload)
+
         @dbus_signal()
         def OSKChanged(self, open_: "b", value: "s", hint: "s") -> "bss":
             return [open_, value, hint]

@@ -1,0 +1,818 @@
+#!/usr/bin/python3 -I
+"""faction-app: install F4CTi0N app updates without a new OS image or a reboot.
+
+The OS image ships all of Faction. An *app bundle* (built by image/scripts/app_bundle.py,
+published on the rolling "faction-app" GitHub release) carries a newer copy of Faction's own
+code: the Python package, the shell, the SDK and launcher scripts. It is merged over /usr with
+systemd-sysext, so after an update only Faction restarts: no reboot, Bluetooth untouched.
+
+This file belongs to the OS image and is never inside a bundle (bundles may only carry the
+paths in ALLOWED), so a broken bundle can't break its own safety net. Standard library only.
+
+Safety rules:
+- A bundle is only used on the image it was built for (same base fingerprint) and only while
+  it is newer than that image (seq); a newer image is never shadowed by an older bundle.
+- Downloads are size-capped and checked against the manifest's SHA-256; the archive may only
+  hold plain files under ALLOWED; Python must compile before a bundle is installed.
+- A new bundle is "trying" until Faction has run stable on it. If the shell or a restarted
+  service doesn't come up, it is marked bad and the last good version (or the image's own
+  code) comes back by itself. If the machine restarts before the check passed, the boot
+  selector treats that as a failure too.
+- /run/extensions is volatile: every boot decides again (faction-app-select.service, before
+  systemd-sysext.service).
+
+Commands (root):
+  select            boot: choose the bundle to merge (link in /run/extensions)
+  confirm           after boot: watch a "trying" bundle; keep it or fall back
+  check [--apply now|idle|never]
+                    fetch the manifest; download + install a newer bundle; apply it
+  apply SEQ         merge an installed bundle now and restart Faction
+  revert            drop the bundle in use, back to the image's own code
+  status            JSON
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.request
+from pathlib import Path
+
+NAME = "faction-app"
+ROOT = Path(os.environ.get("FACTION_APP_ROOT", "/"))          # tests point this elsewhere
+STATE = ROOT / "var/lib/faction-app"
+BUNDLES = STATE / "bundles"
+META = STATE / "meta"
+TMP = STATE / "tmp"
+STATE_FILE = STATE / "state.json"
+LOCK = STATE / "lock"
+LINK = ROOT / "run/extensions" / NAME
+IMAGE_JSON = ROOT / "usr/lib/faction-app/image.json"
+LAST = ROOT / "run/faction-app/last.json"
+ACTIVE = ROOT / "run/faction-app/active"              # seq mounted at LINK            # result of the last check, for Settings
+
+ALLOWED = (
+    "usr/lib/faction/python/faction/",
+    "usr/share/faction/",
+    "usr/bin/faction-",
+    "usr/libexec/faction/",
+)
+# Directories a bundle needs to reach ALLOWED.
+ALLOWED_DIRS = {"usr", "usr/lib", "usr/lib/faction", "usr/lib/faction/python",
+                "usr/lib/faction/python/faction", "usr/share", "usr/share/faction", "usr/bin",
+                "usr/libexec", "usr/libexec/faction"}
+GENERATED = {"usr/share/faction/version", "usr/share/faction/changelog.json",
+             "usr/share/faction/browser/chrome-update-url"}
+MAX_DOWNLOAD = 200 * 1024 * 1024
+KEEP = 2                                     # installed bundles kept besides the one in use
+
+# Root services restarted after a live update. Bluetooth ones only when their own code changed
+# (restarting them can drop the remotes); one-shot/boot-only units never.
+BT_UNITS = {
+    "faction-paird.service": ("usr/lib/faction/python/faction/pairing/", "usr/bin/faction-paird"),
+    "faction-btguard.service": ("usr/lib/faction/python/faction/btguard.py", "usr/bin/faction-btguard"),
+}
+NEVER_RESTART = {"faction-bt-shutdown.service", "faction-firstboot.service",
+                 "faction-update-system.service", "faction-power-restore.service",
+                 "faction-plymouth-handoff.service", "faction-plymouth-failsafe.service",
+                 "faction-app-select.service", "faction-app-confirm.service",
+                 "faction-app-update.service", "faction-waydroid.service"}
+USER_NEVER_RESTART = {"faction-update-apps.service"}
+
+SHELL_STABLE_S = 45          # the new shell must stay up this long
+SHELL_WAIT_LIVE_S = 150
+SHELL_WAIT_BOOT_S = 300
+UNIT_SETTLE_S = 20
+
+
+def log(msg: str) -> None:
+    print(f"faction-app: {msg}", file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- state
+
+def read_json(p: Path, default):
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(p: Path, data) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+    try:
+        fd = os.open(p.parent, os.O_RDONLY)
+        os.fsync(fd)
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def load_state() -> dict:
+    st = read_json(STATE_FILE, {})
+    st = st if isinstance(st, dict) else {}
+    for k in ("good", "trying", "next"):
+        st[k] = st.get(k) if isinstance(st.get(k), int) else None
+    st["bad"] = [b for b in st.get("bad", []) if isinstance(b, int)][-20:]
+    return st
+
+
+def save_state(st: dict) -> None:
+    write_json(STATE_FILE, st)
+
+
+def image_info() -> dict:
+    """What the running OS image was built from: {seq, fingerprint, commit, source}."""
+    info = read_json(IMAGE_JSON, {})
+    return info if isinstance(info, dict) else {}
+
+
+def bundle_meta(seq: int) -> dict:
+    m = read_json(META / f"{seq}.json", {})
+    return m if isinstance(m, dict) else {}
+
+
+def fits(seq: int | None, img: dict, st: dict) -> str:
+    """'' if bundle seq may run on this image, else why not."""
+    if seq is None:
+        return "none"
+    if seq in st["bad"]:
+        return "marked bad"
+    m = bundle_meta(seq)
+    if not (BUNDLES / str(seq) / "usr").is_dir() or m.get("seq") != seq:
+        return "not installed"
+    fp = img.get("fingerprint")
+    if not fp or fp == "dev":
+        return "this OS image can't take app updates (development build)"
+    if m.get("fingerprint") != fp:
+        return "built for a different OS image"
+    if seq <= int(img.get("seq") or 0):
+        return "the OS image is newer"
+    return ""
+
+
+def linked() -> int | None:
+    """Bundle mounted at LINK (what systemd-sysext merges), or None."""
+    try:
+        return int(ACTIVE.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _mounted(p: Path) -> bool:
+    try:
+        with open("/proc/self/mountinfo") as f:
+            return any(line.split()[4] == str(p) for line in f)
+    except OSError:
+        return False
+
+
+def set_link(seq: int | None) -> None:
+    """Point LINK at bundle seq (None = no bundle). Call while unmerged.
+
+    A bind mount, not a symlink: systemd-sysext doesn't follow symlinked directories. /run is
+    volatile, so nothing is merged at boot unless faction-app-select put it there."""
+    LINK.parent.mkdir(parents=True, exist_ok=True)
+    ACTIVE.parent.mkdir(parents=True, exist_ok=True)
+    while _mounted(LINK):
+        if run(["umount", str(LINK)]).returncode and run(["umount", "-l", str(LINK)]).returncode:
+            raise RuntimeError(f"can't unmount {LINK}")
+    if LINK.is_symlink() or LINK.is_file():
+        LINK.unlink()
+    try:
+        ACTIVE.unlink()
+    except FileNotFoundError:
+        pass
+    if seq is None:
+        try:
+            LINK.rmdir()
+        except OSError:
+            pass
+        return
+    LINK.mkdir(exist_ok=True)
+    r = run(["mount", "--bind", "-o", "ro", str(BUNDLES / str(seq)), str(LINK)])
+    if r.returncode:
+        r = run(["mount", "--bind", str(BUNDLES / str(seq)), str(LINK)])
+    if r.returncode:
+        LINK.rmdir()
+        raise RuntimeError(f"can't mount bundle {seq}: {r.stderr.strip()}")
+    ACTIVE.write_text(f"{seq}\n")
+
+
+class Lock:
+    def __enter__(self):
+        STATE.mkdir(parents=True, exist_ok=True)
+        self.f = open(LOCK, "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
+# ---------------------------------------------------------------- select (boot)
+
+def choose(st: dict, img: dict) -> int | None:
+    """Boot-time decision; updates st in place."""
+    if st["trying"] is not None:
+        # Never confirmed before this boot (crash, freeze, or restarted too soon): don't retry it.
+        log(f"bundle {st['trying']} was never confirmed; marking it bad")
+        st["bad"].append(st["trying"])
+        st["trying"] = None
+    if st["next"] is not None:
+        st["trying"], st["next"] = st["next"], None
+    for cand in (st["trying"], st["good"]):
+        why = fits(cand, img, st)
+        if not why:
+            return cand
+        if cand is not None:
+            log(f"not using bundle {cand}: {why}")
+            if cand == st["trying"]:
+                st["trying"] = None
+            elif cand == st["good"] and why != "marked bad":
+                st["good"] = None
+    return None
+
+
+def gc(st: dict, img: dict) -> None:
+    keep = {s for s in (st["good"], st["trying"], st["next"]) if s is not None}
+    extra = []
+    for d in BUNDLES.glob("*") if BUNDLES.is_dir() else []:
+        try:
+            seq = int(d.name)
+        except ValueError:
+            shutil.rmtree(d, ignore_errors=True)
+            continue
+        if seq in keep:
+            continue
+        if fits(seq, img, {"bad": st["bad"]}):
+            remove_bundle(seq)
+        else:
+            extra.append(seq)
+    for seq in sorted(extra)[:-KEEP] if len(extra) > KEEP else []:
+        remove_bundle(seq)
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+def remove_bundle(seq: int) -> None:
+    shutil.rmtree(BUNDLES / str(seq), ignore_errors=True)
+    try:
+        (META / f"{seq}.json").unlink()
+    except FileNotFoundError:
+        pass
+
+
+def cmd_select() -> int:
+    try:
+        with Lock():
+            st, img = load_state(), image_info()
+            seq = choose(st, img)
+            set_link(seq)
+            save_state(st)
+            gc(st, img)
+            log(f"using bundle {seq}" if seq else "using the OS image's own Faction")
+    except Exception as e:      # never hold up boot
+        log(f"select failed, using the OS image's own Faction: {e!r}")
+        try:
+            set_link(None)
+        except OSError:
+            pass
+    return 0
+
+
+# ---------------------------------------------------------------- systemd helpers
+
+def run(cmd: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
+def sysext(verb: str) -> bool:
+    cmd = ["systemd-sysext", verb] + ([f"--root={ROOT}"] if ROOT != Path("/") else [])
+    r = run(cmd, timeout=60)
+    if r.returncode:
+        log(f"systemd-sysext {verb} failed: {r.stderr.strip()}")
+    return r.returncode == 0
+
+
+def remerge(seq: int | None) -> bool:
+    """Swap the merged bundle live: unmerge, remount LINK, merge."""
+    if not sysext("unmerge"):
+        return False
+    set_link(seq)
+    return sysext("merge")
+
+
+def active_units(user: str | None = None) -> list[str]:
+    """Running faction-* services (templated ones like faction-waydroid-flavor@ excluded)."""
+    cmd = ["systemctl"] + (["--user", "-M", f"{user}@"] if user else [])
+    r = run(cmd + ["list-units", "--type=service", "--state=active", "--plain", "--no-legend",
+                   "faction-*"], timeout=20)
+    return [u for u in (l.split()[0] for l in r.stdout.splitlines() if l.strip()) if "@" not in u]
+
+
+def unit_props(unit: str) -> tuple[str, int]:
+    r = run(["systemctl", "show", "-p", "ActiveState", "-p", "NRestarts", unit], timeout=20)
+    d = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
+    try:
+        return d.get("ActiveState", ""), int(d.get("NRestarts") or 0)
+    except ValueError:
+        return d.get("ActiveState", ""), 0
+
+
+def file_sha(p: Path) -> str | None:
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def changed_bt_units(seq: int | None) -> set[str]:
+    """Bluetooth units whose own files would change by switching to bundle seq (None = image).
+
+    Compares what /usr shows now with the target bundle. Files the target bundle doesn't carry
+    fall through to the image, which can't be read while another bundle is merged: count them as
+    changed when a bundle is merged now and carries them."""
+    out = set()
+    now = linked()
+    now_root = BUNDLES / str(now) if now is not None else None
+    new_root = BUNDLES / str(seq) if seq is not None else None
+    for unit, prefixes in BT_UNITS.items():
+        rels = set()
+        for base in (r for r in (now_root, new_root) if r):
+            for pre in prefixes:
+                p = base / pre
+                if p.is_dir():
+                    rels |= {q.relative_to(base).as_posix() for q in p.rglob("*") if q.is_file()
+                             and "__pycache__" not in q.parts}
+                elif p.is_file():
+                    rels.add(pre)
+        for rel in rels:
+            if new_root and (new_root / rel).is_file():
+                changed = file_sha(ROOT / rel) != file_sha(new_root / rel)
+            else:
+                changed = bool(now_root and (now_root / rel).is_file())
+            if changed:
+                out.add(unit)
+                break
+    return out
+
+
+# ---------------------------------------------------------------- the shell
+
+def shell_pids() -> list[int]:
+    out = []
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            cmd = (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if len(cmd) >= 3 and cmd[0].endswith(b"python3") and b"faction_shell" in cmd[1:3]:
+            out.append(int(d.name))
+    return sorted(out)
+
+
+def pid_user(pid: int) -> str | None:
+    try:
+        return pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name
+    except (OSError, KeyError):
+        return None
+
+
+def tv_shell_user() -> str | None:
+    """User of the visible shell (TV user, or the greeter)."""
+    users = [u for u in (pid_user(p) for p in shell_pids()) if u]
+    return next((u for u in users if u != "faction-greeter"), users[0] if users else None)
+
+
+def shell_call(user: str, method: str) -> str | None:
+    r = run(["busctl", f"--machine={user}@.host", "--user", "--json=short", "call",
+             "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell", method], timeout=15)
+    if r.returncode:
+        return None
+    try:
+        return json.dumps(json.loads(r.stdout).get("data"))
+    except ValueError:
+        return r.stdout.strip()
+
+
+def shell_can_reload(user: str | None) -> bool:
+    if not user:
+        return True              # no shell on screen (Desktop mode): nothing to interrupt
+    return shell_call(user, "CanReload") == "[true]"
+
+
+def reload_shell(user: str | None, old: list[int]) -> None:
+    if not user:
+        return
+    if shell_call(user, "Reload") is None:
+        # Shell hung or too old: end it. Its session restarts (or greetd shows the picker).
+        for pid in old:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def wait_shell_stable(old: list[int], expect: bool, wait_s: int) -> bool:
+    """True once a shell process (not one of `old`) has lived SHELL_STABLE_S seconds."""
+    if not expect:
+        return True
+    end = time.monotonic() + wait_s
+    seen: dict[int, float] = {}
+    while time.monotonic() < end:
+        now = time.monotonic()
+        pids = [p for p in shell_pids() if p not in old]
+        seen = {p: seen.get(p, now) for p in pids}
+        if any(now - t >= SHELL_STABLE_S for t in seen.values()):
+            return True
+        time.sleep(3)
+    return False
+
+
+def units_healthy(before: dict[str, int]) -> bool:
+    ok = True
+    for unit, restarts in before.items():
+        state, n = unit_props(unit)
+        if state != "active" or n != restarts:
+            log(f"{unit} is not healthy ({state}, restarts {restarts}->{n})")
+            ok = False
+    return ok
+
+
+def restart_faction(units: list[str], user: str | None) -> dict[str, int]:
+    """Restart root + user services and the shell; returns NRestarts baseline per root unit."""
+    for u in units:
+        run(["systemctl", "restart", u], timeout=90)
+    if user and user != "faction-greeter":
+        uu = [u for u in active_units(user) if u not in USER_NEVER_RESTART]
+        for u in uu:
+            run(["systemctl", "--user", "-M", f"{user}@", "restart", u], timeout=60)
+    time.sleep(2)
+    return {u: unit_props(u)[1] for u in units}
+
+
+def flatpak_busy() -> bool:
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            cmd = (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if cmd and cmd[0].endswith(b"flatpak") and any(
+                a in (b"install", b"update", b"uninstall") for a in cmd[1:4]):
+            return True
+    return False
+
+
+def notify(user: str | None, title: str, body: str) -> None:
+    if user and user != "faction-greeter":
+        run(["busctl", f"--machine={user}@.host", "--user", "call", "org.faction.Shell",
+             "/org/faction/Shell", "org.faction.Shell", "Notify", "sss", title, body, "update"],
+            timeout=10)
+
+
+# ---------------------------------------------------------------- apply / confirm / revert
+
+def switch_to(seq: int | None, reason: str) -> bool:
+    """Merge seq (None = image code), restart Faction, wait until it's healthy."""
+    user = tv_shell_user()
+    old = shell_pids()
+    bt = changed_bt_units(seq)
+    units = [u for u in active_units() if u not in NEVER_RESTART
+             and (u not in BT_UNITS or u in bt)]
+    log(f"{reason}: switching to {seq or 'image code'}; restarting {', '.join(units) or 'nothing'}"
+        f"{' and the shell' if old else ''}")
+    try:
+        if not remerge(seq):
+            return False
+    except RuntimeError as e:
+        log(str(e))
+        return False
+    before = restart_faction(units, user)
+    reload_shell(user, old)
+    ok = wait_shell_stable(old, bool(old), SHELL_WAIT_LIVE_S)
+    if not old:
+        time.sleep(UNIT_SETTLE_S)
+    return units_healthy(before) and ok
+
+
+def fall_back(st: dict, img: dict, why: str) -> None:
+    bad = st["trying"]
+    log(f"bundle {bad} failed ({why}); going back")
+    if bad is not None:
+        st["bad"].append(bad)
+    st["trying"] = None
+    good = st["good"] if not fits(st["good"], img, st) else None
+    save_state(st)
+    if not switch_to(good, "fallback") and good is not None:
+        log("last good bundle didn't come up either; using the image's own code")
+        st["good"] = None
+        save_state(st)
+        switch_to(None, "fallback")
+    notify(tv_shell_user(), "Update undone",
+           "A Faction update didn't start properly, so the previous version is back.")
+
+
+def apply_bundle(seq: int, wait_idle: bool) -> str:
+    """Caller holds the lock. Returns 'applied', 'next-boot' or 'failed'."""
+    st, img = load_state(), image_info()
+    why = fits(seq, img, st)
+    if why:
+        log(f"can't apply {seq}: {why}")
+        return "failed"
+    deadline = time.monotonic() + (600 if wait_idle else 0)
+    while True:
+        user = tv_shell_user()
+        busy = flatpak_busy() or not shell_can_reload(user)
+        if not busy or time.monotonic() >= deadline:
+            break
+        time.sleep(20)
+    if busy:
+        st["next"] = seq
+        save_state(st)
+        log(f"Faction is busy; bundle {seq} applies at next restart")
+        notify(user, "Faction update ready", "It installs the next time Faction restarts.")
+        return "next-boot"
+    st["trying"], st["next"] = seq, None
+    save_state(st)               # if we die from here on, the next boot falls back
+    if switch_to(seq, "update"):
+        st["good"], st["trying"] = seq, None
+        save_state(st)
+        log(f"bundle {seq} is running")
+        notify(tv_shell_user(), "Faction updated", f"Now on app version {seq}.")
+        return "applied"
+    fall_back(st, img, "didn't come up")
+    return "failed"
+
+
+def cmd_confirm() -> int:
+    with Lock():
+        st, img = load_state(), image_info()
+        seq = st["trying"]
+        if seq is None or linked() != seq:
+            return 0
+        units = [u for u in active_units() if u not in NEVER_RESTART]
+        before = {u: unit_props(u)[1] for u in units}
+        ok = wait_shell_stable([], True, SHELL_WAIT_BOOT_S)
+        if ok and units_healthy(before):
+            st["good"], st["trying"] = seq, None
+            save_state(st)
+            log(f"bundle {seq} confirmed")
+            return 0
+        fall_back(st, img, "Faction didn't start after boot")
+        return 1
+
+
+def cmd_revert() -> int:
+    with Lock():
+        st = load_state()
+        if st["trying"] is not None:
+            st["bad"].append(st["trying"])
+        if st["good"] is not None:
+            st["bad"].append(st["good"])
+        st["good"] = st["trying"] = st["next"] = None
+        save_state(st)
+        return 0 if switch_to(None, "revert") else 1
+
+
+# ---------------------------------------------------------------- download / install
+
+def safe_member(m: tarfile.TarInfo) -> str | None:
+    name = m.name[2:] if m.name.startswith("./") else m.name
+    name = name.rstrip("/")
+    parts = name.split("/")
+    if not name or name.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        return None
+    if m.isdir():
+        return name if name in ALLOWED_DIRS or (name + "/").startswith(ALLOWED) or \
+            any(name.startswith(a) for a in ALLOWED) else None
+    if not m.isfile() or name in GENERATED or not name.startswith(ALLOWED):
+        return None
+    return name
+
+
+def extract(tar_path: Path, dest: Path) -> int:
+    n = 0
+    with tarfile.open(tar_path, "r:gz") as tf:
+        for m in tf:
+            name = safe_member(m)
+            if name is None:
+                raise ValueError(f"bundle holds a path it may not: {m.name!r}")
+            out = dest / name
+            if m.isdir():
+                out.mkdir(parents=True, exist_ok=True)
+                os.chmod(out, 0o755)
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(m)
+            with open(out, "wb") as f:
+                shutil.copyfileobj(src, f)
+            os.chmod(out, 0o755 if m.mode & 0o111 else 0o644)
+            os.utime(out, (m.mtime, m.mtime))
+            n += 1
+    for d in [dest, *[p for p in dest.rglob("*") if p.is_dir()]]:
+        os.chmod(d, 0o755)
+    return n
+
+
+def label(root: Path) -> None:
+    """SELinux: label the files as if they were in /usr, so services may run them."""
+    if not shutil.which("selinuxenabled") or run(["selinuxenabled"]).returncode != 0:
+        return
+    cfg = read_text(ROOT / "etc/selinux/config")
+    m = re.search(r"^SELINUXTYPE=(\S+)", cfg, re.M)
+    fc = ROOT / f"etc/selinux/{m.group(1) if m else 'targeted'}/contexts/files/file_contexts"
+    r = run(["setfiles", "-F", "-r", str(root), str(fc), str(root)], timeout=300)
+    if r.returncode:
+        raise RuntimeError(f"setfiles failed: {(r.stderr or r.stdout).strip()[:300]}")
+
+
+def read_text(p: Path) -> str:
+    try:
+        return p.read_text()
+    except OSError:
+        return ""
+
+
+def fetch(url: str, dest: Path | None = None, limit: int = MAX_DOWNLOAD) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "faction-app"})
+    h = hashlib.sha256()
+    size = 0
+    with urllib.request.urlopen(req, timeout=60) as r:
+        f = open(dest, "wb") if dest else None
+        buf = bytearray()
+        try:
+            while chunk := r.read(1 << 16):
+                size += len(chunk)
+                if size > limit:
+                    raise ValueError("download is larger than allowed")
+                h.update(chunk)
+                if f:
+                    f.write(chunk)
+                else:
+                    buf += chunk
+        finally:
+            if f:
+                f.close()
+    return bytes(buf) if dest is None else h.hexdigest().encode()
+
+
+def manifest_url(img: dict) -> str | None:
+    if os.environ.get("FACTION_APP_MANIFEST"):
+        return os.environ["FACTION_APP_MANIFEST"]
+    src = img.get("source")
+    if not src or not re.fullmatch(r"[\w.-]+/[\w.-]+", src):
+        return None
+    return f"https://github.com/{src}/releases/download/faction-app/manifest.json"
+
+
+def valid_manifest(m) -> str:
+    if not isinstance(m, dict) or m.get("format") != 1:
+        return "unknown manifest format"
+    if not isinstance(m.get("seq"), int) or m["seq"] <= 0:
+        return "bad seq"
+    if not re.fullmatch(r"faction-app-\d+\.tar\.gz", str(m.get("file", ""))):
+        return "bad file name"
+    if not re.fullmatch(r"[0-9a-f]{64}", str(m.get("sha256", ""))):
+        return "bad sha256"
+    if not isinstance(m.get("size"), int) or not 0 < m["size"] <= MAX_DOWNLOAD:
+        return "bad size"
+    if not str(m.get("url", "")).startswith("https://"):
+        return "bad url"
+    if not isinstance(m.get("fingerprint"), str):
+        return "bad fingerprint"
+    return ""
+
+
+def install(m: dict) -> None:
+    seq = m["seq"]
+    TMP.mkdir(parents=True, exist_ok=True)
+    tar_path = TMP / m["file"]
+    digest = fetch(m["url"], tar_path, limit=m["size"]).decode()
+    if digest != m["sha256"] or tar_path.stat().st_size != m["size"]:
+        raise ValueError("download doesn't match the manifest (checksum)")
+    work = TMP / f"{seq}.new"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    n = extract(tar_path, work)
+    if n == 0:
+        raise ValueError("empty bundle")
+    py = [str(work / p) for p in ("usr/lib/faction/python", "usr/share/faction/shell")
+          if (work / p).is_dir()]
+    if py:
+        r = run([sys.executable, "-m", "compileall", "-q", "-s", str(work), "-p", "/", *py],
+                timeout=600)
+        if r.returncode:
+            raise ValueError(f"bundle doesn't compile: {(r.stdout + r.stderr).strip()[-300:]}")
+    rel = work / "usr/lib/extension-release.d"
+    rel.mkdir(parents=True, exist_ok=True)
+    (rel / f"extension-release.{NAME}").write_text(f"ID=_any\nFACTION_APP_SEQ={seq}\n")
+    for d in (work / "usr/lib", rel):
+        os.chmod(d, 0o755)
+    os.chmod(rel / f"extension-release.{NAME}", 0o644)
+    label(work)
+    BUNDLES.mkdir(parents=True, exist_ok=True)
+    os.chmod(STATE, 0o755)
+    os.chmod(BUNDLES, 0o755)
+    shutil.rmtree(BUNDLES / str(seq), ignore_errors=True)
+    os.replace(work, BUNDLES / str(seq))
+    write_json(META / f"{seq}.json", {k: m[k] for k in
+                                      ("seq", "commit", "fingerprint", "sha256", "created")
+                                      if k in m})
+    tar_path.unlink()
+
+
+def check(apply: str) -> dict:
+    """Returns {"result": ..., "message": ..., "seq": ...}."""
+    if Path("/run/ostree-live").exists() and ROOT == Path("/"):
+        return {"result": "unsupported", "message": "no app updates on the live USB"}
+    with Lock():
+        st, img = load_state(), image_info()
+        url = manifest_url(img)
+        if not url or img.get("fingerprint") in (None, "", "dev"):
+            return {"result": "unsupported", "message": "this OS build can't take app updates"}
+        try:
+            m = json.loads(fetch(url, limit=1 << 20))
+        except Exception as e:
+            return {"result": "error", "message": f"couldn't reach the update server: {e}"}
+        if why := valid_manifest(m):
+            return {"result": "error", "message": f"bad app manifest: {why}"}
+        seq = m["seq"]
+        current = max([s for s in (st["good"], st["trying"], st["next"]) if s is not None] +
+                      [int(img.get("seq") or 0)])
+        if seq <= current or seq in st["bad"]:
+            return {"result": "up-to-date", "seq": current}
+        if m["fingerprint"] != img["fingerprint"]:
+            return {"result": "needs-os", "seq": seq,
+                    "message": "the newest Faction needs an OS update first"}
+        try:
+            install(m)
+        except Exception as e:
+            shutil.rmtree(TMP, ignore_errors=True)
+            return {"result": "error", "message": f"app update failed: {e}"}
+        log(f"installed bundle {seq} ({m.get('commit', '')[:10]})")
+        if apply == "never":
+            st["next"] = seq
+            save_state(st)
+            return {"result": "next-boot", "seq": seq}
+        res = apply_bundle(seq, wait_idle=(apply == "idle"))
+        return {"result": res, "seq": seq}
+
+
+def status() -> dict:
+    st, img = load_state(), image_info()
+    return {"image": {k: img.get(k) for k in ("seq", "commit", "fingerprint")},
+            "linked": linked(), **{k: st[k] for k in ("good", "trying", "next", "bad")}}
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "select":
+        return cmd_select()
+    if cmd == "confirm":
+        return cmd_confirm()
+    if cmd == "revert":
+        return cmd_revert()
+    if cmd == "status":
+        print(json.dumps(status()))
+        return 0
+    if cmd == "check":
+        mode = argv[3] if len(argv) > 3 and argv[2] == "--apply" else "idle"
+        if mode not in ("now", "idle", "never"):
+            print(__doc__)
+            return 2
+        res = check(mode)
+        try:
+            write_json(LAST, dict(res, at=int(time.time())))
+        except OSError:
+            pass
+        print(json.dumps(res), flush=True)
+        return 0 if res["result"] not in ("error", "failed") else 1
+    if cmd == "apply" and len(argv) > 2:
+        with Lock():
+            res = apply_bundle(int(argv[2]), wait_idle=False)
+        print(json.dumps({"result": res}))
+        return 0 if res != "failed" else 1
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

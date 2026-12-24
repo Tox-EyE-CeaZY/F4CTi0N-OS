@@ -1309,7 +1309,9 @@ class Updates(QObject):
         elif comp == "Updater" and member == "CheckFinished":
             ok, message = (list(args) + [False, ""])[:2]
             self._check_failed = not ok
-            if ok:
+            if ok and message and message != "up to date":
+                self.toast.emit(message, "", "check")
+            elif ok:
                 self.toast.emit("You're up to date", "", "check")
             else:
                 self.toast.emit("Couldn't check for updates", _short(message), "warning")
@@ -3182,6 +3184,14 @@ class Shell(QObject):
 
     def switch_to_desktop(self):
         self.switchToDesktop()
+
+    def can_reload(self, resolve):
+        """Safe to restart the shell for a Faction update: nothing on screen but the shell."""
+        resolve(self._front_id is None and not self.pip.active)
+
+    def reload(self):
+        if not self._mock:
+            QCoreApplication.exit(75)   # faction-shell starts it again (new code)
 
     # Built-ins a background helper may open when it's done (faction-paramount after installing
     # Chrome). Not arbitrary apps: this is on the session bus.
