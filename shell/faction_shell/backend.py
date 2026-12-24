@@ -391,6 +391,23 @@ class Apps(QObject):
                 self._fail(args[0], _install_reason(msg))
 
 
+def prompt_risk(level) -> str:
+    """The package service's risk (low|medium|high) as the install prompt's (safe|caution|unsafe)."""
+    level = level if isinstance(level, str) else ""
+    return {"low": "safe", "medium": "caution", "high": "unsafe"}.get(
+        level, level if level in ("safe", "caution", "unsafe") else "caution")
+
+
+def _json_obj(msg) -> dict | None:
+    if isinstance(msg, str) and msg.lstrip().startswith("{"):
+        try:
+            d = json.loads(msg)
+            return d if isinstance(d, dict) else None
+        except ValueError:
+            return None
+    return None
+
+
 def _install_card(key: str, j: dict) -> dict:
     return {"key": key, "id": j.get("id", ""), "name": j.get("name") or "App", "icon": j.get("icon") or "",
             "color": mock.color_for(j.get("id") or j.get("name") or "app"),
@@ -998,10 +1015,11 @@ class Prompts(QObject):
                 return
             where = {"usb": "Found on a USB drive", "downloads": "Downloaded",
                      "phone": "Sent from your phone", "qr": "Sent from your phone"}.get(origin, "")
-            risk = info.get("risk", "safe") if info.get("risk") in ("safe", "caution", "unsafe") else "safe"
             self._push({"kind": "install", "title": f"Install {info.get('name', 'app')}?",
                         "body": info.get("description", ""), "source": src, "origin": where,
-                        "risk": risk, "verified": bool(info.get("verified")),
+                        "risk": prompt_risk(info.get("risk")),
+                        "warnings": [str(w) for w in info.get("warnings") or [] if w][:6],
+                        "verified": bool(info.get("verified") or info.get("official")),
                         "notes": info.get("changelog", ""), "update": bool(info.get("installed_version")),
                         "manifest": info, "options": ["Install", "Not now"], "default": "Install"}, resolver)
         self.bus.call_json("Packages", "Inspect", src, cb=done, default=None)
@@ -1016,7 +1034,10 @@ class Prompts(QObject):
             self._jobs[job] = {"job": job, "name": name, "percent": 0, "message": "Starting…"}
             self.jobsChanged.emit()
         # JSON form so the package service can name the job (Apps shows an "installing" card).
-        self.bus.call("Packages", "Install", json.dumps({"src": prompt["source"], "name": name}), cb=started)
+        # accept_risk: the person saw this prompt's warnings and chose Install (held Select for
+        # high risk); the package service still refuses risky installs that weren't confirmed.
+        self.bus.call("Packages", "Install", json.dumps({"src": prompt["source"], "name": name,
+                                                         "accept_risk": True}), cb=started)
 
     def _on_signal(self, comp, member, args):
         if comp in ("Media", "Downloads") and member == "PackageFound":
@@ -1032,7 +1053,22 @@ class Prompts(QObject):
             job = self._jobs.pop(args[0], None)
             self.jobsChanged.emit()
             if job is not None:
-                self.toast.emit("Installed" if args[1] else "Install failed", args[2] or job["name"],
+                msg = args[2] if len(args) > 2 else ""
+                ask = _json_obj(msg) if not args[1] else None
+                if ask and isinstance(ask.get("needs_confirmation"), dict) and ask.get("src"):
+                    # Riskier than the prompt showed (it changed in between): ask again, with its warnings.
+                    a = ask["needs_confirmation"]
+                    self._push({"kind": "install", "title": f"Install {job['name']}?", "body": "",
+                                "source": ask["src"], "origin": "", "risk": prompt_risk(a.get("risk")),
+                                "warnings": [str(w) for w in a.get("warnings") or [] if w][:6],
+                                "verified": bool(a.get("official")), "notes": "", "update": False,
+                                "manifest": {"name": job["name"]}, "options": ["Install", "Not now"],
+                                "default": "Install"})
+                    return
+                if ask is not None:
+                    msg = "Couldn't finish installing"
+                self.toast.emit("Installed" if args[1] else "Install failed",
+                                job["name"] if args[1] or not msg else msg,
                                 "check" if args[1] else "warning")
 
 
