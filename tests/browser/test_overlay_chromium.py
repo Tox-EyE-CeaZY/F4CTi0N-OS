@@ -34,7 +34,9 @@ def launch(p, profile, **kw):
     try:
         return p.chromium.launch_persistent_context(
             str(profile), channel="chromium", headless=True,
-            args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"], **kw)
+            # Like faction-browser: media may start without a click (TV autoplay, the next episode).
+            args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}",
+                  "--autoplay-policy=no-user-gesture-required"], **kw)
     except Exception as e:  # browser binary missing
         pytest.skip(f"chromium unavailable: {e}")
 
@@ -344,4 +346,26 @@ def test_page_is_given_back_when_the_player_cannot_fill_the_screen(ctx, server):
         tv: document.documentElement.hasAttribute('data-faction-tv-video'),
         overflow: getComputedStyle(document.documentElement).overflow })""")
     assert not r["fs"] and not r["tv"] and r["overflow"] != "hidden", r
+    pg.close()
+
+
+def test_next_episode_keeps_filling_the_screen_without_a_key_press(ctx, server):
+    """Episode 1 ends long after the last key press; episode 2 autoplays in a new <video> on a new
+    URL, then episode 3 on a freshly loaded page. Each one fills the screen with nobody touching
+    the remote (it used to fall back to the page's small player)."""
+    pg = ctx.new_page()
+    pg.goto(server + "/player-episodes.html")
+    pg.wait_for_timeout(500)
+    pg.focus("#play")
+    press(pg, "Enter")
+    fills = """(() => { const v = document.querySelector('video'); if (!v) return null;
+        const b = v.getBoundingClientRect();
+        return {id: v.id, ok: b.top <= 0 && b.left <= 0 && b.width >= innerWidth - 2 && b.height >= innerHeight - 2}; })()"""
+    pg.wait_for_timeout(1000)
+    assert pg.evaluate(fills) == {"id": "ep1", "ok": True}
+    pg.wait_for_timeout(22000)          # past the overlay's key-press window
+    assert pg.evaluate(fills) == {"id": "ep2", "ok": True}
+    pg.wait_for_timeout(4500)
+    assert pg.evaluate(fills) == {"id": "ep3", "ok": True}
+    press(pg, "Escape")                 # Back ends the viewing session
     pg.close()

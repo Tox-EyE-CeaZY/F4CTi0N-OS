@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>episodes</title>
+<style>
+body { margin: 0; font: 20px sans-serif; background: #222; }
+header { height: 120px; background: #446; }
+#player { position: relative; width: 70vw; margin: 40px; }
+#player video { width: 100%; height: 60vh; background: #000; display: block; }
+</style></head>
+<body>
+<header>Site header</header>
+<button id="play">Watch</button>
+<div id="player"></div>
+<script>
+// Like a streaming player: episode 1 ends, the next episode autoplays in a new <video> on a new
+// URL (history.pushState), then episode 3 on a freshly loaded page. Nobody touches the remote.
+// ?len=ms sets how long an episode runs (longer than the overlay's key-press window in tests).
+const q = new URLSearchParams(location.search), len = Number(q.get("len") || 22000);
+function stream() {
+  const c = document.createElement("canvas"); c.width = 320; c.height = 180;
+  const g = c.getContext("2d"); let n = 0;
+  setInterval(() => { g.fillStyle = `hsl(${n++ % 360},60%,40%)`; g.fillRect(0, 0, 320, 180); }, 33);
+  return c.captureStream(30);
+}
+function episode(n) {
+  document.querySelectorAll("video").forEach((v) => v.remove());
+  const v = document.createElement("video"); v.id = "ep" + n; v.playsInline = true; v.srcObject = stream();
+  document.getElementById("player").appendChild(v); v.play();
+  if (n === 1) setTimeout(() => { history.pushState({}, "", `?len=${len}&ep=2`); episode(2); }, len);
+  if (n === 2) setTimeout(() => { location.href = `?len=${len}&ep=3`; }, 3000);
+}
+if (q.get("ep") === "3") episode(3);
+document.getElementById("play").addEventListener("click", () => episode(1));
+</script>
+</body></html>
