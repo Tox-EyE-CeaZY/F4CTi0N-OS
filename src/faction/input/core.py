@@ -62,6 +62,15 @@ HOLD_MS = 700           # the long-press time stored for such a binding
 PASSTHROUGH_MODES = ("gamepad", "passthrough")
 BROWSER_DIRECTIONS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
 BROWSER_POINTER_INTERVAL = 1 / 60
+# Edge scrolling in mouse mode (PlayStation browser style): keep pushing the cursor against a screen
+# edge and the page scrolls that way. inputd can't read the cursor, so it tracks it: gamescope moves
+# it by our unaccelerated deltas and clamps it to the window, and so does _move. Re-synced (warped to
+# the middle) whenever mouse mode turns on.
+EDGE_DWELL_S = 0.2       # pushing for this long at the edge before scrolling: a swipe that just ends there doesn't
+EDGE_IDLE_S = 0.25       # no outward push for this long: the next push starts over (dwell again)
+EDGE_PX_PER_NOTCH = 80   # pushed-past pixels per wheel notch: a faster push scrolls faster
+EDGE_RAMP_START, EDGE_RAMP_S = 0.3, 1.0   # scrolling starts at 30% speed and reaches full speed in 1 s
+DEFAULT_SCREEN = (1920, 1080)
 # How the mouse-mode toast names a button: action-keyed hold rules use the action, others the key.
 _BUTTON_NAMES = {"play_pause": "Play/Pause", "back": "Back", "home": "Home", "menu": "Menu",
                  "select": "OK", "search": "Search", "BTN_THUMBR": "the right stick",
@@ -120,6 +129,9 @@ class InputCore:
         self.mouse = False               # mouse mode: arrows / sticks / touch move a cursor, OK clicks
         self._browser_held: dict[tuple[str, str], tuple[float, float]] = {}
         self.touch_pointer = False       # touch surfaces act as a mouse (browser in front)
+        self.screen = DEFAULT_SCREEN     # cursor bounds (the shell sends the real size: SetScreenSize)
+        self._pos = [DEFAULT_SCREEN[0] / 2, DEFAULT_SCREEN[1] / 2]   # where the cursor should be
+        self._edge: list = [None, None]  # per axis: [direction, first push, last push, pushed px]
         self.learning: tuple[str, str, float] | None = None   # action, device_id ("" any), deadline
         self.skip_codes: set[str] = set()                       # a tap on one of these skips (sweep)
         # learn press waiting for release (tap) or HOLD_LEARN_S (long press):
@@ -234,8 +246,53 @@ class InputCore:
             dev.mapper.mode = "pointer" if on else self.mode
             self._apply_grab(dev)
         if on:
-            self.emitter.rel(1, 0)  # Show the native cursor immediately.
+            self._center_cursor()   # shows the cursor, and puts it where the tracking says it is
         self.signal("MouseModeChanged", on, source, self.mouse_hint(source))
+
+    def set_screen(self, width: int, height: int) -> None:
+        if width > 0 and height > 0:
+            self.screen = (int(width), int(height))
+            self._pos = [min(self._pos[0], width - 1), min(self._pos[1], height - 1)]
+
+    def _center_cursor(self) -> None:
+        """Into the top-left corner (gamescope clamps the overshoot), then to the middle."""
+        w, h = self.screen
+        self.emitter.rel(-4 * w, -4 * h)
+        self.emitter.rel(w // 2, h // 2)
+        self._pos = [float(w // 2), float(h // 2)]
+        self._edge = [None, None]
+
+    def _move(self, dx: int, dy: int) -> None:
+        """Move the cursor; in mouse mode, a push past a screen edge scrolls instead (after
+        EDGE_DWELL_S of pushing, so a swipe or step that merely reaches the edge doesn't)."""
+        self.emitter.rel(dx, dy)
+        now = self._now
+        wheel = [0, 0]
+        for axis, d in ((0, dx), (1, dy)):
+            if not d:
+                continue
+            hi = self.screen[axis] - 1
+            want = self._pos[axis] + d
+            self._pos[axis] = min(max(want, 0.0), float(hi))
+            over = want - self._pos[axis]
+            e = self._edge[axis]
+            if not over or not self.mouse:
+                self._edge[axis] = None          # moving freely, or back off the edge
+                continue
+            sign = 1 if over > 0 else -1
+            if e is None or e[0] != sign or now - e[2] > EDGE_IDLE_S:
+                e = self._edge[axis] = [sign, now, now, 0.0]
+            e[2] = now
+            if now - e[1] < EDGE_DWELL_S:
+                continue
+            ramp = min(1.0, EDGE_RAMP_START + (1 - EDGE_RAMP_START) * (now - e[1] - EDGE_DWELL_S) / EDGE_RAMP_S)
+            e[3] += abs(over) * ramp
+            n = int(e[3] // EDGE_PX_PER_NOTCH)
+            if n:
+                e[3] -= n * EDGE_PX_PER_NOTCH
+                wheel[axis] = n * sign
+        if wheel[0] or wheel[1]:   # wheel up is positive: pushing down scrolls down
+            self.emitter.rel(0, 0, wheel=-wheel[1], hwheel=wheel[0])
 
     def toggle_mouse(self, source: str = "api") -> None:
         self.set_mouse(not self.mouse, source)
@@ -308,7 +365,7 @@ class InputCore:
             if now >= due:
                 step = int(4 + 16 * min(1, now - started))
                 dx, dy = BROWSER_DIRECTIONS[direction]
-                self.emitter.rel(dx * step, dy * step)
+                self._move(dx * step, dy * step)
                 due = now + BROWSER_POINTER_INTERVAL
             self._browser_held[(device_id, direction)] = started, due
             deadlines.append(due)
@@ -385,7 +442,7 @@ class InputCore:
             elif not self._emits(dev):
                 continue
             elif isinstance(o, Pointer):
-                self.emitter.rel(o.dx, o.dy)
+                self._move(o.dx, o.dy)
             elif isinstance(o, Scroll):
                 self.emitter.rel(0, 0, wheel=o.dy, hwheel=o.dx)
             elif isinstance(o, Click):
@@ -403,7 +460,7 @@ class InputCore:
                 self._browser_held.pop(key, None)
             elif key not in self._browser_held:
                 dx, dy = BROWSER_DIRECTIONS[action]
-                self.emitter.rel(dx * 5, dy * 5)
+                self._move(dx * 5, dy * 5)
                 self._browser_held[key] = self._now, self._now + BROWSER_POINTER_INTERVAL
             return
         if self.mouse and action == "select":
@@ -504,7 +561,8 @@ class InputCore:
         return True
 
     def inject_pointer(self, dx: int, dy: int) -> None:
-        self.emitter.rel(dx, dy)
+        self._now = self.clock()
+        self._move(dx, dy)
 
     def inject_click(self, button: str = "left") -> None:
         k = {"right": "BTN_RIGHT", "middle": "BTN_MIDDLE"}.get(button, "BTN_LEFT")

@@ -23,5 +23,20 @@ install -m 0755 "$SRC/bin/faction-browser" "$SRC/bin/faction-browser-chrome-setu
 install -m 0755 "$SRC/native-host/faction-browser-host" "$SRC/native-host/faction-browser-host-flatpak" "$DEST/usr/libexec/faction/"
 install -m 0644 "$SRC/native-host/org.faction.browser.json" "$DEST/etc/chromium/native-messaging-hosts/"
 install -m 0644 "$SRC/policies/faction.json" "$DEST/etc/chromium/policies/managed/faction.json"
+# Google Chrome (Flathub com.google.Chrome, used for Widevine sites such as Paramount+) can't load
+# unpacked extensions, so the TV overlay is force-installed from the signed CRX that CI publishes.
+# The Flatpak has host-etc access and its launcher links /etc/opt/chrome/policies/* from the host
+# into the sandbox, so a system policy file here is the one place it reads. Same settings as
+# Chromium's, plus the force-install.
+update_url="$(cat "$DEST/usr/share/faction/browser/chrome-update-url" 2>/dev/null || true)"
+update_url="${update_url:-https://github.com/Tox-EyE-CeaZY/F4CTi0N-OS/releases/download/browser-extension/update.xml}"
+install -d "$DEST/etc/opt/chrome/policies/managed"
+python3 - "$SRC/policies/faction.json" "$update_url" > "$DEST/etc/opt/chrome/policies/managed/faction.json" <<'PY'
+import json, sys
+policy = json.load(open(sys.argv[1]))
+policy["ExtensionInstallForcelist"] = ["mokjfccjecogefgboilnhdkgbcpimamh;" + sys.argv[2]]
+print(json.dumps(policy, indent=2))
+PY
+chmod 0644 "$DEST/etc/opt/chrome/policies/managed/faction.json"
 install -m 0644 "$SRC/data/faction-browser.desktop" "$DEST/usr/share/applications/"
 install -m 0644 "$SRC/data/faction-browser.png" "$DEST/usr/share/icons/hicolor/128x128/apps/"

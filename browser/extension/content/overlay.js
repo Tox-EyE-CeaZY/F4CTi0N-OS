@@ -70,8 +70,98 @@
   }
   function fullscreenMedia() {
     const f = document.fullscreenElement;
-    return !!f && (f.tagName === "VIDEO" || !!f.querySelector?.("video"));
+    return !!tvVideo || (!!f && (f.tagName === "VIDEO" || !!f.querySelector?.("video")));
   }
+
+  // ------------------------------------------------------------------ TV video mode
+  // A video the person started (not a muted autoplay preview) fills the TV with nothing but the
+  // player: element full screen when Chrome allows it (the OK press that started playback is a user
+  // gesture for a few seconds), otherwise the player is pinned over the whole window with page
+  // styling. While it's on: OK = play/pause, left/right = seek 10 s, up/down wake the player's own
+  // controls, Back leaves the video (the page's Back, e.g. to the show page).
+  let tvVideo = null;        // { video, box, mode: "fullscreen" | "fit" }
+  let lastInputAt = 0;
+  const TV_INPUT_WINDOW_MS = 20000;
+  addEventListener("keydown", (e) => { if (e.isTrusted) lastInputAt = Date.now(); }, true);
+  addEventListener("pointerdown", (e) => { if (e.isTrusted) lastInputAt = Date.now(); }, true);
+  function playerBox(v) {
+    // The player's own frame: the outermost ancestor that is still about the video's size, so the
+    // site's controls (siblings of the video) come along.
+    const r = v.getBoundingClientRect();
+    let box = v;
+    for (let p = v.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      const q = p.getBoundingClientRect();
+      if (q.width > r.width * 1.25 + 8 || q.height > r.height * 1.25 + 8) break;
+      box = p;
+    }
+    return box;
+  }
+  function wantsTV(v) {
+    if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || passthrough()) return false;
+    if (v.muted || v.volume === 0) return false;              // autoplay previews and hero trailers
+    if (Date.now() - lastInputAt > TV_INPUT_WINDOW_MS) return false;
+    const r = v.getBoundingClientRect();
+    return r.width >= innerWidth * 0.4 && r.height >= innerHeight * 0.3;
+  }
+  let tvStyle = null;
+  function fitBox(box) {
+    if (!tvStyle) {
+      tvStyle = document.createElement("style");
+      tvStyle.textContent = `
+        html[data-faction-tv-video], html[data-faction-tv-video] body { overflow: hidden !important; }
+        [data-faction-tv-box] { position: fixed !important; inset: 0 !important; width: 100vw !important;
+          height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important;
+          transform: none !important; z-index: 2147483646 !important; background: #000 !important; }
+        [data-faction-tv-box] video { width: 100% !important; height: 100% !important; object-fit: contain !important; }`;
+    }
+    (document.head || document.documentElement).appendChild(tvStyle);
+    document.documentElement.setAttribute("data-faction-tv-video", "");
+    box.setAttribute("data-faction-tv-box", "");
+  }
+  function enterTV(v) {
+    const box = playerBox(v);
+    tvVideo = { video: v, box, mode: "fit" };
+    showRing();   // its tick sees tvVideo and hides the ring
+    fitBox(box);   // pinned over the window right away; also makes the video fill the box in full screen
+    const gesture = navigator.userActivation ? navigator.userActivation.isActive : true;
+    if (gesture && box.requestFullscreen && !document.fullscreenElement) {
+      box.requestFullscreen({ navigationUI: "hide" })
+        .then(() => { if (tvVideo?.box === box) tvVideo.mode = "fullscreen"; })
+        .catch(() => {});    // no gesture left (an ad loaded first): stay pinned
+    }
+  }
+  function leaveTV() {
+    if (!tvVideo) return;
+    const { box, mode } = tvVideo;
+    tvVideo = null;
+    box.removeAttribute("data-faction-tv-box");
+    document.documentElement.removeAttribute("data-faction-tv-video");
+    if (mode === "fullscreen" && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  function tvKey(act) {
+    const v = tvVideo.video;
+    if (act === "select") { v.paused ? v.play() : v.pause(); return true; }
+    if (act === "left" || act === "right") {
+      if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration - 1, v.currentTime + (act === "left" ? -10 : 10)));
+      wakeControls();
+      return true;
+    }
+    if (act === "up" || act === "down") { wakeControls(); return true; }
+    if (act === "back") { leaveTV(); history.length > 1 ? history.back() : send({ t: "browser:back-out" }); return true; }
+    return false;
+  }
+  function wakeControls() {
+    const r = tvVideo.box.getBoundingClientRect();
+    const o = { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height * 0.6 };
+    tvVideo.box.dispatchEvent(new MouseEvent("mousemove", o));
+    tvVideo.video.dispatchEvent(new MouseEvent("mousemove", o));
+  }
+  document.addEventListener("playing", (e) => { if (wantsTV(e.target)) enterTV(e.target); }, true);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && tvVideo?.mode === "fullscreen") leaveTV();  // Esc / the player's own button
+  });
+  addEventListener("popstate", leaveTV);
+  setInterval(() => { if (tvVideo && !tvVideo.video.isConnected) leaveTV(); }, 1000);
 
   // ------------------------------------------------------------------ candidates
   const SEL = [
@@ -135,7 +225,7 @@
     ensureUI();
     const tick = () => {
       const c = state.current;
-      const on = c && c.isConnected && state.mode === "nav" && !state.pointerActive && !layers.length && !passthrough();
+      const on = c && c.isConnected && state.mode === "nav" && !state.pointerActive && !layers.length && !passthrough() && !tvVideo;
       ui.ring.classList.toggle("on", !!on);
       if (on) {
         const r = c.getBoundingClientRect(), pad = 4;
@@ -729,6 +819,10 @@
     // Home belongs to F4CTi0N (the shell takes over); don't let Chromium also jump to its home page.
     if (e.key === "BrowserHome") { e.preventDefault(); e.stopImmediatePropagation(); return; }
     const act = Keys.action(e);
+    if (act && tvVideo && !osk && !layers.length && state.mode !== "cursor") {
+      if (tvKey(act)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
     const active = deepActive();
     const info = Keys.describe(active);
     if (!act) {

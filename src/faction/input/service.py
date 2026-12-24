@@ -77,6 +77,11 @@ class InputInterface(ServiceInterface):
         self.core.set_mouse(on, "api")
 
     @method()
+    def SetScreenSize(self, width: "i", height: "i"):
+        """Cursor bounds for edge scrolling in mouse mode (the shell sends its screen size)."""
+        self.core.set_screen(width, height)
+
+    @method()
     def EndMouseMode(self):
         """The shell ends it when the app in front changes: no toast (source "auto")."""
         self.core.set_mouse(False, "auto")
