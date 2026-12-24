@@ -26,20 +26,48 @@ def test_hold_restarts_then_forces_if_still_up():
     assert w.poll(now=pk.HOLD_S + pk.GRACE_S + 5) is None
 
 
-def test_keep_holding_forces_right_away():
+def test_keep_holding_forces_only_after_a_long_hold():
     w = pk.HoldWatcher(clock=lambda: 0)
     w.feed("remote", 1, now=0)
     assert w.poll(now=pk.HOLD_S) == "reboot"
     assert w.next_deadline(now=pk.HOLD_S) == pk.FORCE_S - pk.HOLD_S
+    assert w.poll(now=10) is None                     # still holding while it restarts: fine
     assert w.poll(now=pk.FORCE_S) == "force"
+    assert pk.FORCE_S >= 15
 
 
-def test_press_again_while_restarting_forces():
+def test_remote_vanishing_mid_hold_does_not_force():
+    # The Bluetooth remote (or inputd's uinput device) disappears during the clean shutdown, so
+    # its release never arrives. That used to look like an 8 s hold and forced a sysrq restart,
+    # which leaves the MacBook's Bluetooth chip hung.
+    w = pk.HoldWatcher(clock=lambda: 0)
+    w.feed("remote", 1, now=0)
+    assert w.poll(now=pk.HOLD_S) == "reboot"
+    w.lost("remote")
+    assert w.poll(now=pk.FORCE_S + 1) is None
+    assert w.poll(now=pk.HOLD_S + pk.GRACE_S) == "force"   # only a really stuck shutdown
+
+
+def test_tap_while_restarting_does_not_force_but_second_hold_does():
     w = pk.HoldWatcher(clock=lambda: 0)
     w.feed("remote", 1, now=0)
     assert w.poll(now=pk.HOLD_S) == "reboot"
     w.feed("remote", 0, now=pk.HOLD_S + 0.2)
-    assert w.feed("remote", 1, now=pk.HOLD_S + 2) == "force"
+    assert w.feed("remote", 1, now=pk.HOLD_S + 2) is None
+    w.feed("remote", 0, now=pk.HOLD_S + 2.3)
+    assert w.poll(now=pk.HOLD_S + 3) is None
+    w.feed("remote", 1, now=pk.HOLD_S + 4)
+    assert w.poll(now=pk.HOLD_S + 4 + pk.HOLD_S) == "force"
+
+
+def test_force_closes_bluetooth_first(tmp_path):
+    drv = tmp_path / "btusb"
+    (drv / "1-3:1.2").mkdir(parents=True)
+    (drv / "unbind").write_text("")
+    sysrq = tmp_path / "sysrq"
+    sysrq.write_text("")
+    pk.force_reboot(sysrq=str(sysrq), sleep=lambda _s: None, btusb=str(drv))
+    assert (drv / "unbind").read_text() == "1-3:1.2"
 
 
 def test_acpi_button_triple_press():

@@ -482,3 +482,36 @@ def test_window_watch_waits_for_the_real_window_not_chromiums_helper(home):
     # the helper, once tagged, isn't xprop'd again on every poll
     assert len([c for c in cmds if c[:3] == ["xprop", "-id", "0x400001"] and "_NET_WM_PID" in c]) == 1
     assert _focus(cmds) == f"{aid},{running.SHELL_APPID}"
+
+
+def test_flatpak_window_is_recognised_by_its_namespace_pid(home, monkeypatch):
+    """Google Chrome (Flatpak, for Paramount+) runs in a bwrap PID namespace: its window says
+    _NET_WM_PID = its pid inside the sandbox, not the host pid. The launcher stays alive (exec
+    flatpak run), so it isn't 'handed off' either. Before this, the window was never tagged and
+    the shell kept showing 'Opening Paramount+'."""
+    cmds = []
+
+    class R:
+        def __init__(self, argv):
+            cmds.append(argv)
+            self.stdout = ""
+            if argv[0] == "xwininfo":
+                self.stdout = ("  0x300001 \"Kodi\": ()  1920x1080+0+0  +0+0\n"
+                               "  0x400005 \"Paramount+\": ()  1920x1080+0+0  +0+0")
+            elif argv[:2] == ["xprop", "-id"] and "_NET_WM_PID" in argv:
+                self.stdout = "_NET_WM_PID(CARDINAL) = 2"   # both sandboxes call their app pid 2
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+    monkeypatch.setattr(s, "_tree_pids", lambda root: {5000, 5001, 5002})
+    monkeypatch.setattr(s, "_inner_pid", lambda pid: {5001: 1, 5002: 2}.get(pid))
+
+    class P:
+        pid = 5000
+        def poll(self): return None
+    entry = {"id": "builtin:paramount", "title": "Paramount+", "kind": "app", "source": "custom"}
+    # Kodi's window was already there before the launch: same inner pid, but not ours.
+    monkeypatch.setattr(s, "windows", lambda: [("0x300001", 1920, 1080)])
+    s.started(entry, P())
+    monkeypatch.setattr(s, "windows", lambda: [("0x300001", 1920, 1080), ("0x400005", 1920, 1080)])
+    assert s.tag_game_windows(s.apps["builtin:paramount"]) == 1
+    assert s.apps["builtin:paramount"].windows == {"0x400005"}
