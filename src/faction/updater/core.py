@@ -129,18 +129,20 @@ def update_apps() -> int:
         return 0
     wait_until_idle()
     rc = 0
-    if shutil.which("flatpak"):
-        # Store apps are system installs (shared by every profile); --user covers sideloaded ones.
-        for scope in ("--system", "--user"):
-            rc |= _run(["flatpak", "update", scope, "-y", "--noninteractive"]).returncode
+    # System Flatpaks and add-ons are the package service's (it runs as root and owns the shared
+    # install); this job runs in the TV user's session, so ask it over D-Bus and wait.
     try:
-        from faction.pkg import updates  # provided by the packages workstream
-        updates.update_all()
-    except ImportError:
-        pass
+        from faction.pkg import client
+        ok, msg = client.run_job("update_all")
+        if not ok:
+            print(f"app updates failed: {msg}", file=sys.stderr)
+            rc |= 1
     except Exception as e:  # never let one bad add-on break the timer
-        print(f"add-on updates failed: {e}", file=sys.stderr)
+        print(f"app updates failed: {e}", file=sys.stderr)
         rc |= 1
+    if shutil.which("flatpak"):
+        # Sideloaded apps live in the user install, which this session owns.
+        rc |= _run(["flatpak", "update", "--user", "-y", "--noninteractive"]).returncode
     return rc
 
 
