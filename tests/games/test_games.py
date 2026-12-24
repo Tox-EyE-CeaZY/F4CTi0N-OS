@@ -515,3 +515,55 @@ def test_flatpak_window_is_recognised_by_its_namespace_pid(home, monkeypatch):
     monkeypatch.setattr(s, "windows", lambda: [("0x300001", 1920, 1080), ("0x400005", 1920, 1080)])
     assert s.tag_game_windows(s.apps["builtin:paramount"]) == 1
     assert s.apps["builtin:paramount"].windows == {"0x400005"}
+
+
+def test_launch_without_a_window_gives_front_back_to_faction(home):
+    """A launch that never shows a window (Paramount+ waiting on Chrome, Waydroid) stayed "in front":
+    menus and toasts went to the overlay over nothing, and the remote ended up reaching no window."""
+    cmds = []
+
+    class R:
+        def __init__(self, argv):
+            cmds.append(argv)
+            self.stdout = ""
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+
+    class P:
+        pid = 4242
+        def poll(self): return None
+    entry = {"id": "builtin:waydroid", "title": "Android", "kind": "app", "source": "custom"}
+    s.started(entry, P())
+    assert s.front == "builtin:waydroid"
+    assert s.watch_windows(s.apps["builtin:waydroid"], tries=3, sleep=lambda _s: None) is False
+    assert s.front is None
+    focus = [c for c in cmds if c[:2] == ["xprop", "-root"] and "-set" in c]
+    assert focus and focus[-1][focus[-1].index("-set") + 2].startswith(str(running.SHELL_APPID))
+
+
+def test_window_that_comes_after_the_watch_still_comes_to_the_front(home):
+    """Android TV downloads ~1 GB and Paramount+ installs Chrome before their first window."""
+    polls = []
+
+    class R:
+        def __init__(self, argv):
+            self.stdout = ""
+            if argv[0] == "xwininfo":
+                polls.append(1)
+                if len(polls) > 4:          # after the launch watch gave up
+                    self.stdout = "  0x700005 \"Android\": (\"waydroid\")  1920x1080+0+0  +0+0"
+            elif argv[:2] == ["xprop", "-id"] and "_NET_WM_PID" in argv:
+                self.stdout = "_NET_WM_PID(CARDINAL) = 4242"
+    env = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":1"}
+    s = running.Session(runner=lambda a: R(a), env=env, watch=False)
+
+    class P:
+        pid = 4242
+        def poll(self): return None
+    entry = {"id": "builtin:waydroid", "title": "Android", "kind": "app", "source": "custom"}
+    s.started(entry, P())
+    app = s.apps["builtin:waydroid"]
+    assert s.watch_windows(app, tries=3, sleep=lambda _s: None) is False    # no window yet: Faction in front
+    assert s.front is None
+    assert s.watch_late(app, sleep=lambda _s: None, tries=5) is True
+    assert s.front == "builtin:waydroid"

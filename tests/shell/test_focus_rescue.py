@@ -74,3 +74,45 @@ def test_gives_up_when_focus_never_returns(qapp, rig):
     assert got(win) == []     # swallowed, and no endless retry loop
     assert r._window is None and r._pending == []
     assert state["bounces"] == 2                     # first bounce + one retry, then it stops
+
+
+# ---- X focus on nothing: the remote's D-Bus action triggers the repair ----
+
+def _rescue_for(qapp, win, focus, shown, state):
+    from faction_shell.focusfix import KeyFocusRescue
+    bounced = []
+    r = KeyFocusRescue(qapp, refocus=lambda w: state.__setitem__("focus", w),
+                       focus_window=lambda: state["focus"], main=win,
+                       x_state=lambda: (focus, shown), bounce=bounced.append)
+    return r, bounced
+
+
+def test_action_with_no_x_focus_gives_shell_the_keys_and_replays(qapp, rig):
+    from PySide6.QtCore import Qt
+    _r, win, state = rig
+    r, bounced = _rescue_for(qapp, win, 0, 0, state)
+    assert r.on_remote_action("down") is True
+    spin(qapp, 300, until=lambda: got(win) == [int(Qt.Key_Down)])
+    assert got(win) == [int(Qt.Key_Down)] and bounced == []
+
+
+def test_action_when_shell_has_x_focus_does_nothing(qapp, rig):
+    _r, win, state = rig
+    r, bounced = _rescue_for(qapp, win, int(win.winId()), int(win.winId()), state)
+    assert r.on_remote_action("down") is False
+    spin(qapp, 100)
+    assert got(win) == [] and bounced == []
+
+
+def test_action_when_an_app_has_x_focus_does_nothing(qapp, rig):
+    _r, win, state = rig
+    r, bounced = _rescue_for(qapp, win, 0x800003, 0x800003, state)
+    assert r.on_remote_action("select") is False and bounced == []
+
+
+def test_action_with_no_x_focus_while_an_app_is_shown_focuses_the_app(qapp, rig):
+    _r, win, state = rig
+    r, bounced = _rescue_for(qapp, win, 0, 0x800003, state)
+    assert r.on_remote_action("left") is True
+    spin(qapp, 100)
+    assert bounced == [0x800003] and got(win) == []         # keys belong to the app, nothing replayed here

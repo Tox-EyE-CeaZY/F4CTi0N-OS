@@ -1266,7 +1266,8 @@ class Updates(QObject):
                 return
             os_info = res.get("os") if isinstance(res, dict) else None
             if err or not isinstance(os_info, dict) or not os_info.get("current"):
-                self._status = {"error": err or "System version unavailable"}
+                said = res.get("error") if isinstance(res, dict) else None
+                self._status = {"error": _short(err) if err else (said or "System version unavailable")}
             else:
                 self._status = res
                 self._ready = bool(os_info.get("staged"))
