@@ -483,3 +483,79 @@ def test_mouse_mode_is_in_the_remap_catalog(store):
     from faction.input.core import action_catalog, valid_action
     assert valid_action("mouse_mode")
     assert any(a["action"] == "mouse_mode" for a in action_catalog())
+
+
+def _wheels(em):
+    return [(e[3], e[4]) for e in em.log if e[0] == "rel" and (e[3] or e[4])]
+
+
+def _edge_core(store):
+    t = [0.0]
+    core, em, sigs = mk(store)
+    core.clock = lambda: t[0]
+    core.set_screen(1000, 500)
+    return core, em, t
+
+
+def test_mouse_mode_recenters_the_cursor(store):
+    core, em, t = _edge_core(store)
+    core.set_mouse(True)
+    assert em.log[-2:] == [("rel", -4000, -2000, 0, 0), ("rel", 500, 250, 0, 0)]
+    assert core._pos == [500.0, 250.0]
+
+
+def test_held_down_at_the_bottom_edge_scrolls_and_speeds_up(store):
+    core, em, t = _edge_core(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    core.set_mouse(True)
+    feed(core, onn, fakes.key("KEY_DOWN", 1), 0.0)
+    times = []                                                   # when each wheel notch went out
+    while t[0] < 4.0:
+        t[0] += 1 / 60
+        n = len(_wheels(em))
+        core.poll()
+        times += [t[0]] * sum(-wh for wh, _ in _wheels(em)[n:])
+    w = _wheels(em)
+    assert w and all(wh < 0 and hw == 0 for wh, hw in w)        # down = wheel down, never sideways
+    assert core._pos[1] == 499
+    first = times[0]
+    early = sum(1 for x in times if x < first + 0.5)
+    late = sum(1 for x in times if x >= 3.5)
+    assert late >= early + 2                                     # speeds up while held
+    feed(core, onn, fakes.key("KEY_DOWN", 0), t[0])
+    n = len(_wheels(em))
+    t[0] += 1
+    core.poll()
+    assert len(_wheels(em)) == n                                 # stops on release
+
+
+def test_a_move_that_just_reaches_the_edge_does_not_scroll(store):
+    core, em, t = _edge_core(store)
+    core.set_mouse(True)
+    for i in range(10):                     # a quick swipe: 0.15 s, ending well past the right edge
+        t[0] = i * 0.015
+        core.inject_pointer(120, 0)
+    assert core._pos[0] == 999 and not _wheels(em)
+    t[0] = 1.0                              # a new push later starts its dwell over
+    core.inject_pointer(100, 0)
+    assert not _wheels(em)
+
+
+def test_pushing_against_an_edge_scrolls_that_way(store):
+    core, em, t = _edge_core(store)
+    core.set_mouse(True)
+    for i in range(40):                     # keep pushing left for 0.6 s (a stick held over)
+        t[0] = i * 0.015
+        core.inject_pointer(-40, 0)
+    w = _wheels(em)
+    assert w and all(wh == 0 and hw < 0 for wh, hw in w)
+    core.inject_pointer(30, 0)              # back off the edge: the push is over
+    assert core._edge[0] is None
+
+
+def test_edge_scroll_only_in_mouse_mode(store):
+    core, em, t = _edge_core(store)
+    for i in range(40):
+        t[0] = i * 0.015
+        core.inject_pointer(0, 80)
+    assert not _wheels(em)
