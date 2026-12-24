@@ -39,6 +39,8 @@ HANDOFF_GRACE_S = 8.0             # an app whose launcher handed off (Chromium) 
 STEAM_QUIT_GRACE_S = 10.0         # `steam -shutdown`, then kill what is left
 STEAM_STUCK_S = 8.0               # Steam client gone but its helpers still up: "Shutting down Steam" hang
 GUARD_INTERVAL_S = 1.5
+LATE_WINDOW_S = 1200.0           # after the launch watch, keep looking this long for a window (first-run downloads)
+LATE_WINDOW_POLL_S = 2.0
 Runner = Callable[[list[str]], "subprocess.CompletedProcess"]
 
 # xwininfo: WxH+x+y  +x+y; off-screen windows print "+-100+-100"
@@ -444,6 +446,30 @@ class Session:
                 self._show(None)
                 self.release_foreign_input()
         self._start_guard()
+        # Slow first launches (Android downloading its image, Paramount+ installing Chrome) still put
+        # their window up later: keep looking, slowly, and bring it to the front when it comes.
+        return self.watch_late(app, sleep=sleep, tries=None if tries is None else 0)
+
+    def watch_late(self, app, sleep: Callable[[float], None] = time.sleep, tries: int | None = None) -> bool:
+        """Poll every LATE_WINDOW_POLL_S for up to LATE_WINDOW_S while the app is still open. When its
+        window appears, tag it and show it, unless another app was opened in the meantime."""
+        waited, n = 0.0, 0
+        while (tries is None and waited < LATE_WINDOW_S) or (tries is not None and n < tries):
+            n += 1
+            sleep(LATE_WINDOW_POLL_S)
+            waited += LATE_WINDOW_POLL_S
+            with self._lock:
+                self.prune()
+                if self.apps.get(app.id) is not app:
+                    return False                 # quit or gone
+                if self.tag_game_windows(app) and app.main_seen:
+                    log.info("launch %s: window on screen %.0f s after start (late)", app.id,
+                             self._clock() - app.started_at)
+                    if self.front is None:
+                        self._show(app.id)
+                    else:
+                        self.set_focus(self._stack())
+                    return True
         return False
 
     def _stack(self) -> list[int]:
