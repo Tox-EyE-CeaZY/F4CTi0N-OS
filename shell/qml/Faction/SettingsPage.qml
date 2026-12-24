@@ -318,6 +318,10 @@ FocusScope {
                          detail: "For a gray screen, turn this off, close YouTube and reopen it."
                          checked: Settings.values["youtube.gpu"] !== "off"
                          onClicked: Settings.set("youtube.gpu", checked ? "off" : "on") }
+            SettingRow { label: "Save power (H.264 video)"; toggle: true
+                         detail: "Plays video the graphics chip decodes in hardware: cooler, less power. YouTube usually caps it at 1080p. Takes effect the next time YouTube opens."
+                         checked: Settings.values["youtube.codec"] !== "any"
+                         onClicked: Settings.set("youtube.codec", checked ? "any" : "h264") }
             SettingRow { label: "Keep playing on Home"; toggle: true
                          detail: "Home during a video shows it in a small window. Takes effect the next time YouTube opens."
                          checked: Settings.values["youtube.pip"] !== "off"

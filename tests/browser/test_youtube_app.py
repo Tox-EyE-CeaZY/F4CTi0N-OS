@@ -387,3 +387,39 @@ while True:
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+# ---------------------------------------------------------------- H.264-only (power saving)
+
+CODEC = APP / "codec.js"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_codec_script_hides_vp9_and_av1_only(tmp_path):
+    harness = tmp_path / "t.js"
+    harness.write_text(r"""
+global.window = global;
+global.location = { hostname: "www.youtube.com" };
+global.MediaSource = { isTypeSupported: () => true };
+global.HTMLMediaElement = function () {};
+HTMLMediaElement.prototype.canPlayType = () => "probably";
+Object.defineProperty(global, "navigator", { value: { mediaCapabilities: { decodingInfo: async () => ({ supported: true }) } }, configurable: true });
+require(process.argv[2]);
+(async () => {
+  const ok = (c) => MediaSource.isTypeSupported(c);
+  if (ok('video/webm; codecs="vp9"') || ok('video/webm; codecs="vp09.00.40.08"') || ok('video/mp4; codecs="av01.0.05M.08"')) throw new Error("vp9/av1 allowed");
+  if (!ok('video/mp4; codecs="avc1.640028"') || !ok('audio/mp4; codecs="mp4a.40.2"') || !ok('audio/webm; codecs="opus"')) throw new Error("h264/audio blocked");
+  if ((new HTMLMediaElement()).canPlayType('video/webm; codecs="vp9"') !== "") throw new Error("canPlayType");
+  const d = await navigator.mediaCapabilities.decodingInfo({ video: { contentType: 'video/mp4; codecs="av01.0.05M.08"' } });
+  if (d.supported) throw new Error("decodingInfo");
+  console.log("ok");
+})();
+""")
+    r = subprocess.run(["node", str(harness), str(CODEC)], capture_output=True, text=True)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr
+
+
+def test_codec_script_is_wired_into_launcher_and_install():
+    launcher = LAUNCHER.read_text()
+    assert "youtube.codec" in launcher and "codec.js" in launcher
+    assert "codec.js" in (ROOT / "browser/install.sh").read_text()
