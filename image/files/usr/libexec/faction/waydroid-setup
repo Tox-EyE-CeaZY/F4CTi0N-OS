@@ -10,6 +10,7 @@ SYSTEM_TYPE=VANILLA          # VANILLA = no Google apps; GAPPS = Play Store (dev
 SYSTEM_OTA=https://ota.waydro.id/system
 VENDOR_OTA=https://ota.waydro.id/vendor
 GRALLOC=minigbm_gbm_mesa
+ROM_TYPE=                    # empty = Waydroid default (lineage); some third-party OTAs need it set
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 LIB=${FACTION_WAYDROID_LIB:-/var/lib/waydroid}
@@ -29,7 +30,7 @@ if ! initialized; then
   echo "Waydroid not initialized: downloading $SYSTEM_TYPE images (about 1 GB)"
   ok=0
   for try in 1 2 3; do
-    if waydroid init -f -s "$SYSTEM_TYPE" -c "$SYSTEM_OTA" -v "$VENDOR_OTA"; then ok=1; break; fi
+    if waydroid init -f -s "$SYSTEM_TYPE" -c "$SYSTEM_OTA" -v "$VENDOR_OTA" ${ROM_TYPE:+-r "$ROM_TYPE"}; then ok=1; break; fi
     echo "waydroid init failed (attempt $try)" >&2
     sleep $((try * 10))
   done
