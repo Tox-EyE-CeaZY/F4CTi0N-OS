@@ -318,6 +318,16 @@ FocusScope {
                          detail: "For a gray screen, turn this off, close YouTube and reopen it."
                          checked: Settings.values["youtube.gpu"] !== "off"
                          onClicked: Settings.set("youtube.gpu", checked ? "off" : "on") }
+            SettingRow {
+                label: "Video format"
+                value: ({auto: "Automatic", h264: "H.264 only", any: "Everything"})[Settings.values["youtube.codec"] || "auto"]
+                detail: "Select to cycle. Automatic skips formats this TV would decode on its processor (hotter, more power) and keeps the rest. H.264 only usually caps YouTube at 1080p. Takes effect the next time YouTube opens."
+                chevron: true
+                onClicked: {
+                    const modes = ["auto", "h264", "any"]
+                    Settings.set("youtube.codec", modes[(modes.indexOf(Settings.values["youtube.codec"] || "auto") + 1) % modes.length])
+                }
+            }
             SettingRow { label: "Keep playing on Home"; toggle: true
                          detail: "Home during a video shows it in a small window. Takes effect the next time YouTube opens."
                          checked: Settings.values["youtube.pip"] !== "off"
@@ -370,8 +380,12 @@ FocusScope {
                          onClicked: Power.cycleMode() }
             SettingRow { label: "Turn off screen after"; icon: "tv"; chevron: true
                          value: Power.idleMinutes === 0 ? "Never" : (Power.idleMinutes >= 60 ? (Power.idleMinutes / 60) + (Power.idleMinutes === 60 ? " hour" : " hours") : Power.idleMinutes + " minutes")
-                         detail: "After no input. Never while a video plays or a game is running."
+                         detail: "After nothing has played for this long. Never while a game is on screen."
                          onClicked: Power.cycleIdle() }
+            SettingRow { label: "Ask \"Still watching?\" after"; icon: "play"; chevron: true
+                         value: Power.stillHours === 0 ? "Never" : Power.stillHours + (Power.stillHours === 1 ? " hour" : " hours")
+                         detail: "Of playing with no button pressed. Pauses first, then sleeps if nobody answers in a minute."
+                         onClicked: Power.cycleStillHours() }
             SettingRow { label: "Welcome back after waking"; icon: "tv"; toggle: true
                          checked: Power.welcomeBack
                          detail: "Waits for OK before carrying on. Power resends On if the TV missed it."

@@ -24,14 +24,17 @@ log = logging.getLogger(__name__)
 SYSTEM_ACTIONS = ("mode_switch", "switch:tv", "switch:steam", "switch:desktop", "quick_menu", "mouse_mode",
                   "none")
 SIGNAL_ONLY_PREFIXES = ("launch:", "switch:")
-SIGNAL_ONLY = {"mode_switch", "quick_menu", "mouse_mode"}
+SIGNAL_ONLY = {"mode_switch", "quick_menu", "mouse_mode", "tv_on", "tv_off"}
+# A TV power backend reporting what a remote's own IR Power press just sent the TV (docs/TV-POWER.md).
+# InjectAction only; not offered for remapping.
+TV_ACTIONS = ("tv_on", "tv_off")
 # On a text console (tty2.., Claude Remote Control on tty8) the shell isn't on screen, so these
 # buttons send "console_return" instead; faction-system switches back to the TV's VT.
 CONSOLE_RETURN_FROM = {"mode_switch", "quick_menu", "switch:tv"}
 
 
 def valid_action(action: str) -> bool:
-    return (action in ACTIONS or action in SYSTEM_ACTIONS
+    return (action in ACTIONS or action in SYSTEM_ACTIONS or action in TV_ACTIONS
             or (action.startswith("launch:") and len(action) > 7))
 
 

@@ -332,7 +332,7 @@ def power_shell(tmp_path, monkeypatch, tier="full"):
     sh = make_shell(tmp_path, tier=tier)
     clk = Clock()
     sh.power_._clock = clk
-    sh.power_._last_input = clk.t
+    sh.power_._last_input = sh.power_._last_active = clk.t
     sh.power_._entered = clk.t - 100
     return sh, clk, ran
 
@@ -506,6 +506,38 @@ def test_welcome_back_off_wakes_straight_through(qapp, tmp_path, monkeypatch):
     assert sh.power_.welcomeSeconds == 30
     sh.power_.cycleWelcomeSeconds()
     assert sh.power_.welcomeSeconds == 60
+
+
+def test_remote_reports_what_its_power_sent(qapp, tmp_path, monkeypatch):
+    """onn remote: its Power fires the stored IR code before we can change it. Believe what it sent."""
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.power_.enterScreenOff()                                            # idle screen-off, TV left on
+    clk.t += 600
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_off", "onn-ir"])    # stored Off: TV just went off
+    spin(qapp)
+    assert sh.power_.screenOff and not sh.power_.welcoming               # stays asleep
+    assert tv_calls(ran)[-1] == ["--next", "on"]
+    clk.t += 5
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_on", "onn-ir"])     # next press: On
+    spin(qapp)
+    assert not sh.power_.screenOff and sh.power_.welcoming
+    clk.t += 10
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_on", "onn-ir"])     # TV missed it, pressed again
+    spin(qapp)
+    assert sh.power_.welcoming and sh.power_.welcomeLeft == sh.power_.welcomeSeconds
+    clk.t += 2
+    sh.power_.confirmWake()
+    assert tv_calls(ran)[-1] == ["--next", "off"]
+    clk.t += 60
+    sh.bus.factionSignal.emit("Input", "Action", ["tv_off", "onn-ir"])    # Power while awake: TV off
+    spin(qapp)
+    assert sh.power_.screenOff and tv_calls(ran)[-1] == ["--send", "off", "--next", "on"]
+
+
+def test_tv_actions_are_injectable_not_remappable():
+    from faction.input.core import action_catalog, signal_only, valid_action
+    assert valid_action("tv_on") and valid_action("tv_off") and signal_only("tv_off")
+    assert not any(a["action"].startswith("tv_") for a in action_catalog())
 
 
 def test_tv_power_hook_runs_backends(tmp_path):
@@ -781,6 +813,19 @@ def test_open_app_comes_forward_instead_of_waiting(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(sh.providers, "tracked", lambda key: key == "builtin:browser")
     sh.launch(item)                        # open in the background: straight to it, no "Opening…"
     assert len(launched) == 2 and opening == ["Browser"]
+def test_remote_button_launches_builtin_by_id(tmp_path, monkeypatch):
+    """A remote button saved as launch:faction.youtube opened the "faction.youtube" package (nothing)."""
+    sh = make_shell(tmp_path)
+    sh._mock = False
+    monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    monkeypatch.setattr("faction_shell.backend.shutil.which", lambda exe: "/usr/bin/" + exe)
+    launched, opening = [], []
+    monkeypatch.setattr(sh.providers, "game_launch", launched.append)
+    sh.launching.connect(opening.append)
+    sh.launchApp("faction.youtube")
+    assert opening == ["YouTube"] and launched[0]["exec"] == ["faction-youtube"]
+
+
 def test_parse_wpctl_volume():
     from faction_shell.backend import parse_wpctl_volume
     assert parse_wpctl_volume("Volume: 0.45\n") == (45, False)
@@ -1174,3 +1219,197 @@ def test_back_cancels_a_launch_that_is_still_starting(qapp, tmp_path, monkeypatc
     assert not sh._opening("app:y", "Y")
     sh.cancelLaunch()
     assert cancelled == ["app:x"]
+
+
+class FakeMpris:
+    def __init__(self, playing):
+        self.playing, self.calls = list(playing), []
+
+    def playing_names(self):
+        return list(self.playing)
+
+    def control_player(self, name, method, *args):
+        self.calls.append((name, method))
+
+
+def still_shell(tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.modes._current = "tv"
+    state = {"playing": True}
+    monkeypatch.setattr(type(sh.player), "playing", property(lambda s: state["playing"]))
+    sh.player._mpris = FakeMpris(["org.mpris.MediaPlayer2.chromium.instance42"])
+    raised = []
+    monkeypatch.setattr(sh.providers, "focus_shell", lambda cb=None: raised.append(1) or (cb and cb(True)))
+    resumed = []
+    monkeypatch.setattr(sh.providers, "resume_game", lambda: resumed.append(1))
+    return sh, clk, ran, state, raised, resumed
+
+
+def test_still_watching_pauses_first_then_ok_plays_on(qapp, tmp_path, monkeypatch):
+    sh, clk, ran, state, raised, resumed = still_shell(tmp_path, monkeypatch)
+    p, mp = sh.power_, sh.player._mpris
+    assert p.stillHours == 3
+    clk.t += 2 * 3600                                    # 2 h of video, no button: keep playing
+    p.checkIdle(); spin(qapp)
+    assert not p.askingStillWatching and not p.screenOff
+    clk.t += 3600 + 1                                    # 3 h: pause, then ask over the app
+    p.checkIdle(); spin(qapp)
+    assert p.askingStillWatching and not p.screenOff and raised
+    assert mp.calls == [("org.mpris.MediaPlayer2.chromium.instance42", "Pause")]
+    pa = []
+    sh.remoteAction.connect(lambda a, d: pa.append(a))
+    clk.t += 5
+    sh.bus.factionSignal.emit("Input", "Action", ["down", "bt:onn"])   # ignored behind the question
+    spin(qapp)
+    assert p.askingStillWatching and "down" not in pa
+    sh.bus.factionSignal.emit("Input", "Action", ["select", "bt:onn"]) # OK: play on, app back in front
+    spin(qapp)
+    assert not p.askingStillWatching and not p.screenOff and "select" not in pa
+    assert mp.calls[-1] == ("org.mpris.MediaPlayer2.chromium.instance42", "Play") and resumed
+    clk.t += 3600                                        # the clock starts again from the OK
+    p.checkIdle(); spin(qapp)
+    assert not p.askingStillWatching
+
+
+def test_still_watching_no_answer_sleeps(qapp, tmp_path, monkeypatch):
+    sh, clk, ran, state, raised, resumed = still_shell(tmp_path, monkeypatch)
+    p = sh.power_
+    clk.t += 3 * 3600 + 1
+    p.checkIdle(); spin(qapp)
+    assert p.askingStillWatching
+    clk.t += 61
+    p._ask_tick()
+    assert p.screenOff and not p.askingStillWatching
+    assert tv_calls(ran)[-1] == ["--send", "off", "--next", "on"]
+    assert len(raised) == 1                              # already on top: not raised a second time
+    assert sh.player._mpris.calls[-1][1] == "Pause"     # stays paused; Play is the user's call
+
+
+def test_still_watching_power_sleeps_now_and_off_setting(qapp, tmp_path, monkeypatch):
+    sh, clk, ran, state, raised, resumed = still_shell(tmp_path, monkeypatch)
+    p = sh.power_
+    clk.t += 3 * 3600 + 1
+    p.checkIdle(); spin(qapp)
+    clk.t += 2
+    sh.bus.factionSignal.emit("Input", "Action", ["power", "bt:onn"])
+    spin(qapp)
+    assert p.screenOff and not p.askingStillWatching
+    sh2, clk2, *_ = still_shell(tmp_path, monkeypatch)
+    for _ in range(3):                                   # 3 -> 4 -> 6 -> Never
+        sh2.power_.cycleStillHours()
+    assert sh2.power_.stillHours == 0
+    clk2.t += 12 * 3600
+    sh2.power_.checkIdle(); spin(qapp)
+    assert not sh2.power_.askingStillWatching and not sh2.power_.screenOff
+
+
+def test_idle_counts_from_when_playback_stopped(qapp, tmp_path, monkeypatch):
+    sh, clk, ran, state, raised, resumed = still_shell(tmp_path, monkeypatch)
+    p = sh.power_
+    clk.t += 3600                                        # an hour of video, then it ends
+    p.checkIdle(); spin(qapp)
+    state["playing"] = False
+    clk.t += 20 * 60
+    p.checkIdle(); spin(qapp)
+    assert not p.screenOff                               # only 20 min since it stopped
+    clk.t += 11 * 60
+    p.checkIdle()
+    assert spin(qapp, until=lambda: p.screenOff)
+
+
+def test_idle_never_over_a_game(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.modes._current = "tv"
+    monkeypatch.setattr(sh.providers, "game_in_front", lambda cb: cb(True))
+    clk.t += 31 * 60
+    sh.power_.checkIdle(); spin(qapp, ms=300)
+    assert not sh.power_.screenOff
+    monkeypatch.setattr(sh.providers, "game_in_front", lambda cb: cb(False))
+    clk.t += 31 * 60
+    sh.power_.checkIdle()
+    assert spin(qapp, until=lambda: sh.power_.screenOff)
+
+
+def test_player_pause_all_resumes_only_what_it_paused(qapp):
+    from faction_shell.player import Player
+    pl = Player(mock=True)
+    pl._mpris = FakeMpris(["a", "b"])
+    pl._ext = {"name": "a", "status": "Playing", "title": "x", "length": 1}
+    tok = pl.pause_all()
+    assert tok["web"] == ["a", "b"] and pl._ext["status"] == "Paused"
+    assert pl._mpris.calls == [("a", "Pause"), ("b", "Pause")]
+    pl.resume_all(tok)
+    assert pl._mpris.calls[-2:] == [("a", "Play"), ("b", "Play")] and pl._ext["status"] == "Playing"
+    pl._mpris = FakeMpris([])
+    tok = pl.pause_all()
+    pl.resume_all(tok)
+    assert pl._mpris.calls == []
+
+
+def test_kodi_playing_keeps_screen_on_and_gets_paused(qapp, tmp_path, monkeypatch):
+    sh, clk, ran = power_shell(tmp_path, monkeypatch)
+    sh.modes._current = "tv"
+    kodi = {"ids": [1]}
+    paused = []
+    monkeypatch.setattr(sh.providers, "kodi_playing", lambda cb: cb(list(kodi["ids"])))
+    monkeypatch.setattr(sh.providers, "kodi_set_paused", lambda ids, p: paused.append((list(ids), p)))
+    monkeypatch.setattr(sh.providers, "game_in_front", lambda cb: cb(False))
+    monkeypatch.setattr(sh.providers, "focus_shell", lambda cb=None: cb and cb(False))
+    p = sh.power_
+    clk.t += 31 * 60                                     # a Kodi movie, 31 min without a button
+    p.checkIdle(); spin(qapp, ms=300)
+    assert not p.screenOff and not p.askingStillWatching
+    clk.t += 3 * 3600                                    # 3 h: Kodi paused, then the question
+    p.checkIdle()
+    assert spin(qapp, until=lambda: p.askingStillWatching)
+    assert paused == [([1], True)]
+    clk.t += 2
+    p.confirmWatching()
+    assert paused[-1] == ([1], False)
+    kodi["ids"] = []                                     # Kodi stopped: idle counts from here
+    clk.t += 31 * 60
+    p.checkIdle()
+    assert spin(qapp, until=lambda: p.screenOff)
+
+
+def test_kodi_jsonrpc_client():
+    import json
+    import socket
+    import threading
+    from faction_shell import kodi
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    port = srv.getsockname()[1]
+    calls = []
+
+    def serve():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            with c:
+                req = json.loads(c.recv(65536))
+                calls.append((req["method"], req.get("params")))
+                res = {"Player.GetActivePlayers": [{"playerid": 1, "type": "video"}, {"playerid": 0, "type": "audio"}],
+                       "Player.GetProperties": {"speed": 1 if (req.get("params") or {}).get("playerid") == 1 else 0},
+                       "Player.PlayPause": {"speed": 0}}[req["method"]]
+                # a notification first, then the reply split over two sends
+                c.sendall(b'{"jsonrpc":"2.0","method":"Player.OnAVChange","params":{}}')
+                body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": res}).encode()
+                c.sendall(body[:7])
+                c.sendall(body[7:])
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        assert kodi.playing(port=port) == [1]
+        kodi.set_paused([1], True, port=port)
+        assert calls[-1] == ("Player.PlayPause", {"playerid": 1, "play": False})
+    finally:
+        srv.close()
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    free = s.getsockname()[1]
+    s.close()
+    assert kodi.playing(port=free) == []                 # no Kodi: nothing playing, no error

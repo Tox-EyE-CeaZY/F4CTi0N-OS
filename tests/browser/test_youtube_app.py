@@ -387,3 +387,72 @@ while True:
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+# ---------------------------------------------------------------- H.264-only (power saving)
+
+CODEC = APP / "codec.js"
+
+
+_CODEC_HARNESS = r"""
+const mode = process.argv[3], hw = JSON.parse(process.argv[4]);   // which codecs the "GPU" decodes
+global.window = global;
+global.location = { hostname: "www.youtube.com" };
+if (mode !== "none") global.__factionCodecMode = mode;
+global.MediaSource = { isTypeSupported: () => true };
+global.HTMLMediaElement = function () {};
+HTMLMediaElement.prototype.canPlayType = () => "probably";
+const info = async (c) => {
+  const v = c.video.contentType, k = /avc1/.test(v) ? "h264" : /vp09/.test(v) ? "vp9" : "av1";
+  return { supported: true, powerEfficient: hw.includes(k) };
+};
+Object.defineProperty(global, "navigator", { value: { mediaCapabilities: { decodingInfo: info } }, configurable: true });
+require(process.argv[2]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  await sleep(50);
+  const ok = (c) => MediaSource.isTypeSupported(c);
+  console.log(JSON.stringify({ vp9: ok('video/webm; codecs="vp09.00.40.08"'), av1: ok('video/mp4; codecs="av01.0.05M.08"'),
+    h264: ok('video/mp4; codecs="avc1.640028"'), opus: ok('audio/webm; codecs="opus"'),
+    canPlay: (new HTMLMediaElement()).canPlayType('video/webm; codecs="vp9"') !== "" }));
+})();
+"""
+
+
+def _codec(tmp_path, mode, hw):
+    harness = tmp_path / "t.js"
+    harness.write_text(_CODEC_HARNESS)
+    r = subprocess.run(["node", str(harness), str(CODEC), mode, json.dumps(hw)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_codec_auto_hides_only_what_the_gpu_cannot_decode(tmp_path):
+    macbook = _codec(tmp_path, "auto", ["h264"])
+    assert macbook == {"vp9": False, "av1": False, "h264": True, "opus": True, "canPlay": False}
+    gaming_pc = _codec(tmp_path, "auto", ["h264", "vp9", "av1"])
+    assert gaming_pc["vp9"] and gaming_pc["av1"] and gaming_pc["h264"]
+    vp9_only = _codec(tmp_path, "auto", ["h264", "vp9"])
+    assert vp9_only["vp9"] and not vp9_only["av1"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_codec_auto_changes_nothing_when_it_cannot_tell(tmp_path):
+    for hw in ([], ["vp9", "av1"]):          # no hardware decode at all, or H.264 not among them
+        r = _codec(tmp_path, "auto", hw)
+        assert r["vp9"] and r["av1"] and r["h264"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_codec_forced_and_off_modes(tmp_path):
+    forced = _codec(tmp_path, "h264", ["h264", "vp9", "av1"])
+    assert not forced["vp9"] and not forced["av1"] and forced["h264"] and forced["opus"]
+    off = _codec(tmp_path, "any", ["h264"])
+    assert off["vp9"] and off["av1"]
+
+
+def test_codec_script_is_wired_into_launcher_and_install():
+    launcher = LAUNCHER.read_text()
+    assert "youtube.codec" in launcher and "codec.js" in launcher
+    assert "codec.js" in (ROOT / "browser/install.sh").read_text()
