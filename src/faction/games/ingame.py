@@ -649,6 +649,40 @@ class Session:
         except (ProcessLookupError, PermissionError, OSError):
             pass
 
+    SANDBOX_WRAPPERS = frozenset({"flatpak", "bwrap", "flatpak-bwrap", "xdg-dbus-proxy", "flatpak-session-helper"})
+
+    @staticmethod
+    def _comm(pid: int) -> str:
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _alive(pid: int) -> bool:
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except (OSError, IndexError):
+            return False
+
+    def _sandboxed_pids(self, root: int) -> list[int]:
+        """The real app processes under a sandbox wrapper: the first non-wrapper process down each
+        branch of the launch's tree, when the tree's root is a wrapper. Empty otherwise."""
+        if self._comm(root) not in self.SANDBOX_WRAPPERS:
+            return []
+        out, frontier = [], [root]
+        while frontier:
+            p = frontier.pop()
+            try:
+                kids = [int(k) for k in open(f"/proc/{p}/task/{p}/children").read().split()]
+            except (OSError, ValueError):
+                continue
+            for k in kids:
+                (frontier if self._comm(k) in self.SANDBOX_WRAPPERS else out).append(k)
+        return out
+
     def _kill_pids(self, pids, sig: int) -> None:
         for p in pids:
             try:
@@ -680,6 +714,14 @@ class Session:
             if not self._wait(lambda: not steam_game_pids(self._procs(), app.appid), grace_s):
                 self._kill_pids(steam_game_pids(self._procs(), app.appid), signal.SIGKILL)
         elif app.proc_alive():
+            # A sandboxed app (Flatpak: flatpak run -> bwrap -> the app) must get the signal itself
+            # and be given time to exit. Signalled only through the group, bwrap went first and
+            # its die-with-parent SIGKILLed the app: Chrome never saved its cookies, and the
+            # Paramount+ sign-in was gone on the next launch.
+            inner = self._sandboxed_pids(app.proc.pid)
+            if inner:
+                self._kill_pids(inner, signal.SIGTERM)
+                self._wait(lambda: not any(self._alive(p) for p in inner), grace_s)
             self._killpg(app, signal.SIGTERM)
             if not self._wait(lambda: not app.proc_alive(), grace_s):
                 self._killpg(app, signal.SIGKILL)
