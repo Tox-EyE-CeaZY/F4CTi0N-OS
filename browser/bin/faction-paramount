@@ -1,7 +1,7 @@
 #!/bin/bash
 # faction-paramount — the Paramount+ app: paramountplus.com full screen in Google Chrome.
 #
-#   faction-paramount [URL]     default https://www.paramountplus.com/
+#   faction-paramount [URL]     default https://www.paramountplus.com/home/
 #   faction-paramount --setup   install and wire up Chrome only (the first launch runs this detached)
 #
 # Paramount+ plays only with Widevine DRM. Fedora's Chromium has no Widevine, and Widevine can't
@@ -15,7 +15,9 @@
 #                                       on Linux Chrome; 1080p H.264 is easy for the CPU.
 set -euo pipefail
 
-URL="https://www.paramountplus.com/"
+# /home/ is the signed-in home (or the sign-in flow when signed out). The site root is the
+# signed-out marketing page even with a valid session, so the app looked signed out every launch.
+URL="https://www.paramountplus.com/home/"
 [ -n "${1:-}" ] && [ "$1" != --setup ] && URL="$1"
 CHROME_REF="com.google.Chrome"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/faction"
