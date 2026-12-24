@@ -41,6 +41,15 @@ def test_reads_rows_like_a_screen_reader(stream):
     assert s["focus"] == "Watch now", "starts on the page's main button"
 
 
+def test_titles_never_show_markup(stream):
+    """Sites put a <noscript><img ...> fallback in each tile; that text must never become a title."""
+    press(stream, "ArrowDown")
+    for _ in range(4):
+        title = skin(stream)["focus"]
+        assert "<" not in title and "http" not in title and title.startswith("CW"), title
+        press(stream, "ArrowRight")
+
+
 def test_dpad_moves_and_ok_clicks_the_real_element(stream):
     press(stream, "ArrowDown")                 # hero buttons -> Continue Watching
     assert skin(stream)["focus"] == "CW 1"
@@ -102,3 +111,29 @@ def test_watch_hands_over_to_the_full_screen_player(stream):
     assert skin(stream)["kind"] == "player"
     press(stream, "Enter")                     # now the player's: OK pauses
     assert stream.evaluate("document.getElementById('v').paused")
+
+
+def test_cover_is_up_before_the_page_finishes(ctx, server):  # noqa: F811
+    """The TV view covers the page from document start, so the website never flashes."""
+    pg = ctx.new_page()
+    pg.goto(server + "/stream.html#faction-tvapp", wait_until="domcontentloaded")
+    assert pg.evaluate("!!document.querySelector('faction-tv-app') && document.documentElement.hasAttribute('data-faction-tvapp')")
+    pg.close()
+
+
+def test_banner_carousel_becomes_the_hero(ctx, server):  # noqa: F811
+    pg = ctx.new_page()
+    pg.goto(server + "/home.html#faction-tvapp")
+    pg.wait_for_function("document.querySelector('faction-tv-app') && document.querySelector('faction-tv-app').dataset.banner === '3'")
+    pg.wait_for_timeout(600)
+    s = skin(pg)
+    assert s["focus"] == "Big Show One"
+    assert [r[0] for r in s["rows"]] == ["Popular"], "the banner isn't also a row"
+    press(pg, "ArrowRight")
+    assert skin(pg)["focus"] == "Big Show Two"
+    press(pg, "Enter")
+    pg.wait_for_timeout(200)
+    assert pg.evaluate("window.clicked") == "b2"
+    press(pg, "ArrowUp")
+    assert skin(pg)["focus"] == "Home", "the site's menu button is not a tab"
+    pg.close()

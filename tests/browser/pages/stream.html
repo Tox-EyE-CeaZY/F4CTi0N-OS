@@ -27,7 +27,7 @@ function fill(sel, prefix, n, poster) {
     const a = document.createElement('a');
     a.href = '#' + prefix + i; a.className = 'tile' + (poster ? ' poster' : ''); a.id = prefix + i;
     a.onclick = (e) => { e.preventDefault(); window.clicked = prefix + i; };
-    a.innerHTML = `<img src="${img(i)}" alt=""><div>${prefix.toUpperCase()} ${i}</div><div>About ${prefix} ${i}</div>`;
+    a.innerHTML = `<img src="${img(i)}" alt=""><noscript><img class="thumb" src="https://cdn.example/t${i}.jpg?format=webp"></noscript><div>${prefix.toUpperCase()} ${i}</div><div>About ${prefix} ${i}</div>`;
     box.appendChild(a);
   }
 }

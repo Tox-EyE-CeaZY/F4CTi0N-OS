@@ -10,6 +10,8 @@
   const TOP = window.top === window;
   const IS_EXT_PAGE = location.protocol === "chrome-extension:";
   const LONG_PRESS_MS = 500;
+  // content/tvapp.js owns the keys and the screen while its TV view is up
+  const tvApp = () => TOP && window.__factionTvApp && window.__factionTvApp.active;
 
   const localStart = location.protocol === "file:" && !globalThis.chrome?.runtime?.id;
   const send = (msg) => new Promise((res) => {
@@ -226,7 +228,7 @@
     ensureUI();
     const tick = () => {
       const c = state.current;
-      const on = c && c.isConnected && state.mode === "nav" && !state.pointerActive && !layers.length && !passthrough() && !tvVideo;
+      const on = c && c.isConnected && state.mode === "nav" && !state.pointerActive && !layers.length && !passthrough() && !tvVideo && !tvApp();
       ui.ring.classList.toggle("on", !!on);
       if (on) {
         const r = c.getBoundingClientRect(), pad = 4;
@@ -814,7 +816,6 @@
   }
 
   // ------------------------------------------------------------------ keyboard wiring
-  const tvApp = () => TOP && window.__factionTvApp && window.__factionTvApp.active; // content/tvapp.js owns the keys
   function onKeyDown(e) {
     if (!e.isTrusted || tvApp()) return;
     // Home belongs to F4CTi0N (the shell takes over); don't let Chromium also jump to its home page.

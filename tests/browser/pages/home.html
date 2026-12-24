@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Streamy</title><meta property="og:site_name" content="Streamy">
+<style>
+body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
+.hero { display: flex; overflow: hidden; width: 100vw; }
+.slide { flex: none; width: 100vw; height: 60vh; display: block; }
+.slide img, .tile img { width: 100%; height: 100%; }
+.tile { display: inline-block; width: 240px; height: 135px; margin: 4px; }
+</style></head>
+<body>
+<header><nav><button aria-label="Open Menu">≡</button><a href="#">Streamy</a> <a href="#" aria-current="page">Home</a> <a href="#shows">Shows</a></nav></header>
+<section class="hero" aria-label="Featured">
+  <a class="slide" href="#b1" onclick="event.preventDefault(); window.clicked='b1'"><img src="tile.svg?b=1" alt="Big Show One"></a>
+  <a class="slide" href="#b2" onclick="event.preventDefault(); window.clicked='b2'"><img src="tile.svg?b=2" alt="Big Show Two"></a>
+  <a class="slide" href="#b3" onclick="event.preventDefault(); window.clicked='b3'"><img src="tile.svg?b=3" alt="Big Show Three"></a>
+</section>
+<section><h2>Popular</h2>
+  <a class="tile" href="#p1"><img src="tile.svg?p=1" alt="Pop One"></a><a class="tile" href="#p2"><img src="tile.svg?p=2" alt="Pop Two"></a><a class="tile" href="#p3"><img src="tile.svg?p=3" alt="Pop Three"></a>
+</section>
+</body></html>

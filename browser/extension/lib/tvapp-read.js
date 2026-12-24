@@ -17,6 +17,7 @@
   const CLICKABLE = 'a[href], button, [role="link"], [role="button"], [role="tab"], [role="menuitem"], [role="option"]';
   const HEADING = 'h1, h2, h3, h4, [role="heading"]';
   const CHROME_RX = /^(footer|site navigation|privacy|terms|information|follow us|legal|cookie)/i;
+  const MENU_RX = /^(open|close|toggle|show|hide)?\s*(main\s*)?(menu|navigation|nav)$|^skip to|^(account|profile|my account)$/i;
   const PRIMARY_RX = /\b(watch|play|resume|continue|start|get started|sign up|subscribe|try|trailer|episodes?|my list|add)\b/i;
 
   const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -53,17 +54,39 @@
     return null;
   }
 
-  /** Text lines of an element, as a screen reader would read them (labels first). */
+  // Text a screen reader would say: no <noscript> fallbacks, scripts, styles or hidden parts.
+  const SKIP_TAGS = new Set(["NOSCRIPT", "SCRIPT", "STYLE", "TEMPLATE", "SVG", "IMG", "PICTURE", "VIDEO", "IFRAME"]);
+  const BLOCK_TAGS = new Set(["DIV", "P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "UL", "OL", "SECTION", "ARTICLE",
+    "HEADER", "FOOTER", "FIGURE", "FIGCAPTION", "BR", "TR", "TD", "DL", "DT", "DD", "BUTTON", "A"]);
+  const JUNK_RX = /[<>{}]|https?:\/\/|\.(jpe?g|png|webp|gif|svg)\b|^[\w-]+="/i;
+  function textLines(el) {
+    const out = [""];
+    const walk = (n) => {
+      for (let c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) { out[out.length - 1] += c.nodeValue; continue; }
+        if (c.nodeType !== 1 || SKIP_TAGS.has(c.tagName.toUpperCase()) || c.getAttribute("aria-hidden") === "true" || c.hidden) continue;
+        const block = BLOCK_TAGS.has(c.tagName.toUpperCase());
+        if (block) out.push("");
+        walk(c);
+        if (block) out.push("");
+      }
+    };
+    walk(el);
+    return out.map(clean).filter((l) => l && !JUNK_RX.test(l));
+  }
+  const goodText = (s) => { const c = clean(s); return c && !JUNK_RX.test(c) ? c : ""; };
+
+  /** Text lines of a tile: its label, then the picture's description, then its visible text. */
   function linesOf(el) {
-    const label = clean(el.getAttribute("aria-label") || el.getAttribute("title"));
-    const text = String(el.innerText || el.textContent || "").split(/\n+/).map(clean).filter(Boolean)
-      .filter((l) => !/^(subscribe|new|locked|play|free)$/i.test(l));
+    const img = el.querySelector && el.querySelector("img[alt]");
+    const label = goodText(el.getAttribute("aria-label")) || goodText(el.getAttribute("title")) || goodText(img && img.alt);
+    const text = textLines(el).filter((l) => !/^(subscribe|new|locked|play|free|\d+ \/ \d+)$/i.test(l));
     return label ? [label, ...text.filter((t) => t !== label)] : text;
   }
 
   function headingText(h) {
     const img = h.querySelector("img[alt]");
-    return first(h.getAttribute("aria-label"), h.innerText || h.textContent, img && img.alt);
+    return first(goodText(h.getAttribute("aria-label")), textLines(h).join(" "), goodText(img && img.alt));
   }
 
   /** Every clickable that shows a picture: the site's tiles. */
@@ -82,9 +105,9 @@
       if (nested) continue;
       seen.add(el);
       const lines = linesOf(el);
-      const title = first(lines[0], img.alt);
+      const title = first(lines[0], goodText(img.alt));
       if (!title && !img.src) continue;
-      out.push({ el, image: img.src, label: title || "Untitled", subtitle: lines.slice(1, 3).join(" · ").slice(0, 160), wide: r.width >= r.height });
+      out.push({ el, image: img.src, label: title || "Untitled", subtitle: lines.slice(1, 3).join(" · ").slice(0, 160), wide: r.width >= r.height, w: r.width });
     }
     return out;
   }
@@ -133,7 +156,7 @@
     const chips = [];
     for (const el of scope.querySelectorAll('a[aria-label], [role="option"], [role="listitem"][aria-label], [role="tab"]')) {
       if (inTile(el) || !(el.compareDocumentPosition(firstTile) & 4)) continue;
-      const label = first(el.getAttribute("aria-label"), el.textContent);
+      const label = first(goodText(el.getAttribute("aria-label")), textLines(el).join(" "));
       if (!label || label.length > 30 || chips.some((c) => c.label === label)) continue;
       chips.push({ label, el, current: el.getAttribute("data-selected") === "true" || el.getAttribute("aria-selected") === "true" });
     }
@@ -148,8 +171,8 @@
       if (nav.closest("footer")) continue;
       for (const el of nav.querySelectorAll(CLICKABLE)) {
         if (hidden(el, win) || imageOf(el, win)) continue;
-        const label = first(el.getAttribute("aria-label"), el.innerText);
-        if (!label || label.length > 24 || tabs.some((t) => t.label === label)) continue;
+        const label = first(goodText(el.getAttribute("aria-label")), textLines(el).join(" "));
+        if (!label || label.length > 24 || tabs.some((t) => t.label === label) || MENU_RX.test(label)) continue;
         if (site && squash(label) && (squash(label).startsWith(site) || site.startsWith(squash(label)))) continue; // the logo link
         tabs.push({ label, el, current: el.getAttribute("aria-current") != null || /\b(active|selected|current)\b/.test(el.className || "") });
       }
@@ -175,8 +198,8 @@
       if (!actions.length) {
         for (const el of p.querySelectorAll(CLICKABLE)) {
           if (hidden(el, win) || inTile(el)) continue;
-          const label = first(el.getAttribute("aria-label"), el.innerText);
-          if (!label || label.length > 28 || actions.some((a) => a.label === label)) continue;
+          const label = first(goodText(el.getAttribute("aria-label")), textLines(el).join(" "));
+          if (!label || label.length > 28 || MENU_RX.test(label) || actions.some((a) => a.label === label)) continue;
           const r = rectOf(el);
           if (r.width < 30 || r.height < 20) continue;
           actions.push({ label, el, primary: PRIMARY_RX.test(label) });
@@ -203,7 +226,7 @@
   /** What kind of screen this is: the site's own player, a sign-in form, or something to browse. */
   function kindOf(doc, win, adapter) {
     const loc = win.location;
-    if (doc.fullscreenElement) return "player";
+    if (doc.fullscreenElement || doc.documentElement.hasAttribute("data-faction-tv-video")) return "player";  // overlay.js pinned a video
     if (adapter && adapter.player && adapter.player.test(loc.pathname)) return "player";
     for (const v of doc.querySelectorAll("video")) {
       const r = rectOf(v);
@@ -227,9 +250,14 @@
     if (adapter.skipRow) rows = rows.filter((r) => !adapter.skipRow.test(r.title));
     const tabs = (adapter.tabs || findTabs)(doc, win);
     rows = rows.filter((r) => r.tiles.length);
+    // A row of screen-wide pictures is the site's banner carousel: the skin shows it as the hero.
+    for (const r of rows) {
+      const ws = r.tiles.map((t) => t.w || 0).sort((a, b) => a - b);
+      r.banner = ws[ws.length >> 1] > 0.5 * win.innerWidth;
+    }
     if (!hero.image && rows.length) hero.image = rows[0].tiles[0].image || "";   // e.g. the site's hero is a muted trailer
     return { kind, tabs, ...hero, rows };
   }
 
-  return { read, kindOf, findTiles, groupRows, findTabs, findHero, linesOf };
+  return { read, kindOf, findTiles, groupRows, findTabs, findHero, linesOf, textLines };
 });
