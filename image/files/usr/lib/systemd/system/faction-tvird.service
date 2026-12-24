@@ -22,6 +22,8 @@ TimeoutStopSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+# hold Power to restart: presses go to faction-powerkeyd through its FIFO
+ReadWritePaths=-/run/faction-powerkey
 
 [Install]
 WantedBy=multi-user.target

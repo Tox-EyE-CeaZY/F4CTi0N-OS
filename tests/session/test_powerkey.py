@@ -104,3 +104,30 @@ def test_force_reboot_uses_sysrq(tmp_path):
     finally:
         builtins.open = real
     assert writes == ["s", "u", "b"]
+
+
+def test_ir_remote_fifo_hold_and_lost(tmp_path):
+    w = pk.HoldWatcher(clock=lambda: 0)
+    assert pk.feed_remote(w, b"1", now=0) == [None]
+    assert w.poll(now=pk.HOLD_S) == "reboot"                     # held through faction-tvird
+    w2 = pk.HoldWatcher(clock=lambda: 0)
+    pk.feed_remote(w2, b"1", now=0)
+    pk.feed_remote(w2, b"L", now=1)                              # link dropped mid-press: not held
+    assert w2.poll(now=pk.FORCE_S + 1) is None
+    w3 = pk.HoldWatcher(clock=lambda: 0)
+    for t in (0, 0.5, 1.0):                                      # quick presses arrive batched (BLE)
+        assert pk.feed_remote(w3, b"10", now=t) == [None, None]
+    assert w3.poll(now=2) is None                                # never counted as ACPI triple taps
+
+
+def test_remote_fifo_created_readable(tmp_path):
+    import os
+    import stat
+    path = str(tmp_path / "pk" / "remote")
+    fd = pk.open_remote_fifo(path, group="nonexistent-group-xyz")
+    assert fd is not None and stat.S_ISFIFO(os.stat(path).st_mode)
+    wfd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+    os.write(wfd, b"1")
+    os.close(wfd)
+    assert os.read(fd, 16) == b"1"
+    os.close(fd)

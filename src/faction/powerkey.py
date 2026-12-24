@@ -12,6 +12,8 @@ shell (Sleep).
   during shutdown) no longer counts as held. Bluetooth is detached before sysrq.
 - ACPI power buttons report press and release together, so they can't be held; on those,
   TRIPLE_N presses within TRIPLE_S do the same as a hold.
+- Remotes whose Power fires IR (onn) send no Bluetooth key, so faction-tvird reports their presses
+  through the FIFO REMOTE_FIFO: "1" down, "0" up, "L" lost (link gone or tvird stopping).
 
 The kernel side is covered too: kernel.panic restarts after a panic (sysctl.d), and systemd's
 hardware watchdog restarts the machine if PID 1 itself stops responding (system.conf.d).
@@ -41,6 +43,8 @@ TRIPLE_N = 3
 TRIPLE_S = 2.5
 INSTANT_S = 0.05          # press+release closer than this = a button that can't be held (ACPI)
 RESCAN_S = 3.0
+REMOTE_FIFO = "/run/faction-powerkey/remote"
+REMOTE_DEV = "remote-ir"
 
 
 class HoldWatcher:
@@ -66,7 +70,7 @@ class HoldWatcher:
             return None
         if value == 0 and dev in self.down:
             pressed = self.down.pop(dev)
-            if now - pressed <= INSTANT_S:
+            if now - pressed <= INSTANT_S and dev != REMOTE_DEV:   # BLE batches the IR remote's down+up
                 taps = [t for t in self.taps.get(dev, []) if now - t <= TRIPLE_S] + [now]
                 self.taps[dev] = taps
                 if len(taps) >= TRIPLE_N:
@@ -195,6 +199,49 @@ def _power_devices(known: dict) -> None:
             dev.close()
 
 
+def open_remote_fifo(path: str = REMOTE_FIFO, group: str = "faction") -> int | None:
+    """Create the FIFO faction-tvird (user faction) writes IR Power presses to. Opened read-write so
+    it never reports EOF when no writer is attached. -> fd, or None."""
+    import grp
+    import stat
+    try:
+        gid = grp.getgrnam(group).gr_gid
+    except KeyError:
+        gid = None
+    d = os.path.dirname(path)
+    try:
+        os.makedirs(d, mode=0o750, exist_ok=True)
+        try:
+            if not stat.S_ISFIFO(os.lstat(path).st_mode):
+                os.unlink(path)
+        except FileNotFoundError:
+            pass
+        if not os.path.exists(path):
+            os.mkfifo(path, 0o620)
+        os.chmod(d, 0o750)
+        os.chmod(path, 0o620)
+        if gid is not None:
+            os.chown(d, 0, gid)
+            os.chown(path, 0, gid)
+        return os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError as e:
+        log.error("remote Power FIFO %s: %s", path, e)
+        return None
+
+
+def feed_remote(w: HoldWatcher, data: bytes, now: float | None = None) -> list[str | None]:
+    """Apply what faction-tvird wrote to the FIFO."""
+    out = []
+    for c in data.decode("ascii", "ignore"):
+        if c == "1":
+            out.append(w.feed(REMOTE_DEV, 1, now))
+        elif c == "0":
+            out.append(w.feed(REMOTE_DEV, 0, now))
+        elif c == "L":
+            w.lost(REMOTE_DEV)
+    return out
+
+
 def run() -> int:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s", stream=sys.stderr)
     try:
@@ -206,6 +253,7 @@ def run() -> int:
     w = HoldWatcher()
     devices: dict = {}
     last_scan = 0.0
+    fifo = open_remote_fifo()
 
     def act(what):
         if what == "reboot":
@@ -224,11 +272,20 @@ def run() -> int:
         timeout = RESCAN_S if timeout is None else min(RESCAN_S, timeout + 0.01)
         by_fd = {d.fd: (p, d) for p, d in devices.items()}
         try:
-            ready, _, _ = select.select(list(by_fd), [], [], timeout)
+            ready, _, _ = select.select(list(by_fd) + ([fifo] if fifo is not None else []), [], [], timeout)
         except (OSError, ValueError):
             ready = []
             last_scan = 0.0
         for fd in ready:
+            if fd == fifo:
+                try:
+                    for what in feed_remote(w, os.read(fifo, 256)):
+                        act(what)
+                except BlockingIOError:
+                    pass
+                except OSError as e:
+                    log.error("remote Power FIFO: %s", e)
+                continue
             path, dev = by_fd[fd]
             try:
                 for ev in dev.read():

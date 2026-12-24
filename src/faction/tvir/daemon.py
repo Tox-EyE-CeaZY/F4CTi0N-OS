@@ -44,6 +44,7 @@ PATH = "/org/faction/TvPower"
 STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/faction-tvird")) / "state.json"
 CHARS = {CONTROL: "control", KEY_ID: "key_id", CODE: "code", EVENT: "event"}
 RESCAN_DELAY_S = 1.0
+POWERKEY_FIFO = os.environ.get("FACTION_POWERKEY_FIFO", "/run/faction-powerkey/remote")
 SHUTDOWN_WAIT_S = 3.0
 
 
@@ -97,6 +98,7 @@ class Daemon:
         self._tasks: set[asyncio.Task] = set()
         self._rescan: asyncio.TimerHandle | None = None
         self._inject = inject or self._inject_input
+        self._held: set[str] = set()                   # remotes with Power down right now
 
     # ------------------------------------------------------------ helpers
     def _spawn(self, coro) -> None:
@@ -207,13 +209,39 @@ class Daemon:
             self._writing.discard(addr)
 
     # ------------------------------------------------------------ events
+    def powerkey(self, what: str) -> None:
+        """Tell faction-powerkeyd (hold Power to restart): "1" down, "0" up, "L" lost."""
+        try:
+            fd = os.open(POWERKEY_FIFO, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            log.debug("powerkeyd FIFO: %s", e)
+            return
+        try:
+            os.write(fd, what.encode())
+        except OSError as e:
+            log.debug("powerkeyd FIFO write: %s", e)
+        finally:
+            os.close(fd)
+
+    def _release(self, addr: str) -> None:
+        if addr in self._held:
+            self._held.discard(addr)
+            self.powerkey("L")
+
     def on_key_event(self, addr: str, value: bytes) -> None:
         ev = parse_event(value)
         if not ev:
             return
         down, key = ev
-        if key != POWER_KEY or not down:
+        if key != POWER_KEY:
             return
+        if not down:
+            if addr in self._held:
+                self._held.discard(addr)
+                self.powerkey("0")
+            return
+        self._held.add(addr)
+        self.powerkey("1")                          # held HOLD_S: powerkeyd restarts cleanly
         r = self.remotes.setdefault(addr, Remote(addr, None, self.desired))
         action = r.press()
         log.info("remote %s Power pressed, sent %s -> %s", addr, r.stored or "unknown", action)
@@ -257,6 +285,8 @@ class Daemon:
                 elif iface == DEVICE:
                     if "Connected" in changed:
                         link.connected = bool(changed["Connected"])
+                        if not link.connected:
+                            self._release(addr)   # no release will come: not held any more
                     if "ServicesResolved" in changed:
                         link.resolved = bool(changed["ServicesResolved"])
                     if link.ready:
@@ -274,6 +304,8 @@ class Daemon:
                     self.schedule_rescan()
             elif msg.interface == "org.freedesktop.DBus" and msg.member == "NameOwnerChanged" \
                     and msg.body[0] == BLUEZ:
+                for a in list(self._held):
+                    self._release(a)
                 self.links.clear()
                 if msg.body[2]:
                     log.info("bluetoothd (re)started: finding the remote again")
@@ -294,6 +326,8 @@ class Daemon:
     async def stop(self) -> None:
         """Shutdown: no new writes; let one in flight finish (never leave the chip mid-write)."""
         self.stopping = True
+        for addr in list(self._held):
+            self._release(addr)
         end = asyncio.get_running_loop().time() + SHUTDOWN_WAIT_S
         while self._writing and asyncio.get_running_loop().time() < end:
             await asyncio.sleep(0.05)
