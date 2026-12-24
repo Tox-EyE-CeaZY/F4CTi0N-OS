@@ -118,6 +118,9 @@ class Input(MockService):
     def EndMouseMode(self):
         return None
 
+    def SetScreenSize(self, w, h):
+        return None
+
     def InjectAction(self, a):
         return None
 
