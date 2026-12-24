@@ -26,15 +26,16 @@ INJECT_BASE = 1_000_000_000      # ids of our own commands; the shell's ids neve
 
 
 class Injector:
-    """Optional: runs a script in every page of this Chromium (FACTION_DEVTOOLS_INJECT=file),
+    """Optional: runs a script in every page of this Chromium (FACTION_DEVTOOLS_INJECT=file, or several files separated by ":"),
     over the same pipe and without an extension. Best effort and fire-and-forget: it never waits
     for a page (no waitForDebuggerOnStart), so a failure here can't hold up YouTube loading."""
 
     def __init__(self, path: str | None):
         self.source = ""
         try:
-            if path:
-                self.source = open(path, encoding="utf-8").read()
+            for one in filter(None, (path or "").split(":")):
+                path = one
+                self.source += open(one, encoding="utf-8").read() + "\n;\n"
         except OSError as e:
             print(f"faction-devtools-relay: can't read {path}: {e}", file=sys.stderr)
         self.next_id = INJECT_BASE

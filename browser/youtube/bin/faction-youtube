@@ -20,6 +20,7 @@ set -euo pipefail
 SHARE="${FACTION_SHARE:-/usr/share/faction}"
 EXT_DIR="${FACTION_YOUTUBE_EXT:-$SHARE/youtube/extension}"
 LONGPRESS_JS="${FACTION_YOUTUBE_LONGPRESS:-$SHARE/youtube/longpress.js}"
+CODEC_JS="${FACTION_YOUTUBE_CODEC_JS:-$SHARE/youtube/codec.js}"
 VT_REF="rocks.shy.VacuumTube"
 
 settings() { # settings KEY DEFAULT [KEY DEFAULT ...]: one value per line, in order.
@@ -94,9 +95,9 @@ chromium_bin() {
 }
 
 url="${1:-https://www.youtube.com/tv}"
-s_engine=auto s_ua="" s_gpu=on s_ext=off s_longpress=on s_pip=on
-{ read -r s_engine; read -r s_ua; read -r s_gpu; read -r s_ext; read -r s_longpress; read -r s_pip; } < <(settings youtube.engine auto \
-  youtube.user_agent "" youtube.gpu on youtube.extension off youtube.longpress on youtube.pip on) || true
+s_engine=auto s_ua="" s_gpu=on s_ext=off s_longpress=on s_pip=on s_codec=auto
+{ read -r s_engine; read -r s_ua; read -r s_gpu; read -r s_ext; read -r s_longpress; read -r s_pip; read -r s_codec; } < <(settings youtube.engine auto \
+  youtube.user_agent "" youtube.gpu on youtube.extension off youtube.longpress on youtube.pip on youtube.codec auto) || true
 engine="${FACTION_YOUTUBE_ENGINE:-$s_engine}"
 if [ "$engine" = auto ]; then
   if have_vacuumtube; then engine=vacuumtube; else engine=builtin; fi
@@ -164,7 +165,19 @@ fi
 relay="$(command -v faction-devtools-relay || true)"
 # Holding OK opens YouTube's options menu: the relay injects longpress.js into the page (no extension).
 # If the relay is missing, it simply isn't injected. youtube.longpress = off disables it.
-if [ "$s_longpress" = on ] && [ -r "$LONGPRESS_JS" ]; then export FACTION_DEVTOOLS_INJECT="$LONGPRESS_JS"; fi
+inject=""
+if [ "$s_longpress" = on ] && [ -r "$LONGPRESS_JS" ]; then inject="$LONGPRESS_JS"; fi
+# Codec steering (youtube.codec = auto | h264 | any, default auto): codec.js hides VP9/AV1 from YouTube only when
+# this machine decodes H.264 in hardware and not those, so playback uses the GPU instead of the CPU.
+codec="${FACTION_YOUTUBE_CODEC:-$s_codec}"
+if [ "$codec" != any ] && [ -r "$CODEC_JS" ]; then
+  mode_js="${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/youtube-codec-mode.js"
+  case "$codec" in h264) mode=h264 ;; *) mode=auto ;; esac
+  if mkdir -p "${mode_js%/*}" 2>/dev/null && printf 'window.__factionCodecMode="%s";\n' "$mode" > "$mode_js" 2>/dev/null; then
+    inject="${inject:+$inject:}$mode_js:$CODEC_JS"
+  fi
+fi
+[ -z "$inject" ] || export FACTION_DEVTOOLS_INJECT="$inject"
 if [ -n "$relay" ] && { [ -n "${FACTION_DEVTOOLS_INJECT:-}" ] || [ "${FACTION_YOUTUBE_PIP:-$s_pip}" != off ]; }; then
   exec "$relay" "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/youtube-devtools.sock" -- \
     "$bin" "${ext_flags[@]}" "${flags[@]}"
