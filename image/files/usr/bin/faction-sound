@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+# Volume leveling and equalizer for all sound (see src/faction/sound/__init__.py).
+exec python3 -m faction.sound "$@"

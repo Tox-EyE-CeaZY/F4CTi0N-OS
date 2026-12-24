@@ -5,9 +5,11 @@ name: addons-index
 on:
   pull_request:
     paths: ["addons/entries/**"]
-  push:
-    branches: [main]
-    paths: ["addons/entries/**"]
+  # Pushes to addons/ run "Add-on releases" first (it publishes add-ons kept in addons/src), then
+  # this, so a new add-on's release exists before the index reads it.
+  workflow_run:
+    workflows: ["Add-on releases"]
+    types: [completed]
   schedule:
     - cron: "17 */6 * * *"   # pick up new add-on releases
   workflow_dispatch:

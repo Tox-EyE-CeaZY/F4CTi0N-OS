@@ -107,6 +107,15 @@ def is_official(app_id: str, repo: str | None) -> bool:
     return repo is not None and a.get("repo", "").lower() == repo.lower()
 
 
+def tag_prefix(source: str) -> str | None:
+    """`store:<id>` of an add-on published from a shared repo → its release tag prefix."""
+    if source.startswith("store:"):
+        a = lookup(app_id=source[6:])
+        p = (a or {}).get("tag_prefix")
+        return p if isinstance(p, str) and p else None
+    return None
+
+
 def resolve(source: str) -> str:
     """`store:<id>` → the add-on's GitHub repo."""
     if source.startswith("store:"):

@@ -142,6 +142,8 @@ class Settings(QObject):
                 settings_store.save({key: value})
             except OSError as e:
                 log.warning("settings save failed: %s", e)
+        if key.startswith("sound."):   # leveling/EQ apply live (src/faction/sound)
+            _start(["faction-sound", "apply"])
 
     @Slot(str, result="QVariant")
     def get(self, key):
@@ -2604,6 +2606,7 @@ class Shell(QObject):
         self._launches = Launches()
         self._pending_launch = ("", True)       # (launch key, was already open) of the newest launch
         self._prewarm_pid = 0
+        self._sound_applied = False
         self._prewarm_timer = QTimer(self)
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
         self._prewarm_timer.timeout.connect(self._prewarm)
@@ -3339,6 +3342,11 @@ class Shell(QObject):
                 Path(up).touch()
             except OSError:
                 pass
+        if not self._sound_applied and not self._mock and not self._greeter:
+            # System-wide volume leveling / EQ for this profile (src/faction/sound). Idempotent:
+            # a shell restart finds the filter running and leaves the sound alone.
+            self._sound_applied = True
+            _start(["faction-sound", "apply"])
         for argv in (["faction-plymouth-handoff"], ["faction-plymouth-handoff"]):
             if _run(argv):
                 return

@@ -183,10 +183,31 @@ def classify(source: str) -> tuple[str, str]:
     return "file", str(p)
 
 
+def _newest_tagged(repo: str, tag_prefix: str, get_json) -> dict:
+    """Newest published release whose tag starts with tag_prefix, e.g. "equalizer-v": lets one repo
+    (the OS repo's addons/src) publish several add-ons, each with its own version line."""
+    rels = get_json(f"{GITHUB_API}/repos/{repo}/releases?per_page=100")
+    best, best_v = None, None
+    for r in rels if isinstance(rels, list) else []:
+        tag = (r.get("tag_name") or "") if isinstance(r, dict) else ""
+        if not tag.startswith(tag_prefix) or r.get("draft") or r.get("prerelease"):
+            continue
+        v = mf.parse_version(tag[len(tag_prefix):])
+        if v is not None and (best_v is None or v > best_v):
+            best, best_v = r, v
+    if best is None:
+        raise SourceError(f"{repo} has no published {tag_prefix}* release")
+    return best
+
+
 def github_latest(repo: str, asset: str | None = None,
-                  get_json: Callable[[str], Any] | None = None) -> Release:
+                  get_json: Callable[[str], Any] | None = None,
+                  tag_prefix: str | None = None) -> Release:
     get_json = get_json or http_get_json
-    rel = get_json(f"{GITHUB_API}/repos/{repo}/releases/latest")
+    if tag_prefix:
+        rel = _newest_tagged(repo, tag_prefix, get_json)
+    else:
+        rel = get_json(f"{GITHUB_API}/repos/{repo}/releases/latest")
     if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
         raise SourceError(f"{repo} has no published release")
     assets = rel.get("assets") or []
@@ -195,12 +216,16 @@ def github_latest(repo: str, asset: str | None = None,
         for a in assets:
             if mf.asset_matches(a.get("name", ""), pat):
                 digest = a.get("digest") or ""
+                tag = rel.get("tag_name") or ""
+                if tag_prefix:
+                    tag = tag[len(tag_prefix):]
                 return Release(
-                    version=(rel.get("tag_name") or "").lstrip("vV") or "0",
+                    version=tag.lstrip("vV") or "0",
                     url=a["browser_download_url"], asset_name=a["name"],
                     sha256=digest.removeprefix("sha256:") if digest.startswith("sha256:") else None,
                     notes=(rel.get("body") or "")[:2000],
-                    origin={"type": "github", "repo": repo, **({"asset": asset} if asset else {})},
+                    origin={"type": "github", "repo": repo, **({"asset": asset} if asset else {}),
+                            **({"tag_prefix": tag_prefix} if tag_prefix else {})},
                 )
     raise SourceError(f"{repo}'s latest release has no installable file ({', '.join(patterns)})")
 
@@ -218,7 +243,7 @@ def url_latest(url: str, get_json: Callable[[str], Any] | None = None) -> Releas
 def latest_for(update: dict[str, Any], get_json=None) -> Release:
     t = update.get("type")
     if t == "github":
-        return github_latest(update["repo"], update.get("asset"), get_json)
+        return github_latest(update["repo"], update.get("asset"), get_json, update.get("tag_prefix"))
     if t == "url":
         return url_latest(update["url"], get_json)
     raise SourceError("no update source")
@@ -247,7 +272,7 @@ def _reuse(d: Path, name: str | None) -> Path | None:
 
 
 def fetch(source: str, progress=None, get_json=None, downloader=None,
-          cache: bool = False) -> tuple[Path, dict | None, bool]:
+          cache: bool = False, tag_prefix: str | None = None) -> tuple[Path, dict | None, bool]:
     """Turn a source into a local file. Returns (path, origin, is_temp).
 
     origin = update source learned from a GitHub install (+ "version"), else None.
@@ -260,7 +285,7 @@ def fetch(source: str, progress=None, get_json=None, downloader=None,
             raise SourceError(f"file not found: {p}")
         return p, None, p.parent.parent == storage.incoming_dir()
     if kind == "github":
-        rel = github_latest(value, None, get_json)
+        rel = github_latest(value, None, get_json, tag_prefix)
         origin = dict(rel.origin, version=rel.version)
         d = _cached_dir(rel.url, cache)
         hit = _reuse(d, re.sub(r"[^A-Za-z0-9._-]", "_", rel.asset_name)) if cache else None

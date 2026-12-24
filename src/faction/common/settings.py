@@ -7,6 +7,7 @@ DEFAULTS: dict[str, Any] = {
     "device_name": "F4CTi0N OS",
     "ui.sounds": True,
     "ui.reduce_motion": False,
+    "sound.leveling": "normal",         # system-wide volume leveling: normal | night | off
     "pairing.rssi_threshold": -60,
     "pairing.auto": True,
     "updates.auto": True,

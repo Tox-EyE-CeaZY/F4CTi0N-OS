@@ -86,8 +86,9 @@ def inspect(source: str, get_json=None, downloader=None) -> dict:
     the install that follows reuses the download.
     """
     try:
+        prefix = catalog.tag_prefix(source)
         source = catalog.resolve(source)
-        path, origin, _tmp = sources.fetch(source, None, get_json, downloader, cache=True)
+        path, origin, _tmp = sources.fetch(source, None, get_json, downloader, cache=True, tag_prefix=prefix)
     except sources.SourceError as e:
         return {"source": source, "installable": False, "reason": str(e)}
     res = detect.inspect_file(path)
@@ -121,8 +122,10 @@ def install(source: str, choice: int | None = None, progress: Progress | None = 
     progress = progress or _noop
     progress(0, "Preparing")
     try:
+        prefix = catalog.tag_prefix(source)
         source = catalog.resolve(source)
-        path, origin, is_temp = sources.fetch(source, progress, get_json, downloader, cache=True)
+        path, origin, is_temp = sources.fetch(source, progress, get_json, downloader, cache=True,
+                                              tag_prefix=prefix)
     except sources.SourceError as e:
         raise InstallError(str(e)) from e
     origin = dict(origin) if origin else None

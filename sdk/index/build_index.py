@@ -27,7 +27,8 @@ sys.path.insert(0, str(HERE.parents[2] / "src"))
 
 from faction.pkg import detect, manifest as mf, risk, sources  # noqa: E402
 
-ENTRY_KEYS = {"id", "repo", "name", "summary", "category", "author", "asset", "icon", "banner", "homepage"}
+ENTRY_KEYS = {"id", "repo", "name", "summary", "category", "author", "asset", "icon", "banner", "homepage",
+              "tag_prefix"}
 
 
 def check_entry(e: dict, fname: str) -> list[str]:
@@ -47,6 +48,8 @@ def check_entry(e: dict, fname: str) -> list[str]:
     for k in ("icon", "banner", "homepage"):
         if k in e and not str(e[k]).startswith("https://"):
             errs.append(f"{k} must be an https:// URL")
+    if "tag_prefix" in e and not (isinstance(e["tag_prefix"], str) and mf.TAG_PREFIX_RE.match(e["tag_prefix"])):
+        errs.append("tag_prefix must look like 'myaddon-v' (releases tagged myaddon-v1.2.0)")
     extra = set(e) - ENTRY_KEYS
     if extra:
         errs.append(f"unknown keys: {', '.join(sorted(extra))}")
@@ -54,7 +57,7 @@ def check_entry(e: dict, fname: str) -> list[str]:
 
 
 def from_release(e: dict) -> dict:
-    rel = sources.github_latest(e["repo"], e.get("asset"))
+    rel = sources.github_latest(e["repo"], e.get("asset"), tag_prefix=e.get("tag_prefix"))
     with tempfile.TemporaryDirectory() as td:
         f = sources.download(rel.url, Path(td), rel.asset_name, rel.sha256)
         if detect.kind_of(f) == "faction":
