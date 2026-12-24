@@ -99,7 +99,8 @@
   function wantsTV(v) {
     if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || passthrough()) return false;
     if (v.muted || v.volume === 0) return false;              // autoplay previews and hero trailers
-    if (Date.now() - lastInputAt > TV_INPUT_WINDOW_MS) return false;
+    const skinInput = (window.__factionTvApp && window.__factionTvApp.lastInput) || 0;  // keys content/tvapp.js took
+    if (Date.now() - Math.max(lastInputAt, skinInput) > TV_INPUT_WINDOW_MS) return false;
     const r = v.getBoundingClientRect();
     return r.width >= innerWidth * 0.4 && r.height >= innerHeight * 0.3;
   }

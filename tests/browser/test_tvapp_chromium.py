@@ -90,3 +90,15 @@ def test_off_on_unlisted_sites(ctx, server):  # noqa: F811
     pg.wait_for_timeout(800)
     assert skin(pg) is None
     pg.close()
+
+
+def test_watch_hands_over_to_the_full_screen_player(stream):
+    """OK on Watch starts the site's player; the overlay's TV video mode fills the screen
+    (it only does so right after a key press, which the skin took), and the skin steps aside."""
+    press(stream, "Enter")
+    stream.wait_for_timeout(1200)
+    assert stream.evaluate("window.clicked") == "watch"
+    assert stream.evaluate("!!document.fullscreenElement || document.documentElement.hasAttribute('data-faction-tv-video')")
+    assert skin(stream)["kind"] == "player"
+    press(stream, "Enter")                     # now the player's: OK pauses
+    assert stream.evaluate("document.getElementById('v').paused")

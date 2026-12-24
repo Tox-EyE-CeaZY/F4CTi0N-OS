@@ -10,10 +10,11 @@ body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
 </style></head>
 <body>
 <header><nav><a href="#home">Streamy</a> <a href="#home" aria-current="page">Home</a> <a href="#shows">Shows</a> <a href="#movies">Movies</a></nav></header>
-<section class="hero"><h1>Demo Show</h1><p>Hero text</p><button id="watch" onclick="window.clicked='watch'">Watch now</button><button onclick="window.clicked='list'">My List</button></section>
+<section class="hero"><h1>Demo Show</h1><p>Hero text</p><button id="watch">Watch now</button><button onclick="window.clicked='list'">My List</button></section>
 <section aria-label="Continue Watching" id="row1"></section>
 <section id="row2"><h2>Episodes</h2><div><button role="option" aria-selected="true" onclick="window.clicked='s1'">Season 1</button><button role="option" onclick="window.clicked='s2'">Season 2</button></div><div class="list"></div></section>
 <section id="row3"><h2>You May Also Like</h2><div class="list"></div></section>
+<div id="player" style="width:70vw;margin:40px"><video id="v" playsinline style="width:100%;height:60vh;background:#000;display:block"></video></div>
 <div id="lazy" style="height:1500px"></div>
 <footer><h2>Site Navigation</h2><a href="#x"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="200" height="100">x</a></footer>
 <script>
@@ -39,6 +40,14 @@ addEventListener('scroll', () => {
   const s = document.createElement('section'); s.id = 'row4';
   s.innerHTML = '<h2>Trending</h2><div class="list"></div>';
   document.getElementById('lazy').before(s); fill('#row4 .list', 'tr', 4);
+});
+// "Watch now" plays in the page, like sites whose player opens without leaving the page.
+document.getElementById('watch').addEventListener('click', () => {
+  window.clicked = 'watch';
+  const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+  const g = c.getContext('2d'); let n = 0;
+  setInterval(() => { g.fillStyle = `hsl(${n++ % 360},60%,40%)`; g.fillRect(0, 0, 320, 180); }, 33);
+  const v = document.getElementById('v'); v.srcObject = c.captureStream(30); v.play();
 });
 </script>
 </body></html>

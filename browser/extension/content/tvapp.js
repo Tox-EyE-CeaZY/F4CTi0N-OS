@@ -218,7 +218,7 @@
     target.click();
     // A link the site didn't handle in script: follow it ourselves.
     const href = target.closest && target.closest("a[href]") && target.closest("a[href]").href;
-    if (href && !href.startsWith("javascript:")) setTimeout(() => { if (location.href === before && !document.fullscreenElement) location.assign(href); }, 600);
+    if (href && !href.startsWith("javascript:")) setTimeout(() => { if (location.href === before && !document.fullscreenElement && !document.querySelector("[data-faction-tv-box]")) location.assign(href); }, 600);
     setTimeout(() => reread(true), 450);
   }
 
@@ -281,6 +281,7 @@
       e.preventDefault(); e.stopImmediatePropagation(); return;
     }
     if (!api.active || !act) return;
+    api.lastInput = Date.now();   // the overlay's full-screen player only follows a recent key press
     e.preventDefault(); e.stopImmediatePropagation();
     if (["up", "down", "left", "right"].includes(act)) move(act);
     else if (act === "select" && !e.repeat) choose();
