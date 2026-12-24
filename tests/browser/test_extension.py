@@ -167,3 +167,25 @@ def test_launcher_is_a_tv_browser(tmp_path):
     # A URL given by the caller is opened instead of the start page.
     assert _launch_args(tmp_path, "https://example.com/")[-1] == "https://example.com/"
     assert "--app=https://example.com/" in _launch_args(tmp_path, "--app", "https://example.com/")
+
+
+def test_launcher_opens_at_screen_size_under_gamescope(tmp_path):
+    """No window manager under gamescope: Chromium's full-screen request goes unanswered and its
+    window kept the default size at 15,15 (a black bar on the TV). Size it to the screen up front,
+    in device-independent pixels (the screen size divided by the browser scale)."""
+    (tmp_path / "xwininfo").write_text('#!/bin/sh\necho "  Width: 1920"\necho "  Height: 1080"\n')
+    (tmp_path / "xwininfo").chmod(0o755)
+    fake = tmp_path / "chromium-browser"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake.chmod(0o755)
+    base = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "FACTION_TIER": "full",
+            "XDG_RUNTIME_DIR": str(tmp_path), "FACTION_BROWSER_SCALE": "1.5", "DISPLAY": ":0"}
+
+    def launch(env):
+        return subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser"), "--engine", "chromium"],
+                              env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    args = launch({**base, "GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"})
+    assert "--window-position=0,0" in args and "--window-size=1280,720" in args
+    # Desktop mode has a real window manager: leave Chromium alone there.
+    assert not any(a.startswith("--window-size") for a in launch(base))

@@ -129,6 +129,20 @@ flags+=(--disable-features="$(IFS=,; echo "${disable_features[*]}")")
 # Set FACTION_BROWSER_INCOGNITO=1 to force it anyway.
 [ "${FACTION_BROWSER_INCOGNITO:-0}" = 1 ] && flags+=(--incognito)
 
+# Under gamescope there is no window manager to honour Chromium's full-screen request, so the
+# window kept Chromium's default size and its default 10,10 position (15,15 at scale 1.5): on the TV
+# that showed as a black bar along the top and a page that never filled the screen. Open it at the
+# screen's own size instead. --window-size is in device-independent pixels, so divide by the scale.
+screen_size() {
+  [ -n "${DISPLAY:-}" ] && command -v xwininfo >/dev/null || return 1
+  xwininfo -root 2>/dev/null | awk -v s="$scale" '
+    /^ *Width:/ {w=$2} /^ *Height:/ {h=$2}
+    END { if (w > 0 && h > 0 && s > 0) printf "%d,%d\n", int(w / s + 0.5), int(h / s + 0.5); else exit 1 }'
+}
+if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && size="$(screen_size)"; then
+  flags+=(--window-position=0,0 --window-size="$size")
+fi
+
 # Start fullscreen while keeping Chromium’s native toolbar and permission UI accessible.
 # The packaged page works even if Chromium hasn't loaded the extension.
 START_PAGE="file://$EXT_DIR/newtab/index.html"

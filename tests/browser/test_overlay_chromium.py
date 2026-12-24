@@ -246,3 +246,28 @@ def test_started_video_fills_the_screen_and_back_leaves(ctx, server):
     pg.wait_for_timeout(500)
     assert pg.url.endswith("/grid.html")
     pg.close()
+
+
+def test_show_after_an_ad_fills_the_screen_even_under_a_transformed_layout(ctx, server):
+    """The ad plays first in its own <video>; the show's video starts later with no key press.
+    It still fills the whole window from the very top (a transformed site wrapper used to leave it
+    offset under a black bar) and the site's header is hidden."""
+    pg = ctx.new_page()
+    pg.goto(server + "/player-ad.html")
+    pg.wait_for_timeout(500)
+    pg.focus("#play")
+    press(pg, "Enter")
+    pg.wait_for_timeout(4500)
+    r = pg.evaluate("""(() => { const v = document.getElementById('show');
+        if (!v) return null; const b = v.getBoundingClientRect();
+        const hit = document.elementFromPoint(innerWidth / 2, 20);
+        return {top: b.top, left: b.left, w: b.width, h: b.height, iw: innerWidth, ih: innerHeight,
+                onTop: !!hit && (hit === v || v.parentElement.contains(hit)),
+                header: getComputedStyle(document.querySelector('header')).visibility}; })()""")
+    assert r and r["top"] <= 0 and r["left"] <= 0, r
+    assert r["w"] >= r["iw"] - 2 and r["h"] >= r["ih"] - 2, r
+    assert r["onTop"] and r["header"] == "hidden", r
+    press(pg, "Escape")
+    pg.wait_for_timeout(300)
+    assert not pg.evaluate("document.documentElement.hasAttribute('data-faction-tv-video')")
+    pg.close()
