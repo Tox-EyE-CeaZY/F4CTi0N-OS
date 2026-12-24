@@ -241,18 +241,18 @@ def test_sandboxed_app_gets_to_exit_cleanly_before_its_wrapper(tmp_path):
         "signal.signal(signal.SIGTERM, die)\n"
         "child.wait()\n")
     wrapper.chmod(0o755)
-    saved = tmp_path / "saved"
+    saved, ready = tmp_path / "saved", tmp_path / "ready"
     app = tmp_path / "app.py"
     app.write_text(
         "import signal, sys, time\n"
         f"def bye(*_):\n    time.sleep(0.3); open({str(saved)!r}, 'w').write('ok'); sys.exit(0)\n"
         "signal.signal(signal.SIGTERM, bye)\n"
+        f"open({str(ready)!r}, 'w').write('ok')\n"
         "while True: time.sleep(0.05)\n")
     proc = subprocess.Popen([str(wrapper), sys.executable, str(app)], start_new_session=True)
     try:
-        for _ in range(100):           # wait for the child to start
-            kids = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
-            if kids:
+        for _ in range(200):           # wait until the app has its SIGTERM handler in place
+            if ready.exists():
                 break
             __import__("time").sleep(0.05)
         s = ingame.Session(runner=lambda argv: subprocess.CompletedProcess(argv, 0, "", ""),
