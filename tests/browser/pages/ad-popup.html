@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>ad popup</title>
+<style>
+body { margin: 0; font: 20px sans-serif; background: #222; }
+#player { position: relative; width: 35vw; height: 50vh; margin: 40px; }  /* inline player, not TV video mode */
+#player video { width: 100%; height: 100%; background: #000; display: block; }
+/* An ad's click-catcher: a link to the advertiser over the whole picture. */
+#adlink { position: absolute; inset: 0; display: block; }
+</style></head>
+<body>
+<a id="signin" href="grid.html" target="_blank">Sign in</a>
+<button id="start">Start ad</button>
+<a id="takeover" href="#">Ad takes over the page</a>
+<div id="player"><video id="v" playsinline></video><a id="adlink" href="grid.html?advertiser" target="_blank"></a></div>
+<script>
+function stream() {
+  const c = document.createElement("canvas"); c.width = 320; c.height = 180;
+  const g = c.getContext("2d"); let n = 0;
+  setInterval(() => { g.fillStyle = `hsl(${n++ % 360},60%,40%)`; g.fillRect(0, 0, 320, 180); }, 33);
+  return c.captureStream(30);
+}
+document.getElementById("start").addEventListener("click", () => {
+  const v = document.getElementById("v"); v.srcObject = stream(); v.play();
+});
+// An ad link that replaces the whole page with the advertiser's site (another host).
+document.getElementById("takeover").href = location.href.replace("127.0.0.1", "localhost").replace("ad-popup.html", "grid.html?takeover");
+// The ad script also opens the advertiser on any key press while it plays.
+addEventListener("keydown", () => { if (!document.getElementById("v").paused) window.open("grid.html?popup"); });
+</script>
+</body></html>

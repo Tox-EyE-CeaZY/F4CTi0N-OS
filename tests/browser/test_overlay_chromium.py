@@ -271,3 +271,40 @@ def test_show_after_an_ad_fills_the_screen_even_under_a_transformed_layout(ctx, 
     pg.wait_for_timeout(300)
     assert not pg.evaluate("document.documentElement.hasAttribute('data-faction-tv-video')")
     pg.close()
+
+
+def test_ads_cannot_open_or_take_over_pages_but_sign_in_windows_can(ctx, server):
+    """An ad's click-catcher over a playing video: OK toggles the video instead of opening the
+    advertiser. New windows from a page with a playing video are closed, and an ad that replaces
+    the page is undone. A sign-in window from a page with nothing playing still opens, and Back
+    in it closes it."""
+    pg = ctx.new_page()
+    pg.goto(server + "/ad-popup.html")
+    pg.wait_for_timeout(600)
+    before = len(ctx.pages)
+    pg.focus("#signin")
+    press(pg, "Enter")
+    pg.wait_for_timeout(1500)
+    pop = next((p for p in ctx.pages if "grid.html" in p.url), None)
+    assert pop is not None and len(ctx.pages) == before + 1
+    pop.bring_to_front()
+    pop.wait_for_timeout(600)
+    press(pop, "Escape")
+    pg.wait_for_timeout(1500)
+    assert pop.is_closed() and len(ctx.pages) == before
+
+    pg.bring_to_front()
+    pg.evaluate("document.getElementById('start').click()")
+    pg.wait_for_timeout(1500)
+    pg.focus("#adlink")
+    press(pg, "Enter")
+    pg.wait_for_timeout(2000)
+    assert pg.evaluate("document.getElementById('v').paused")
+    assert len(ctx.pages) == before, [p.url for p in ctx.pages]
+
+    pg.evaluate("document.getElementById('v').play()")
+    pg.wait_for_timeout(1200)
+    pg.evaluate("document.getElementById('takeover').click()")
+    pg.wait_for_timeout(3000)
+    assert pg.url.endswith("/ad-popup.html")
+    pg.close()

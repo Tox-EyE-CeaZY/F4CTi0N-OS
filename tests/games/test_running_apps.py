@@ -226,3 +226,41 @@ def test_nothing_touches_x_outside_gamescope():
     s.back_to_home()
     s.resume("x")
     assert calls == [] and not s.in_front()
+
+
+def test_sandboxed_app_gets_to_exit_cleanly_before_its_wrapper(tmp_path):
+    """Flatpak: the launch's root is bwrap, which SIGKILLs its child when it dies. Quitting must
+    SIGTERM the app itself first (Chrome saves its cookies on a clean exit), not just the group."""
+    wrapper = tmp_path / "bwrap"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"      # direct shebang: the process is named bwrap, as the real one is
+        "import os, signal, subprocess, sys\n"
+        "child = subprocess.Popen(sys.argv[1:])\n"
+        "def die(*_):\n"
+        "    child.kill(); os._exit(0)\n"
+        "signal.signal(signal.SIGTERM, die)\n"
+        "child.wait()\n")
+    wrapper.chmod(0o755)
+    saved, ready = tmp_path / "saved", tmp_path / "ready"
+    app = tmp_path / "app.py"
+    app.write_text(
+        "import signal, sys, time\n"
+        f"def bye(*_):\n    time.sleep(0.3); open({str(saved)!r}, 'w').write('ok'); sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, bye)\n"
+        f"open({str(ready)!r}, 'w').write('ok')\n"
+        "while True: time.sleep(0.05)\n")
+    proc = subprocess.Popen([str(wrapper), sys.executable, str(app)], start_new_session=True)
+    try:
+        for _ in range(200):           # wait until the app has its SIGTERM handler in place
+            if ready.exists():
+                break
+            __import__("time").sleep(0.05)
+        s = ingame.Session(runner=lambda argv: subprocess.CompletedProcess(argv, 0, "", ""),
+                                 env={}, watch=False)
+        s.started({"id": "app:chrome", "title": "Chrome", "kind": "app", "source": "flatpak"}, proc)
+        s.quit("app:chrome", grace_s=3.0)
+        proc.wait(timeout=5)
+        assert saved.read_text() == "ok"
+    finally:
+        if proc.poll() is None:
+            proc.kill()

@@ -247,6 +247,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       s.reduceMotion = !!hostInfo.reduceMotion;
       return s;
     },
+    "nav:back": async () => {
+      if (tabId != null && (await closeOpened(tabId))) return "closed";
+      return msg.canGoBack ? "history" : (await handlers["browser:back-out"](), "closed");
+    },
+    "media:playing": async () => { if (tabId != null) await setMediaFrame(tabId, sender.frameId ?? 0, !!msg.on, sender.tab?.url); return true; },
     "settings:set": async () => { await chrome.storage.local.set(msg.values || {}); return true; },
   };
   const h = handlers[msg && msg.t];
@@ -283,4 +288,68 @@ chrome.webNavigation.onErrorOccurred.addListener(async ({ tabId, frameId, error,
     await chrome.tabs.update(tabId, { url: chrome.runtime.getURL("newtab/retry.html") });
   } catch (_) { /* tab closed */ }
 });
-chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove("retry:" + id));
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(["retry:" + id, "media:" + id, "mediapage:" + id]));
+
+// ---------- no pop-ups from a playing video ----------
+// Ads are links to the advertiser: OK on the picture (or any click while the ad runs) opened the
+// advertiser's site in a new window, one per press, on top of the show. A tab where a video is
+// playing with sound (content scripts report it per frame) can't open new tabs or windows; the new
+// one is closed straight away and the ad keeps playing. Sign-in pop-ups come from pages without a
+// playing video, so they still open. Kept in session storage: the service worker sleeps.
+async function mediaFrames(tabId) {
+  const k = "media:" + tabId;
+  return (await chrome.storage.session.get(k))[k] || [];
+}
+async function setMediaFrame(tabId, frameId, on, pageUrl) {
+  const frames = new Set(await mediaFrames(tabId));
+  on ? frames.add(frameId) : frames.delete(frameId);
+  const set = { ["media:" + tabId]: [...frames] };
+  if (on && /^https?:/i.test(pageUrl || "")) set["mediapage:" + tabId] = pageUrl;
+  await chrome.storage.session.set(set);
+}
+// Rough "same site": the last two labels of the host (www.paramountplus.com ~ paramountplus.com).
+const site = (u) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch (_) { return ""; } };
+// The ad can also take over the page itself (a link with target=_top): the player was replaced by
+// the advertiser's site, whose redirects then trapped Back. A link that leaves the site while a
+// video was playing there is undone: the tab goes back to the page that was playing.
+chrome.webNavigation.onCommitted.addListener(async ({ tabId, frameId, url, transitionType, transitionQualifiers }) => {
+  if (frameId !== 0) return;
+  const k = "mediapage:" + tabId;
+  const playing = (await mediaFrames(tabId)).length > 0;
+  const page = (await chrome.storage.session.get(k))[k];
+  await chrome.storage.session.remove("media:" + tabId);   // a new page: nothing plays yet
+  const byPage = transitionType === "link" && !(transitionQualifiers || []).includes("forward_back");
+  if (playing && page && byPage && /^https?:/i.test(url) && site(url) !== site(page)) {
+    await chrome.tabs.update(tabId, { url: page });
+    toast(tabId, "Blocked a page the video tried to open");
+    return;
+  }
+  if (!playing) chrome.storage.session.remove(k);
+});
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId, tabId }) => {
+  if (sourceTabId == null) return;
+  if (!(await mediaFrames(sourceTabId)).length) {
+    // Allowed (a sign-in window, a link opened in a new tab): remember who opened it, so Back
+    // can always close it and return there, even when the site redirects and keeps history full.
+    await chrome.storage.session.set({ ["opener:" + tabId]: sourceTabId });
+    return;
+  }
+  try { await chrome.tabs.remove(tabId); } catch (_) { return; }
+  toast(sourceTabId, "Blocked a page the video tried to open");
+});
+chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove("opener:" + id));
+// Back on a page that another page opened: close it and go back to the opener. Ad and sign-in
+// pages often redirect, so their own history Back only bounced between redirects and trapped
+// the person there.
+async function closeOpened(tabId) {
+  const k = "opener:" + tabId;
+  const opener = (await chrome.storage.session.get(k))[k];
+  if (opener == null) return false;
+  try {
+    const o = await chrome.tabs.get(opener);
+    await chrome.tabs.update(o.id, { active: true });
+    await chrome.windows.update(o.windowId, { focused: true });
+  } catch (_) { /* opener gone: still close this one */ }
+  await chrome.tabs.remove(tabId);
+  return true;
+}

@@ -215,7 +215,7 @@
       return true;
     }
     if (act === "up" || act === "down") { wakeControls(); return true; }
-    if (act === "back") { leaveTV(); history.length > 1 ? history.back() : send({ t: "browser:back-out" }); return true; }
+    if (act === "back") { leaveTV(); goBack(); return true; }
     return false;
   }
   function wakeControls() {
@@ -385,8 +385,40 @@
     target.dispatchEvent(new MouseEvent("click", o));
   }
 
+  // A video that is playing (or paused part-way) with sound, big enough to be the main picture.
+  function mainVideo() {
+    const vw = innerWidth, vh = innerHeight;
+    for (const v of document.querySelectorAll("video")) {
+      if (v.muted || v.volume === 0 || v.ended || (v.paused && !(v.currentTime > 0))) continue;
+      const r = v.getBoundingClientRect();
+      if (r.width >= vw * 0.3 && r.height >= vh * 0.25) return v;
+    }
+    return null;
+  }
+  // Ads put a click-catcher (a link to the advertiser) over the picture. OK on anything that covers
+  // most of the playing video toggles the video itself and never clicks through to the ad.
+  function coversVideo(e, v) {
+    if (e === v || e.contains?.(v)) return false;
+    const a = e.getBoundingClientRect(), b = v.getBoundingClientRect();
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 0 && h > 0 && w * h >= b.width * b.height * 0.6;
+  }
+  let mediaOn = false;
+  function reportMedia() {
+    const on = !!mainVideo();
+    if (on !== mediaOn) { mediaOn = on; send({ t: "media:playing", on }); }
+  }
+  document.addEventListener("playing", reportMedia, true);
+  document.addEventListener("pause", reportMedia, true);
+  document.addEventListener("ended", reportMedia, true);
+  document.addEventListener("volumechange", reportMedia, true);
+  setInterval(reportMedia, 1000);
+
   function activate(e) {
     if (!e) return;
+    const v = e.tagName !== "VIDEO" && mainVideo();
+    if (v && coversVideo(e, v)) { v.paused ? v.play() : v.pause(); return; }
     const info = Keys.describe(e);
     if (info.kind === "text") return openOSKFor(e);
     if (e.tagName === "IFRAME") { state.current = e; e.focus(); return; }
@@ -884,9 +916,17 @@
     if (!TOP) return send({ t: "frame:exit", dir: "down" });
     // Back is the page's Back; only on the first page does it leave (closes this tab, or the
     // browser when it's the last one).
-    if (history.length > 1) history.back();
-    else send({ t: "browser:back-out" });
+    goBack();
     return true;
+  }
+  // The background decides: a page another page opened closes and returns to it; otherwise the
+  // page's own history, and on the first page leave (closes this tab, or the browser if it's the last).
+  function goBack() {
+    const canGoBack = history.length > 1;
+    send({ t: "nav:back", canGoBack }).then((r) => {
+      if (r === "history" || (r == null && canGoBack)) history.back();
+      else if (r == null) send({ t: "browser:back-out" });
+    });
   }
 
   // ------------------------------------------------------------------ keyboard wiring
