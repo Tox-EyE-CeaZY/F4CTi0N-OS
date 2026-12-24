@@ -117,7 +117,9 @@ def fingerprint(root: Path) -> str:
         if not is_app(rel) and rel not in GENERATED:
             h.update(_entry_hash(rel, p).encode())
     recipe = [("Containerfile", REPO / "image/Containerfile")]
-    recipe += [(f"scripts/{rel}", p) for rel, p in walk(REPO / "image/scripts")]
+    # This builder isn't part of the image; what it changes shows up in the staged files.
+    recipe += [(f"scripts/{rel}", p) for rel, p in walk(REPO / "image/scripts")
+               if rel != "app_bundle.py"]
     for rel, p in recipe:
         h.update(_entry_hash("@image/" + rel, p).encode())
     return h.hexdigest()[:32]
