@@ -123,12 +123,104 @@ def update_app(apply: str = "idle") -> dict:
         return {"result": "error", "message": (r.stderr or "faction-app failed").strip()[-300:]}
 
 
+def app_status() -> dict:
+    """faction-app's state: {"image": {...}, "linked", "good", "trying", "next", "bad"}."""
+    if not Path(FACTION_APP).exists():
+        return {}
+    r = _run([FACTION_APP, "status"], timeout=30)
+    try:
+        st = json.loads(r.stdout or "{}")
+    except ValueError:
+        return {}
+    return st if isinstance(st, dict) else {}
+
+
+def _proc_cmdlines():
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            yield d, (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+
+
+def shell_user() -> str | None:
+    """User of the running TV shell (the greeter's when nobody is signed in)."""
+    import pwd
+    users = []
+    for d, cmd in _proc_cmdlines():
+        if len(cmd) >= 3 and cmd[0].endswith(b"python3") and b"faction_shell" in cmd[1:3]:
+            try:
+                users.append(pwd.getpwuid(d.stat().st_uid).pw_name)
+            except (OSError, KeyError):
+                pass
+    return next((u for u in users if u != "faction-greeter"), users[0] if users else None)
+
+
+def tv_idle() -> bool:
+    """Nothing would be interrupted by restarting Faction: no app or picture-in-picture on
+    screen (Shell.CanReload), nothing playing, no Flatpak install running."""
+    for _d, cmd in _proc_cmdlines():
+        if cmd and cmd[0].endswith(b"flatpak") and any(
+                a in (b"install", b"update", b"uninstall") for a in cmd[1:4]):
+            return False
+    user = shell_user()
+    if not user:
+        return True
+    r = _run(["busctl", f"--machine={user}@.host", "--user", "call", "org.faction.Shell",
+              "/org/faction/Shell", "org.faction.Shell", "CanReload"], timeout=15)
+    if r.returncode or r.stdout.strip() != "b true":
+        return False
+    if user == "faction-greeter":
+        return True
+    r = _run(["busctl", f"--machine={user}@.host", "--user", "--json=short", "list"], timeout=10)
+    try:
+        names = [n["name"] for n in json.loads(r.stdout or "[]")]
+    except (ValueError, KeyError, TypeError):
+        return False
+    for n in names:
+        if n.startswith("org.mpris.MediaPlayer2."):
+            p = _run(["busctl", f"--machine={user}@.host", "--user", "get-property", n,
+                      "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"],
+                     timeout=5)
+            if '"Playing"' in p.stdout:
+                return False
+    return True
+
+
+def apply_pending(detach: bool = False) -> str:
+    """Install a downloaded app update that is waiting ("next") if the TV is idle.
+
+    Returns "none" (nothing waiting), "busy" (try again later) or "started"/faction-app's result.
+    detach: run it as its own unit, for callers that restarting Faction would kill.
+    """
+    seq = app_status().get("next")
+    if not isinstance(seq, int):
+        return "none"
+    if not tv_idle():
+        return "busy"
+    cmd = [FACTION_APP, "apply", str(seq)]
+    if detach:
+        r = _run(["systemd-run", "--unit=faction-app-apply", "--collect", "--no-block",
+                  "--description=Install the waiting F4CTi0N app update", *cmd], timeout=30)
+        return "started" if r.returncode == 0 else "error"
+    r = _run(cmd, timeout=1800)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1]).get("result", "error")
+    except (ValueError, IndexError, AttributeError):
+        return "error"
+
+
 def update_os() -> int:
     if not settings.load().get("updates.auto", True):
         return 0
     # Faction's own code first: small download, restarts only Faction (when nothing is playing).
     app = update_app("idle")
     print(f"app: {json.dumps(app)}")
+    # Downloaded earlier but Faction was busy then: install it now if the TV is idle.
+    # (faction-update-system is never restarted by an app update, so no need to detach.)
+    pending = apply_pending()
+    if pending != "none":
+        print(f"app pending: {pending}")
     res = stage_os()
     if not res["ok"]:
         print(res["error"], file=sys.stderr)

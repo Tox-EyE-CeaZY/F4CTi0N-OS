@@ -68,6 +68,7 @@ class UpdaterInterface(ServiceInterface):
         self._checking = False
         self._task: asyncio.Task | None = None
         self._last_os: dict | None = None        # last good answer, for while bootc is busy
+        self._pending_task: asyncio.Task | None = None
 
     # ---------- queries ----------
     @method()
@@ -87,13 +88,47 @@ class UpdaterInterface(ServiceInterface):
                 return json.dumps({"error": "Downloading an update. Details show when it finishes."})
             return json.dumps({"error": "The system is busy. Try again in a minute."})
         os_ = {"current": _label(st.get("booted")), "checking": self._checking or running}
+        app = await asyncio.to_thread(self._app_info)
         if st.get("staged"):
             os_["staged"] = _label(st["staged"])
         if st.get("rollback"):
             os_["rollback"] = _label(st["rollback"])
         if os_["current"]:
             self._last_os = {k: v for k, v in os_.items() if k != "checking"}
-        return json.dumps({"os": os_})
+        return json.dumps({"os": os_, **({"app": app} if app else {})})
+
+    @staticmethod
+    def _app_info() -> dict:
+        """{"current": app version in use, "pending": downloaded version waiting to install}."""
+        st = upd.app_status()
+        if not st:
+            return {}
+        image = (st.get("image") or {}).get("seq")
+        cur = st.get("linked") or image
+        out = {"current": str(cur) if cur else ""}
+        if isinstance(st.get("next"), int):
+            out["pending"] = str(st["next"])
+        return out
+
+    # A downloaded app update waits while something is on screen or playing. Look every
+    # PENDING_POLL_S and install it once the TV is idle, instead of waiting for a restart.
+    PENDING_POLL_S = 120
+
+    def start_pending_watch(self) -> None:
+        if self._pending_task is None:
+            self._pending_task = asyncio.get_running_loop().create_task(self._watch_pending())
+
+    async def _watch_pending(self):
+        await asyncio.sleep(60)
+        while True:
+            try:
+                if not self._checking and not await asyncio.to_thread(timer_running):
+                    res = await asyncio.to_thread(upd.apply_pending, True)
+                    if res == "started":
+                        await asyncio.sleep(600)   # it restarts Faction (and this service)
+            except Exception:
+                pass
+            await asyncio.sleep(self.PENDING_POLL_S)
 
     @method()
     def Changelog(self, which: "s") -> "s":
@@ -137,16 +172,28 @@ class UpdaterInterface(ServiceInterface):
             res = {"ok": False, "error": str(e) or type(e).__name__}
         finally:
             self._checking = False
-        if app.get("result") == "next-boot":
-            self.UpdateReady("app", str(app.get("seq", "")))
+        pending = None
+        if app.get("result") in ("up-to-date", "next-boot"):
+            # A downloaded update may be waiting. Check now is pressed from Settings, so the TV is
+            # usually idle: install it now (Faction restarts) rather than call it "up to date".
+            st = await asyncio.to_thread(upd.app_status)
+            if isinstance(st.get("next"), int):
+                started = await asyncio.to_thread(upd.apply_pending, True)
+                pending = (st["next"], started)
+        if pending and pending[1] == "started":
+            self.CheckFinished(True, f"Installing Faction update {pending[0]}. Faction restarts in a moment.")
+            return
+        if pending:
+            self.UpdateReady("app", str(pending[0]))
         if not res["ok"]:
             self.CheckFinished(False, friendly_error(res.get("error", "")))
         elif res.get("staged"):
             self.UpdateReady("os", _label(res["staged"]))
         elif app.get("result") in ("error", "failed"):
             self.CheckFinished(False, app.get("message") or "the Faction update didn't install")
-        elif app.get("result") == "next-boot":
-            pass
+        elif pending:
+            self.CheckFinished(True, f"Faction update {pending[0]} is downloaded. It installs when "
+                                     "nothing is open or playing.")
         else:
             self.CheckFinished(True, "up to date")
 

@@ -1609,7 +1609,11 @@ class Updates(QObject):
         if comp == "Updater" and member == "UpdateReady":
             self._check_failed = False
             self._ready = args[0] == "os" or self._ready
-            self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
+            if args[0] == "app":
+                self.toast.emit("Faction update downloaded",
+                                f"Version {args[1]} installs when nothing is open or playing", "download")
+            else:
+                self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
             self.refresh()
         elif comp == "Updater" and member == "CheckFinished":
             ok, message = (list(args) + [False, ""])[:2]
