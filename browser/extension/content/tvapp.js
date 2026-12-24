@@ -132,6 +132,7 @@
   // lines[i] = { kind: "tabs"|"hero"|"chips"|"tiles", items: [{ item, node }], col, title, rowNode?, track? }
   let model = null, lines = [], li = 0, userHidden = false, enabled = true, lastSig = "", live = false;
   let banner = null, bannerIdx = 0, pendingChoose = null, loadStart = Date.now();
+  let seenRows = [], freshPage = true;   // every row read on this page so far (sites drop rows far from view)
   const colMemory = new Map();
   const tileNodes = new Map();      // image|label -> node, reused across re-reads so pictures don't reload
 
@@ -206,14 +207,18 @@
       const nodes = r.tiles.map((t) => tileNode(t));
       setKids(c.track, nodes);
       lines.push(line("tiles", r.tiles.map((t, i) => ({ item: t, node: nodes[i] })), r.title, c.row, c.track));
+      lines[lines.length - 1].row = r;
       rowEls.push(c.row);
       c.row._y = y; y += tall ? ROW_VH.tall : ROW_VH.wide;
     }
     for (const k of [...rowCache.keys()]) if (!seen.has(k)) rowCache.delete(k);
     setKids(ui.rows, rowEls);
     // Keep focus on the same line across re-reads.
-    const again = keep ? lines.findIndex((l) => l.kind === keep.kind && l.title === keep.title) : -1;
-    li = again >= 0 ? again : Math.max(0, lines.findIndex((l) => l.kind === "hero" || l.kind === "tiles"));
+    // A line that vanished keeps its place in the list instead of jumping to the top or bottom.
+    const again = keep && !freshPage ? lines.findIndex((l) => l.kind === keep.kind && l.title === keep.title) : -1;
+    const start = Math.max(0, lines.findIndex((l) => l.kind === "hero" || l.kind === "tiles"));
+    li = again >= 0 ? again : (keep && !freshPage ? Math.min(li, lines.length - 1) : start);
+    if (live) freshPage = false;
     host.setAttribute("data-rows", JSON.stringify(m.rows.filter((r) => r !== banner).map((r) => [r.title, r.tiles.length])));
     host.setAttribute("data-banner", banner ? String(banner.tiles.length) : "0");
     host.setAttribute("data-renders", String(+(host.getAttribute("data-renders") || 0) + 1));
@@ -299,8 +304,7 @@
         const start = l.track.children[0].offsetLeft, view = l.track.clientWidth;
         const off = Math.max(0, x.node.offsetLeft + x.node.offsetWidth * 1.5 - view);
         l.track.style.transform = `translateX(${-Math.min(off, Math.max(0, x.node.offsetLeft - start))}px)`;
-        if (l.items.length - l.col <= 3) nudgeLazyLoad(x.item.el);
-        if (lines.length - li <= 2) nudgeLazyLoad(null, true);
+        followRow(l.row, l.items.length - l.col <= 3 ? x.item.el : null);
       } else {
         const nx = lines[li + 1];
         renderInfo(nx && nx.kind === "tiles" ? nx.items[nx.col].item : null);
@@ -314,12 +318,55 @@
     }
   }
 
-  // Sites load more rows/tiles as you scroll. The page is covered, so scroll it for them.
-  function nudgeLazyLoad(target, toEnd) {
-    try {
-      if (toEnd) window.scrollTo(0, document.documentElement.scrollHeight);
-      else if (target && target.isConnected) target.scrollIntoView({ block: "nearest", inline: "end" });
-    } catch (_) {}
+  // Sites load more rows as you scroll, and often drop rows far from view. The page is covered,
+  // so scroll it the way a person would: the highlighted row near the top of the screen. The site
+  // then loads the next rows a screen ahead, never a jump to the very bottom.
+  let followTimer = 0;
+  function rowY(r) {
+    if (!r) return null;
+    if (r.box && r.box.isConnected) {
+      const b = r.box.getBoundingClientRect();
+      if (b.height > 0) return (r.y = b.top + window.scrollY);
+    }
+    return r.y == null ? null : r.y;
+  }
+  function followRow(r, tileEl) {
+    clearTimeout(followTimer);
+    followTimer = setTimeout(() => {
+      try {
+        const y = rowY(r);
+        if (y != null) {
+          const top = Math.max(0, y - innerHeight * 0.15);
+          if (Math.abs(window.scrollY - top) > 8) window.scrollTo(0, top);
+        }
+        // near the end of a row: bring its last tiles into view so the site adds more
+        if (tileEl && tileEl.isConnected) tileEl.scrollIntoView({ block: "nearest", inline: "end" });
+      } catch (_) {}
+    }, 120);
+  }
+
+  // Merge a new read with the rows seen before on this page. A row the site removed from the page
+  // (far from view) stays in the TV list; a row the site replaced in the same spot does not.
+  function mergeRows(prev, next) {
+    for (const r of next) rowY(r);
+    if (!prev.length) return next;
+    const byTitle = new Map(next.map((r) => [r.title, r]));
+    const out = [];
+    for (const r of prev) {
+      const n = byTitle.get(r.title);
+      if (n) { if (n.y == null) n.y = r.y; out.push(n); continue; }
+      const gone = !r.tiles.some((t) => t.el && t.el.isConnected);
+      const replaced = r.y != null && next.some((x) => x.y != null && Math.abs(x.y - r.y) < 40);
+      if (gone && !replaced) out.push(r);
+    }
+    // new rows go after the row that comes before them in the new read
+    let at = 0;
+    for (const r of next) {
+      const i = out.indexOf(r);
+      if (i >= 0) { at = i + 1; continue; }
+      out.splice(at++, 0, r);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ actions
@@ -335,15 +382,34 @@
     if (n >= 0 && n < lines.length) { li = n; focus(); }
   }
 
+  // The newest read of this item: the site may have rebuilt it since the screen was drawn.
+  function freshItem(l, it) {
+    if (it.el && it.el.isConnected) return it;
+    const same = (x) => x.label === it.label;
+    let found = null;
+    if (l.kind === "tiles" || l.kind === "chips") {
+      const r = model.rows && model.rows.find((x) => x.title === l.title);
+      found = r && (l.kind === "tiles" ? r.tiles : r.chips).find(same);
+    } else if (l.kind === "hero") found = (banner ? banner.tiles : model.actions || []).find(same);
+    else if (l.kind === "tabs") found = (model.tabs || []).find(same);
+    return found && found.el && found.el.isConnected ? found : it;
+  }
+
   function choose() {
     const l = lines[li];
     if (!l || !l.items.length) return;
-    const it = l.items[l.col].item;
-    if (!live || !it.el || !it.el.isConnected) {     // drawn from the cache: wait for the real page
-      pendingChoose = { kind: l.kind, title: l.title, label: it.label };
-      reread(true);
+    const it = freshItem(l, l.items[l.col].item);
+    if (!live || !it.el || !it.el.isConnected) {     // drawn from the cache, or a row the site dropped: wait for the real one
+      const tries = pendingChoose && pendingChoose.title === l.title && pendingChoose.label === it.label ? pendingChoose.tries + 1 : 0;
+      if (tries > 6) { pendingChoose = null; setLoading(false); return; }
+      pendingChoose = { kind: l.kind, title: l.title, label: it.label, tries };
+      const y = rowY(l.row);
+      if (y != null) window.scrollTo(0, Math.max(0, y - innerHeight * 0.15));
+      setLoading(true);
+      setTimeout(() => reread(true), tries ? 400 : 150);
       return;
     }
+    pendingChoose = null;
     const target = it.el;
     const before = location.href;
     setLoading(true);
@@ -391,16 +457,23 @@
   }
 
   // ------------------------------------------------------------------ reading the page
-  let readTimer = 0, primed = false, sideCount = 0;
+  // Throttled, not debounced: a page that never stops changing (autoplaying banners, timers)
+  // used to put reading off for as long as it kept changing. Slow pages are read less often.
+  let readTimer = 0, primed = false, sideCount = 0, lastReadAt = 0, readCost = 0;
   function reread(now) {
-    clearTimeout(readTimer);
-    readTimer = setTimeout(doRead, now ? 0 : 250);
+    if (now) { clearTimeout(readTimer); readTimer = 0; }
+    if (readTimer) return;
+    const wait = now ? 0 : Math.max(250, readCost * 4) - (Date.now() - lastReadAt);
+    readTimer = setTimeout(() => { readTimer = 0; doRead(); }, Math.max(0, wait));
   }
   function doRead() {
     if (!enabled) return;
     if (!document.body) return reread();
     let m;
+    const t0 = performance.now();
     try { m = Read.read(document, window, adapter); } catch (e) { console.warn("faction tvapp:", e); return; }
+    readCost = performance.now() - t0; lastReadAt = Date.now();
+    host && host.setAttribute("data-read-ms", String(Math.round(readCost)));
     const urlSide = (adapter.player && adapter.player.test(location.pathname)) || (adapter.form && adapter.form.test(location.pathname));
     // Step aside for the player or a form only once it's certain (two reads in a row, or the address says so).
     if (m.kind !== "browse") {
@@ -415,6 +488,7 @@
       if (!live && Date.now() - loadStart > GIVE_UP_MS) { setLoading(false); setActive(false); host.setAttribute("data-kind", "unreadable"); return; }
       return reread();
     }
+    m.rows = seenRows = mergeRows(seenRows, m.rows);
     const sig = JSON.stringify([m.title, m.actions.map((a) => a.label), m.tabs.map((t) => t.label),
       m.rows.map((r) => [r.title, r.chips.map((c) => c.label + c.current), r.tiles.map((t) => t.label + t.image)])]);
     const wasLive = live;
@@ -434,28 +508,33 @@
   }
   function runPending() {
     if (!pendingChoose) return;
-    const p = pendingChoose; pendingChoose = null;
+    const p = pendingChoose;
     const i = lines.findIndex((l) => l.kind === p.kind && l.title === p.title);
     const c = i >= 0 ? lines[i].items.findIndex((x) => x.item.label === p.label) : -1;
     if (c >= 0) { li = i; lines[i].col = c; focus(); choose(); }
+    else pendingChoose = null;
   }
   // First visit: scroll through the hidden page once so lazily loaded rows appear.
   async function primeLazy() {
     const H = () => document.documentElement.scrollHeight;
-    for (let y = 0, i = 0; y < H() && i < 14; y += innerHeight, i++) {
+    for (let y = 0, i = 0; y < H() && i < 4; y += innerHeight, i++) {
       window.scrollTo(0, y);
       await new Promise((r) => setTimeout(r, 140));
     }
     window.scrollTo(0, 0);
     reread();
+    if (lines[li] && lines[li].row) followRow(lines[li].row);
   }
 
-  let lastHref = location.href;
+  // A new page is a new path or query; a hash change (in-page tabs, seasons) is the same page.
+  const pageOf = () => location.origin + location.pathname + location.search;
+  let lastHref = pageOf();
   setInterval(() => {
-    if (location.href === lastHref) return;
-    lastHref = location.href;
+    if (pageOf() === lastHref) return;
+    lastHref = pageOf();
     // Same document, new page (the site routes in script): keep a cover up until the new page is read.
     userHidden = false; primed = false; live = false; sideCount = 0; bannerIdx = 0; loadStart = Date.now();
+    seenRows = []; freshPage = true; pendingChoose = null;
     colMemory.clear();
     const side = (adapter.player && adapter.player.test(location.pathname)) || (adapter.form && adapter.form.test(location.pathname));
     if (side) { setLoading(false); setActive(false); } else cover();
