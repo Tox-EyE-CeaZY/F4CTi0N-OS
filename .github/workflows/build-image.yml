@@ -39,6 +39,9 @@ jobs:
       build: ${{ steps.c.outputs.build }}
       digests: ${{ steps.c.outputs.digests }}
     steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with: { fetch-depth: 0 }
       - id: c
         run: |
           kde=$(skopeo inspect --format '{{.Digest}}' docker://ghcr.io/ublue-os/bazzite:stable)
@@ -51,6 +54,19 @@ jobs:
             name=$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')
             last=$(skopeo inspect --format '{{index .Labels "io.faction.base-digests"}}' "docker://ghcr.io/$owner/$name:stable" 2>/dev/null || true)
             [ "$last" = "$digests" ] && build=false
+          fi
+          # Update rule: a change that ships as an app update doesn't need an image (AGENTS.md).
+          # Skipped image jobs count as passed, so they never hold up a merge.
+          base=""
+          [ "${{ github.event_name }}" = pull_request ] && { git fetch -q origin "${{ github.base_ref }}"; base=FETCH_HEAD; }
+          [ "${{ github.event_name }}" = push ] && ! echo "${{ github.event.before }}" | grep -qE '^0+$' && base="${{ github.event.before }}"
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            ships=$(python3 image/scripts/app_bundle.py classify "$base" | jq -r .ships_as || echo os)
+            echo "ships as: $ships"
+            if [ "$ships" = app ]; then
+              build=false
+              echo "::notice title=No image build::App-only change: it ships as an app update."
+            fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "base digests: $digests (build=$build)"
