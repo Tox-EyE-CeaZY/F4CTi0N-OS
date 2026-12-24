@@ -39,6 +39,7 @@ F4CTi0N never installs without an on-screen confirmation.
   - `android` — `entry` is an APK inside the package.
 - `input`: modes the app wants; first is default. `dpad|pointer|gamepad|keyboard|passthrough`.
 - `update`: `github` (Releases API, newest non-prerelease, first asset matching `asset` glob) or `url` (`latest.json` → `{version, url, sha256}`).
+- `update.tag_prefix` (github, optional): only releases tagged `<tag_prefix><version>` count, for a repo that publishes several add-ons (F4CTi0N's own add-ons in `addons/src/` use this).
 - `icon` 512×512 PNG, `banner` 1920×1080 or 16:9 PNG/JPG (hero shelf art).
 
 Install location: `~/.local/share/faction/apps/<id>/` (extracted), metadata in `~/.local/share/faction/apps.json`.

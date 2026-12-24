@@ -1,0 +1,45 @@
+# Official add-ons kept in this repo (addons/src/<name>/) are published as releases of this repo,
+# tagged <tag_prefix><version> from the add-on's faction.json "update.tag_prefix" (for example
+# equalizer-v1.0.0). Bump "version" in faction.json to ship a new one: devices see the update like
+# any other add-on's. Releases are never marked "latest", so the OS releases stay on top.
+# Afterwards "addons-index" rebuilds the store index (it runs on this workflow's completion).
+name: Add-on releases
+on:
+  push:
+    branches: [main]
+    paths: ["addons/src/**", "addons/entries/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish new versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for dir in addons/src/*/; do
+            [ -f "$dir/faction.json" ] || continue
+            read -r id version name prefix < <(python3 -c '
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          print(m["id"], m["version"], m["name"].replace(" ", "_"), (m.get("update") or {}).get("tag_prefix", ""))' "$dir/faction.json")
+            if [ -z "$prefix" ]; then
+              echo "::error file=$dir/faction.json::update.tag_prefix is required for add-ons kept in this repo"
+              exit 1
+            fi
+            tag="${prefix}${version}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$id $version: already released ($tag)"
+              continue
+            fi
+            out=$(mktemp -d)
+            python3 sdk/bin/faction-sdk build "$dir" -o "$out"
+            gh release create "$tag" "$out"/*.faction --target "$GITHUB_SHA" --latest=false \
+              --title "${name//_/ } $version (add-on)" \
+              --notes "Official F4CTi0N add-on ${id} ${version}. Install it from the Store on the TV."
+            echo "::notice title=Add-on released::$id $version ($tag)"
+          done

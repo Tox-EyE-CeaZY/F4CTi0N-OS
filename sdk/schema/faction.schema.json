@@ -105,6 +105,11 @@
             "asset": {
               "type": "string",
               "default": "*.faction"
+            },
+            "tag_prefix": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$",
+              "description": "Only releases tagged <tag_prefix><version>, for repos that publish several add-ons"
             }
           }
         },

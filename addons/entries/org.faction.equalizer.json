@@ -1,0 +1,12 @@
+{
+  "id": "org.faction.equalizer",
+  "repo": "Tox-EyE-CeaZY/F4CTi0N-OS",
+  "tag_prefix": "equalizer-v",
+  "asset": "*.faction",
+  "name": "Equalizer",
+  "summary": "10-band equalizer for all sound on the TV, with presets and volume leveling",
+  "category": "tools",
+  "author": "F4CTi0N",
+  "icon": "https://raw.githubusercontent.com/Tox-EyE-CeaZY/F4CTi0N-OS/main/addons/src/equalizer/icon.png",
+  "banner": "https://raw.githubusercontent.com/Tox-EyE-CeaZY/F4CTi0N-OS/main/addons/src/equalizer/banner.png"
+}

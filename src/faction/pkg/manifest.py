@@ -17,6 +17,7 @@ INPUT_MODES = ("dpad", "pointer", "gamepad", "keyboard", "passthrough")
 PERMISSIONS = ("network", "media", "usb", "input", "notifications", "filesystem")
 CATEGORIES = ("video", "music", "photos", "games", "tools", "news", "kids", "sports", "other")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){1,}$")
+TAG_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 FACTION_VERSION = "1.0"
 
@@ -176,6 +177,8 @@ def _validate_update(u: Any) -> list[str]:
             errs.append("'update.repo' must be 'owner/name'")
         if "asset" in u and not _is_str(u["asset"]):
             errs.append("'update.asset' must be a glob string like '*.faction'")
+        if "tag_prefix" in u and not (_is_str(u["tag_prefix"]) and TAG_PREFIX_RE.match(u["tag_prefix"])):
+            errs.append("'update.tag_prefix' must look like 'myaddon-v'")
         return errs
     if t == "url":
         url = u.get("url")

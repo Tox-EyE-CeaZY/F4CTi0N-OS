@@ -1,0 +1,17 @@
+{
+  "id": "org.faction.equalizer",
+  "name": "Equalizer",
+  "version": "1.0.0",
+  "type": "native",
+  "kind": ["app"],
+  "entry": "app.py",
+  "icon": "icon.png",
+  "banner": "banner.png",
+  "description": "10-band equalizer for everything the TV plays, with presets (bass, treble, clear dialog) and the volume leveling switch.",
+  "author": "F4CTi0N",
+  "category": "tools",
+  "input": ["dpad", "pointer"],
+  "permissions": [],
+  "update": { "type": "github", "repo": "Tox-EyE-CeaZY/F4CTi0N-OS", "asset": "*.faction", "tag_prefix": "equalizer-v" },
+  "min_faction": "1.0"
+}

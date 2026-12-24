@@ -20,6 +20,7 @@ A 2015 MacBook Pro (i5) used as a TV box over HDMI. Its keyboard and trackpad ar
   - `paird` (`src/faction/pairing`): Bluetooth auto-pairing and phone-remote QR pairing (HTTPS on the LAN).
   - `mediad` (`src/faction/media`): USB automount (`/media`, shared mounts), media index.
   - Others: `games` (Steam/Heroic/Lutris/local ~/Games), `jellyfin`, `livetv` (Pluto), `pkg` (.faction packages, Flatpak, Store backend), `updater`, `powerkey.py` (hold Power to restart), `btguard.py` (root Bluetooth watchdog: unblocks rfkill, powers the adapter, restarts bluetoothd, power-cycles a dead controller's USB port, max 3 times per boot; `--shutdown` closes the controller before every restart via faction-bt-shutdown.service; logs as `faction.btguard`. A hung MBP chip needs a cold power-off + SMC reset).
+- **Sound:** volume leveling (default on) and a 10-band EQ for all sound, as a PipeWire smart filter run by `faction-sound` (`src/faction/sound`, `docs/SOUND.md`). The Equalizer UI is an official add-on kept in `addons/src/equalizer`, released from this repo by tag prefix (`addons/README.md`).
 - **Browser:** Chromium plus a TV overlay extension. The extension must not load from `/usr` (Chromium writes into it); `faction-browser` copies it to `~/.local/share/faction/browser-extension`. The signed CRX comes from the `browser-crx.yml` workflow.
 - **Docs:** `docs/ARCHITECTURE.md`, `IPC.md`, `BUILD.md`, `REMOTE-API.md`, `PACKAGE-FORMAT.md`, `USERS.md`, `ADDONS.md`, `LIVETV.md`. `docs/HANDOFF.md` is an older, stale snapshot from 2026-12-19; this file supersedes it.
 

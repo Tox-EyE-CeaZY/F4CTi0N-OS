@@ -285,6 +285,23 @@ FocusScope {
                          checked: !!Settings.values["ui.reduce_motion"]; onClicked: Settings.set("ui.reduce_motion", !checked) }
             SettingRow { label: "Navigation sounds"; toggle: true; checked: Settings.values["ui.sounds"] !== false
                          onClicked: Settings.set("ui.sounds", !checked) }
+            SettingRow {
+                label: "Volume leveling"
+                value: ({normal: "On", night: "Night mode", off: "Off"})[Settings.values["sound.leveling"] || "normal"]
+                detail: "Select to cycle. Keeps every app, show and ad at about the same loudness. Night mode also tames explosions."
+                chevron: true
+                onClicked: {
+                    const modes = ["normal", "night", "off"]
+                    Settings.set("sound.leveling", modes[(modes.indexOf(Settings.values["sound.leveling"] || "normal") + 1) % modes.length])
+                }
+            }
+            SettingRow {
+                readonly property var eq: Settings.values["sound.eq"] || {}
+                label: "Equalizer"; chevron: true
+                value: eq.enabled ? "On" : "Off"
+                detail: "Tune bass and treble for all sound with the Equalizer add-on from the Store"
+                onClicked: Nav.go("store", "Equalizer")
+            }
             SettingRow { label: "Graphics mode"; value: Shell.lite ? "Lite (no live blur)" : "Full"; activeFocusOnTab: true
                          detail: "Chosen automatically at boot from your GPU" }
         }

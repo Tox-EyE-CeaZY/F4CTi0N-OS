@@ -151,3 +151,66 @@ def test_download_checksum(env, monkeypatch, tmp_path):
     assert ok.read_bytes() == b"hello"
     with pytest.raises(sources.SourceError, match="https"):
         sources.download("http://x/a.faction", tmp_path)
+
+
+def test_tag_prefix_picks_newest_release_of_that_addon():
+    # One repo (the OS repo) publishes several add-ons: equalizer-v1.2.0, other-v9.0.0, ...
+    rels = [release("9.0.0"), release("1.10.0"), release("1.2.0"), release("2.0.0")]
+    rels[0]["tag_name"] = "other-v9.0.0"
+    rels[1]["tag_name"] = "equalizer-v1.10.0"
+    rels[2]["tag_name"] = "equalizer-v1.2.0"
+    rels[3]["tag_name"], rels[3]["prerelease"] = "equalizer-v2.0.0", True
+    seen = []
+
+    def get_json(url):
+        seen.append(url)
+        return rels
+    r = sources.github_latest("acme/os", "*.faction", get_json, tag_prefix="equalizer-v")
+    assert seen == ["https://api.github.com/repos/acme/os/releases?per_page=100"]
+    assert r.version == "1.10.0" and r.origin == {"type": "github", "repo": "acme/os", "asset": "*.faction",
+                                                   "tag_prefix": "equalizer-v"}
+    with pytest.raises(sources.SourceError):
+        sources.github_latest("acme/os", None, get_json, tag_prefix="missing-v")
+
+
+def test_store_install_and_update_from_a_shared_repo(env, monkeypatch):
+    """An official add-on kept in the OS repo: store:<id> resolves through its tag prefix."""
+    state = {"rels": [], "files": {}}
+    index = {"version": 1, "addons": [{"id": WEB["id"], "repo": "acme/os", "name": "Tube",
+                                       "tag_prefix": "tube-v", "asset": "*.faction"}]}
+
+    def get_json(url):
+        if url.endswith("/index.json"):
+            return index
+        assert url.endswith("/repos/acme/os/releases?per_page=100"), url
+        return state["rels"]
+
+    def download(url, dest, name=None, sha=None, progress=None):
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / (name or url.rsplit("/", 1)[1])
+        out.write_bytes(state["files"][url])
+        return out
+
+    def publish(version):
+        upd = {"type": "github", "repo": "acme/os", "asset": "*.faction", "tag_prefix": "tube-v"}
+        p = make_pkg(env / f"tube-{version}.faction", {**WEB, "version": version, "update": upd},
+                     {"index.html": version})
+        rel = release(version)
+        rel["tag_name"] = f"tube-v{version}"
+        state["rels"].insert(0, rel)
+        state["files"][rel["assets"][0]["browser_download_url"]] = p.read_bytes()
+
+    monkeypatch.setattr(sources, "http_get_json", get_json)
+    monkeypatch.setattr(sources, "download", download)
+    other = release("5.0.0")
+    other["tag_name"] = "v5.0.0"            # the OS's own release must not be picked
+    state["rels"].append(other)
+    catalog.refresh()
+    publish("1.0.0")
+    r = installer.install("store:" + WEB["id"])
+    assert r.version == "1.0.0" and registry.get(WEB["id"])["official"] is True
+    publish("1.1.0")
+    avail = updates.check()
+    assert [a["latest"] for a in avail] == ["1.1.0"]
+    assert updates.apply(avail)[0]["ok"]
+    assert (paths.APPS_DIR / WEB["id"] / "index.html").read_text() == "1.1.0"
