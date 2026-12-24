@@ -1650,6 +1650,7 @@ class Power(QObject):
     def start(self):
         if not self.shell._greeter:
             self._idle_timer.start()
+        self._tv(None, "off")                   # awake: the remote's next Power means Off
 
     # --- state ---
     @Slot()
@@ -1747,6 +1748,36 @@ class Power(QObject):
         self.stateChanged.emit()
         self._tv(None, "off")                   # from now on Power means Off
         self._resume()
+
+    def tvSent(self, on):
+        """A remote with its own IR Power (onn) reports what that press just sent the TV. The code was
+        stored before the press, so it can disagree with what we expected (e.g. after an idle screen-off
+        the remote still held Off and the TV was on). Believe the TV: Off sent -> be asleep, On sent ->
+        be awake behind Welcome back."""
+        self.touch()
+        if on:
+            if self._off:
+                self.wake()
+            elif self._welcome:
+                self._retry_seen()
+            else:
+                self._tv(None, "off")           # awake and the TV is on: Power means Off again
+        else:
+            if self._off:
+                self._tv(None, "on")            # stay asleep; the next press must mean On
+            elif self.sleepMode == "suspend":
+                self._tv(None, "on")
+                self.shell.power("suspend")
+            else:
+                self.enterScreenOff()
+
+    def _retry_seen(self):
+        """The TV was already sent On by the remote itself: just restart the countdown."""
+        self._entered = self._clock()
+        self._welcome_until = self._clock() + self.welcomeSeconds
+        self._welcome_left = self.welcomeSeconds
+        self.stateChanged.emit()
+        self.welcomeRetried.emit()
 
     @Slot()
     def demoWelcome(self):
@@ -2402,6 +2433,9 @@ class Shell(QObject):
     def _on_input(self, comp, member, args):
         if comp != "Input" or len(args) < 2:
             return
+        if member == "Action" and args[0] in ("tv_on", "tv_off"):
+            self.power_.tvSent(args[0] == "tv_on")    # the remote's own IR Power press, already sent
+            return
         if member in ("Action", "Button"):
             self.power_.touch()
             if self.power_.screenOff:
@@ -2706,7 +2740,14 @@ class Shell(QObject):
 
     @Slot(str, str)
     def launchApp(self, app_id, name=""):
-        """Apps run in this profile's session (docs/USERS.md §4): `faction-pkg run <id>`."""
+        """Apps run in this profile's session (docs/USERS.md §4): `faction-pkg run <id>`.
+        Built-in ids (faction.youtube, as saved by a remote-button assignment) open the built-in."""
+        builtin = next((b for b in BUILTINS if b["id"] == app_id), None)
+        if builtin:
+            self.launch({**builtin, **({"name": name} if name else {})})
+            return
+        if not name:    # remote button: show the app's name, not its id
+            name = next((a.get("name") for a in self.apps._apps if a.get("id") == app_id), "") or ""
         if self._opening(f"app:{app_id}", name or app_id):
             return
         if self._via_gamescope(f"app:{app_id}", name or app_id, ["faction-pkg", "run", app_id]):
