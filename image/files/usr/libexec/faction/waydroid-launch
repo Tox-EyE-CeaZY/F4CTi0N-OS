@@ -13,12 +13,22 @@ mkdir -p "$state"
 exec >>"$state/waydroid.log" 2>&1
 echo "=== $(date -Is) waydroid-launch $*"
 
-command -v waydroid >/dev/null || { echo "waydroid is not installed"; exit 127; }
+# Failures go to the screen as a Faction toast (the shell owns org.freedesktop.Notifications),
+# not only to the log: launched from a tile, a silent exit looked like the press did nothing.
+notify() {
+  gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.Notify "Android Apps" 0 "" "$1" "$2" "[]" "{}" 8000 \
+    >/dev/null 2>&1 || true
+}
+
+command -v waydroid >/dev/null || { echo "waydroid is not installed"; notify "Android isn't installed" \
+  "Waydroid is missing from this image"; exit 127; }
 
 # Root part (images, props, container): polkit lets active TV profiles start faction-* units.
 if ! systemctl start faction-waydroid.service; then
   echo "faction-waydroid.service failed:"
   journalctl -u faction-waydroid.service -n 20 --no-pager 2>/dev/null
+  notify "Android didn't start" "Setup failed. Check the network and try again"
   exit 1
 fi
 
@@ -31,13 +41,37 @@ trap cleanup EXIT
 read -r W H _ < <(/usr/libexec/faction/output-mode 2>/dev/null)
 size="${WAYDROID_WIDTH:-${W:-1920}}x${WAYDROID_HEIGHT:-${H:-1080}}"
 
+# wlroots' X11 backend sets no _NET_WM_PID on its window, so the TV session could not tell the
+# cage window belongs to this launch, never tagged it for gamescope, and kept showing Home while
+# Android ran behind it. Stamp the pid on the window so faction.games adopts and focuses it.
+mark_window() {   # cage pid
+  local i wid
+  for i in $(seq 1 ${FACTION_WAYDROID_TAG_TRIES:-100}); do
+    kill -0 "$1" 2>/dev/null || return
+    wid=$(xwininfo -root -tree 2>/dev/null | awk '/"wlroots - X11-[0-9]+"/ {print $1}' | tail -n1)
+    if [ -n "$wid" ]; then
+      xprop -id "$wid" -f _NET_WM_PID 32c -set _NET_WM_PID "$1" && echo "tagged cage window $wid"
+      return
+    fi
+    sleep 0.2
+  done
+  echo "cage window not found"
+}
+
+started=$SECONDS
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
   # cage picks its X11 backend from $DISPLAY; size its one output to the TV.
   env -u WAYLAND_DISPLAY cage -- bash -c \
-    'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; exec waydroid "$@"' _ "$size" "$@"
+    'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; exec waydroid "$@"' _ "$size" "$@" &
+  cage_pid=$!
+  mark_window "$cage_pid"
+  wait "$cage_pid"
 else
   waydroid "$@"      # already on a Wayland desktop (Desktop mode)
 fi
 rc=$?
 echo "exit $rc"
+if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ $((SECONDS - started)) -lt 20 ]; then  # not a quit (signal)
+  notify "Android didn't open" "It closed while starting. Details: ~/.local/state/faction/waydroid.log"
+fi
 exit "$rc"

@@ -45,20 +45,38 @@ def test_setup_downloads_once_then_starts_container(tmp_path):
     assert "init" not in calls.read_text()          # second start: no download
 
 
-def test_launch_under_gamescope_uses_cage(tmp_path):
-    bindir, calls = _stubs(tmp_path, {"waydroid": "exit 0", "systemctl": "exit 0", "cage": "exit 0"})
+XWININFO = """echo '  0x200007 "faction-shell": ("faction-shell" "faction-shell")  1920x1080+0+0  +0+0'
+echo '  0x400003 "wlroots - X11-1": ()  1920x1080+0+0  +0+0'"""
+
+
+def test_launch_under_gamescope_uses_cage_and_marks_its_window(tmp_path):
+    bindir, calls = _stubs(tmp_path, {"waydroid": "exit 0", "systemctl": "exit 0", "cage": "sleep 1",
+                                      "xwininfo": XWININFO, "xprop": "exit 0", "gdbus": "exit 0"})
     env = _env(tmp_path, bindir, GAMESCOPE_WAYLAND_DISPLAY="gamescope-0", DISPLAY=":0")
     assert subprocess.run(["bash", str(LAUNCH)], env=env).returncode == 0
     log = calls.read_text().splitlines()
     assert log[0] == "systemctl start faction-waydroid.service"
     assert log[1].startswith("cage -- bash -c") and log[1].endswith("show-full-ui")
+    # wlroots sets no _NET_WM_PID: without it the window was never tagged and stayed behind Home
+    tag = [l for l in log if l.startswith("xprop")]
+    assert tag and tag[0].startswith("xprop -id 0x400003 -f _NET_WM_PID 32c -set _NET_WM_PID ")
     assert "waydroid session stop" in log and "systemctl stop --no-block faction-waydroid.service" in log
+    assert not any(l.startswith("gdbus") for l in log)      # no error toast on a normal run
+
+
+def test_android_closing_while_starting_shows_a_toast(tmp_path):
+    bindir, calls = _stubs(tmp_path, {"waydroid": "exit 0", "systemctl": "exit 0", "cage": "exit 1",
+                                      "xwininfo": "exit 0", "xprop": "exit 0", "gdbus": "exit 0"})
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="2")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env).returncode == 1
+    assert "Android didn't open" in calls.read_text()
 
 
 def test_launch_stops_when_setup_fails(tmp_path):
     bindir, calls = _stubs(tmp_path, {"waydroid": "exit 0", "systemctl": "exit 1", "cage": "exit 0",
-                                      "journalctl": "exit 0"})
+                                      "journalctl": "exit 0", "gdbus": "exit 0"})
     env = _env(tmp_path, bindir, DISPLAY=":0")
     assert subprocess.run(["bash", str(LAUNCH)], env=env).returncode == 1
     assert "cage" not in calls.read_text()
+    assert "Android didn't start" in calls.read_text()     # shown on screen, not just logged
     assert "faction-waydroid.service failed" in (tmp_path / "state/faction/waydroid.log").read_text()
