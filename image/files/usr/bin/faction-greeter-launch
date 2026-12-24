@@ -1,2 +1,7 @@
 #!/usr/bin/bash
+# Quiet console: errors go to the journal (journalctl -t faction-greeter), not the TV screen.
+# FACTION_VERBOSE=1 keeps them on screen.
+if [ -z "${FACTION_VERBOSE:-}" ] && command -v systemd-cat >/dev/null; then
+  exec > >(exec systemd-cat -t faction-greeter) 2>&1
+fi
 exec python3 -m faction.session.greeter_launch "$@"

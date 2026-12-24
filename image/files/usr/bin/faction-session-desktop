@@ -1,4 +1,11 @@
 #!/usr/bin/bash
+# Quiet console: everything this session prints goes to the journal (journalctl -t faction-session-desktop),
+# not the TV's text console. FACTION_VERBOSE=1 keeps it on screen for debugging; fd 3 is the
+# original stderr, used only for fatal messages that must stay readable.
+exec 3>&2
+if [ -z "${FACTION_VERBOSE:-}" ] && command -v systemd-cat >/dev/null; then
+  exec > >(exec systemd-cat -t faction-session-desktop) 2>&1
+fi
 # Desktop mode: the environment chosen in Settings (KDE Plasma by default).
 # Nothing from TV mode runs here, except the small remote helper (faction-desktop-remote,
 # XDG autostart) that keeps the remote's Input button and hold-Home working.

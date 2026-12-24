@@ -1,4 +1,11 @@
 #!/usr/bin/bash
+# Quiet console: everything this session prints goes to the journal (journalctl -t faction-session-tv),
+# not the TV's text console. FACTION_VERBOSE=1 keeps it on screen for debugging; fd 3 is the
+# original stderr, used only for fatal messages that must stay readable.
+exec 3>&2
+if [ -z "${FACTION_VERBOSE:-}" ] && command -v systemd-cat >/dev/null; then
+  exec > >(exec systemd-cat -t faction-session-tv) 2>&1
+fi
 # Starts the TV session for the detected hardware tier.
 export XDG_CURRENT_DESKTOP=F4CTi0N XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=faction
 export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
@@ -58,7 +65,9 @@ if [ "$tier" = full ]; then
   if [ ! -e "$FACTION_SHELL_UP" ]; then
     echo "faction-session-tv: shell never came up under gamescope (rc=$rc); falling back to cage" >&2
     run_lite
-    exit $?
+    rc=$?
+    [ -e "$FACTION_SHELL_UP" ] || echo "F4CTi0N: the TV shell failed to start (see: journalctl -t faction-session-tv -b)" >&3
+    exit "$rc"
   fi
   exit "$rc"
 else
