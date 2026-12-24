@@ -49,7 +49,7 @@ Window {
             }
             Component { id: mainComp; MainView { revealed: boot.done || boot.phase === "fly" } }
             // YouTube picture-in-picture after Home (under the overlays, over every page)
-            PipWindow { id: pipWindow }
+            PipWindow { id: pipWindow; lifted: quick.open; liftedBottom: quick.barTop; liftedRight: quick.barSide; liftedZ: quick.z + 1 }
             Component { id: greeterComp; GreeterView { setup: !!Launch.setup; preselect: Launch.preselect || "" } }
 
             // ---- overlays ----
@@ -207,7 +207,7 @@ Window {
             anchors.fill: parent
             useSystemAssets: false
             onHandoff: Shell.plymouthHandoff()
-            onRevealed: if (!Shell.greeter && !Launch.setup) Qt.callLater(whatsNew.maybeShow)
+            onRevealed: if (!Shell.greeter && !Launch.setup && !(Launch.screenshot && Launch.page && Launch.page !== "boot")) Qt.callLater(whatsNew.maybeShow)
         }
         Timer { interval: 2500; running: true; onTriggered: boot.ready = true }   // never wait forever
     }
@@ -320,7 +320,7 @@ Window {
                 if (p === "playing") Qt.callLater(function () { nowPlaying.hide(); content.item.goTab("home", true) })
             }
             else if (p === "pairing") { Devices.startSeeking("boot") }
-            else if (p === "quick") quick.show()
+            else if (p === "quick" || p === "quickpip") quick.show()
             else if (p === "livetv") liveGuide.show()
             else if (p === "store") storePage.show()
             else if (p === "installing") { Apps.devDemoInstalls(); content.item.goTab("apps", true) }

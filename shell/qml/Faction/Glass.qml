@@ -15,6 +15,8 @@ Item {
     // the dense lite-tier fill there instead.
     property bool live: visible && GraphicsInfo.api !== GraphicsInfo.Software && !Theme.lite && backdrop !== null && backdrop.Window.window === g.Window.window
     property bool eatClicks: true
+    // fill under the tint; a menu that must read over busy pages (quick menu) asks for a denser one
+    property color fill: live ? Theme.glassFill : Qt.rgba(0.11, 0.13, 0.22, 0.92)
     default property alias content: inner.data
 
     // where we sit inside the backdrop (refreshed when we move)
@@ -67,7 +69,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: g.radius
-        color: g.live ? Theme.glassFill : Qt.rgba(0.11, 0.13, 0.22, 0.92)
+        color: g.fill
     }
     Rectangle {
         anchors.fill: parent

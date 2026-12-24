@@ -139,7 +139,7 @@ def main(argv=None) -> int:
     if not args.screenshot:
         QTimer.singleShot(1500, sfx.preload)
 
-    if args.page == "pip":
+    if args.page in ("pip", "quickpip"):
         shell.pip.demo(os.environ.get("FACTION_PIP_DEMO", ""))
     # Fill data after the first frame so the boot handoff frame is never delayed.
     QTimer.singleShot(0, shell.start)
