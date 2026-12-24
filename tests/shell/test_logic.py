@@ -781,6 +781,19 @@ def test_open_app_comes_forward_instead_of_waiting(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(sh.providers, "tracked", lambda key: key == "builtin:browser")
     sh.launch(item)                        # open in the background: straight to it, no "Opening…"
     assert len(launched) == 2 and opening == ["Browser"]
+def test_remote_button_launches_builtin_by_id(tmp_path, monkeypatch):
+    """A remote button saved as launch:faction.youtube opened the "faction.youtube" package (nothing)."""
+    sh = make_shell(tmp_path)
+    sh._mock = False
+    monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    monkeypatch.setattr("faction_shell.backend.shutil.which", lambda exe: "/usr/bin/" + exe)
+    launched, opening = [], []
+    monkeypatch.setattr(sh.providers, "game_launch", launched.append)
+    sh.launching.connect(opening.append)
+    sh.launchApp("faction.youtube")
+    assert opening == ["YouTube"] and launched[0]["exec"] == ["faction-youtube"]
+
+
 def test_parse_wpctl_volume():
     from faction_shell.backend import parse_wpctl_volume
     assert parse_wpctl_volume("Volume: 0.45\n") == (45, False)
