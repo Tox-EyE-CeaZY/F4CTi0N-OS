@@ -66,6 +66,12 @@ Methods
 - `Inspect(path_or_url: s) -> s` — manifest JSON + `{installable: bool, reason?: s}` (resolves `.zip` bundles, GitHub URLs)
 - `Install(path_or_url: s) -> s` job id; `Remove(app_id: s)`; `List() -> s`
 - `CheckUpdates() -> s`, `UpdateAll() -> s`
+- Per-app updates (Store "Updates" tab, tile glyph, hold-OK menu; `faction.pkg.pending`):
+  `PendingUpdates() -> s` cached `{checked, apps: [{id, name, kind: flatpak|addon, current, latest, icon}]}` (no network);
+  `CheckAllUpdates() -> s` job; `CheckAppUpdate(app_id: s) -> s` job (finishes with `{id, update, latest?, error?}`);
+  `UpdateApp(app_id: s, name: s) -> s` job. Signal `UpdatesChanged(state: s)` (same JSON as PendingUpdates).
+  Steam games aren't here: the shell reads Steam's appmanifests (`faction.games.steam.manifest_update`) and
+  checks one game on demand against api.steamcmd.net (`steam.check_update`); Steam itself downloads the update.
 - `Launch(app_id: s) -> b` — on the system service always False; the shell runs `faction-pkg run <id>` in the profile session
 - `StoreBrowse(query: s) -> s` — software center (Flathub): empty query = curated list, else search; `[{id,name,summary,icon,installed,category?}]` or `{error}`
 - `StoreInstall(app_id: s, name: s) -> s` job id — system-wide Flatpak from Flathub, registered so it shows in Apps

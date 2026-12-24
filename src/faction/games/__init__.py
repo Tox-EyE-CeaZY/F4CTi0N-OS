@@ -8,6 +8,8 @@ Shell-facing API (blocking; call from a worker thread):
 - candidates()                        every installed app not yet in the library (Add-to-Games picker)
 - add_custom(title, exec) / add_custom(entry=candidate) ; remove_custom(id) ; hide(id, True|False)
 - refresh_art()                       download missing covers/icons (background worker), then scan() again
+- check_update(entry_or_id) -> {update, latest}   one Steam game, Steam closed (steam.CheckError if it can't tell)
+Steam entries carry update_available (+ update_source "steam" = Steam's own manifest, "check" = our check).
 Every entry always has image (cover 600x900), banner (16:9), icon: real art or a generated SVG.
 
 In-game (gamescope, full tier). Several apps can be open at once (ingame.Session):
@@ -22,6 +24,14 @@ from __future__ import annotations
 from .launcher import LaunchError, tier  # noqa: F401
 from .library import add_custom, candidates, hide, refresh_art, remove_custom, scan  # noqa: F401
 from . import launcher as _launcher, library as _library, ingame as _running
+
+
+def check_update(entry: dict | str) -> dict:
+    from . import steam
+    g = _library.find(entry) if isinstance(entry, str) else entry
+    if not g:
+        raise steam.CheckError("This game isn't in the library any more")
+    return steam.check_update(g)
 
 
 def available() -> bool:

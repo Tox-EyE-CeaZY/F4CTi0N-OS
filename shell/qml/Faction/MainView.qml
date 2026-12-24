@@ -19,6 +19,11 @@ FocusScope {
         if (!item || !item.id) return
         var acts = []
         var isApp = item.action && (item.action.type === "app" || item.action.type === "builtin" || item.action.type === "navigate")
+        if (AppUpdates.has(item.id)) {
+            var steam = String(item.id).indexOf("steam:") === 0
+            acts.push({id: "update", label: steam ? "Update in Steam" : "Update now", icon: "download"})
+        }
+        if (AppUpdates.canCheck(item)) acts.push({id: "check", label: "Check for update", icon: "refresh"})
         if (isApp) {
             acts.push(Apps.isPinned(item.id) ? {id: "unpin", label: "Remove from Home", icon: "pin"} : {id: "pin", label: "Pin to Home", icon: "pin"})
             if (Apps.isPinned(item.id)) { acts.push({id: "left", label: "Move left", icon: "back"}); acts.push({id: "right", label: "Move right", icon: "play"}) }
@@ -66,6 +71,8 @@ FocusScope {
             else if (id === "right") Apps.movePin(it.id, 1)
             else if (id === "remove") Apps.remove(it.id)
             else if (id === "open") Shell.launch(it)
+            else if (id === "update") AppUpdates.update(it)
+            else if (id === "check") AppUpdates.check(it)
         }
     }
 

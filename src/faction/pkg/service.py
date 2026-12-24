@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dbus_fast.service import ServiceInterface, method, signal
 
 from faction.common import bus as lbus, settings
-from . import catalog, installer, registry, sources, store, updates
+from . import catalog, installer, pending, registry, sources, store, updates
 
 log = logging.getLogger("faction-pkg")
 CHECK_EVERY_S = 30 * 60  # wake every 30 min; real checks honour updates.interval_hours
@@ -151,7 +151,57 @@ class Packages(ServiceInterface):
 
     @method()
     def UpdateAll(self) -> "s":  # noqa: N802
-        return self._job(updates.update_all)
+        def run(prog):
+            out = updates.update_all(prog)
+            pending.check_all()  # what's still waiting: failed, or skipped because it was open
+            return out
+        return self._job(self._then_pending(run))
+
+    # -- per-app updates: Store "Updates" tab, tile glyph, hold-OK menu --
+    def _then_pending(self, fn):
+        """Wrap a job so UpdatesChanged goes out once it has changed pending.json."""
+        def run(prog, *args):
+            try:
+                return fn(prog, *args)
+            finally:
+                self.loop.call_soon_threadsafe(self._pending_changed)
+        return run
+
+    def _pending_changed(self):
+        self.UpdatesChanged(json.dumps(pending.load()))
+
+    @method()
+    def PendingUpdates(self) -> "s":  # noqa: N802
+        """JSON {checked, apps: [{id, name, kind: flatpak|addon, current, latest, icon}]}; no network."""
+        return json.dumps(pending.load())
+
+    @method()
+    def CheckAllUpdates(self) -> "s":  # noqa: N802
+        """Ask every Flatpak remote and add-on source now. Job id; UpdatesChanged when done."""
+        return self._job(self._then_pending(lambda prog: pending.check_all()),
+                         info={"kind": "check", "id": "updates:all", "name": "Updates"})
+
+    @method()
+    def CheckAppUpdate(self, app_id: "s") -> "s":  # noqa: N802
+        """Check one app. Job id; JobFinished carries {id, update, latest?, error?}."""
+        def run(prog, i):
+            r = pending.check_one(i)
+            r.pop("pending", None)
+            return r
+        return self._job(self._then_pending(run), app_id,
+                         info={"kind": "check", "id": "check:" + app_id, "name": app_id})
+
+    @method()
+    def UpdateApp(self, app_id: "s", name: "s") -> "s":  # noqa: N802
+        """Update one app now. Job id; JobFinished(ok) carries {id, ok, error?}."""
+        def run(prog, i):
+            r = pending.update_one(i, prog)
+            r.pop("pending", None)
+            if not r["ok"]:
+                raise installer.InstallError(r.get("error") or "The update failed")
+            return r
+        return self._job(self._then_pending(run), app_id,
+                         info={"kind": "update", "id": "update:" + app_id, "name": name or app_id})
 
     @method()
     def Launch(self, app_id: "s") -> "b":  # noqa: N802
@@ -233,6 +283,11 @@ class Packages(ServiceInterface):
         return None
 
     @signal()
+    def UpdatesChanged(self, state: str) -> "s":  # noqa: N802
+        """pending.json changed (a check or an update finished): same JSON as PendingUpdates()."""
+        return state
+
+    @signal()
     def AddonsUpdated(self, results: str) -> "s":  # noqa: N802
         """JSON [{id, ok, version?|needs_review?|error?}] after an automatic update run."""
         return results
@@ -251,6 +306,8 @@ class Packages(ServiceInterface):
                         if any(r.get("ok") for r in res):
                             self.AppsChanged()
                     await self.loop.run_in_executor(self.pool, catalog.refresh)
+                    await self.loop.run_in_executor(self.pool, pending.check_all)
+                    self._pending_changed()
             except Exception:  # noqa: BLE001
                 log.exception("update check failed")
             await asyncio.sleep(CHECK_EVERY_S)

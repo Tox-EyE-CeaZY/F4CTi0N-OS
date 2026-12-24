@@ -8,7 +8,9 @@ Overlay {
     dim: false
     readonly property var busy: Store.progress
 
-    readonly property var tabs: [{id: "discover", label: "Discover"}, {id: "faction", label: "F4CTi0N apps"},
+    readonly property var tabs: [{id: "discover", label: "Discover"},
+                                 {id: "updates", label: AppUpdates.count > 0 ? "Updates · " + AppUpdates.count : "Updates"},
+                                 {id: "faction", label: "F4CTi0N apps"},
                                  {id: "installed", label: "Installed"}, {id: "sources", label: "Repositories"}]
     readonly property bool sources: Store.mode === "sources"
 
@@ -25,14 +27,32 @@ Overlay {
         Store.browse(query)
     }
 
-    function desc(app) { return app.kind === "flatpak" || app.kind === "addons" ? app.url : (app.summary || "") }
+    readonly property bool updatesTab: Store.mode === "updates"
+    function desc(app) {
+        if (s.updatesTab) return app.subtitle || ""
+        return app.kind === "flatpak" || app.kind === "addons" ? app.url : (app.summary || "")
+    }
     function status(app) {
         if (s.sources) return app.builtin ? "Built in" : "Remove"
+        if (s.updatesTab) {
+            var b = AppUpdates.busy[app.id]
+            if (b) return b === "checking" ? "Checking…" : "Updating…"
+            if (app.special) return ""
+            return app.updating ? "Updating in Steam" : "Update available"
+        }
         if (app.installed) return app.update ? "Update available" : "Installed"
         return Store.failures[app.id] ? "Failed · Select for details" : "Install"
     }
     function activate(app) {
         if (!app) return
+        if (s.updatesTab) {
+            if (app.special === "check") AppUpdates.checkAll()
+            else if (app.special === "updateall") AppUpdates.updateAll()
+            else menu.popup(app, [{id: "update", label: app.kind === "steam" ? "Update in Steam" : "Update now", icon: "download"},
+                                  {id: "check", label: "Check again", icon: "refresh"},
+                                  {id: "open", label: "Open", icon: "play"}], app.name)
+            return
+        }
         if (s.sources) {
             if (!app.builtin) menu.popup(app, [{id: "rmsrc", label: "Remove repository", icon: "trash", danger: true}], app.name)
         } else if (Store.mode === "faction" && (!app.installed || app.update)) Prompts.offerInstall("store:" + app.id, "user")
@@ -129,8 +149,10 @@ Overlay {
                 centerCaption: true
                 showCaptionTitle: false
                 item: ({
+                    id: s.updatesTab ? cell.app.id : "",
                     name: cell.app.name,
                     icon: cell.app.icon || (s.sources ? "globe" : "apps"),
+                    banner: s.updatesTab ? (cell.app.banner || "") : "",
                     subtitle: cell.progress ? cell.progress.message : s.desc(cell.app),
                     progress: cell.progress ? cell.progress.percent / 100 : 0
                 })
@@ -146,7 +168,7 @@ Overlay {
     Text {
         anchors.centerIn: grid; width: grid.width - 200; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
         visible: Store.items.length === 0
-        text: Store.loading ? "Loading apps…" : (Store.error ? Store.error : (Store.query ? "No apps found for “" + Store.query + "”" : (Store.mode === "installed" ? "Nothing installed yet. Open Discover to add apps." : "No apps to show")))
+        text: Store.loading ? "Loading apps…" : (Store.error ? Store.error : (Store.query ? "No apps found for “" + Store.query + "”" : (Store.mode === "installed" ? "Nothing installed yet. Open Discover to add apps." : (s.updatesTab ? "Everything is up to date" : "No apps to show"))))
         color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.body
     }
 
@@ -201,7 +223,9 @@ Overlay {
     ContextMenu {
         id: menu
         onChosen: (id, app) => {
-            if (id === "open") { s.hide(); Shell.launch({id: app.id, name: app.name, action: {type: "app", id: app.id}}) }
+            if (id === "open") { s.hide(); Shell.launch({id: app.id, name: app.name, action: app.action || {type: "app", id: app.id}}) }
+            else if (id === "update") AppUpdates.update(app)
+            else if (id === "check") AppUpdates.check(app)
             else if (id === "remove") Store.remove(app)
             else if (id === "rmsrc") Store.removeSource(app)
         }

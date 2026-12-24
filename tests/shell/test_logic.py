@@ -1425,3 +1425,29 @@ def test_android_flavor(tmp_path):
     assert android_flavor(cfg, mark) == "tv"
     mark.write_text("garbage")
     assert android_flavor(cfg, mark) == "tablet"
+
+
+def test_app_updates_glyph_store_tab_and_actions(qapp, tmp_path):
+    sh = make_shell(tmp_path)
+    sh.start()
+    u = sh.app_updates
+    assert spin(qapp, until=lambda: u.has("tv.kodi.Kodi") and u.has("steam:2"), timeout=4000)
+    kinds = {i["id"]: i["kind"] for i in u.items}
+    assert kinds["steam:2"] == "steam" and kinds["com.spotify.Client"] == "flatpak"
+    assert u.canCheck({"id": "steam:0"}) and not u.canCheck({"id": "steam:bigpicture"})
+    assert u.canCheck({"id": "tv.kodi.Kodi", "action": {"type": "app"}, "type": "flatpak"})
+    assert not u.canCheck({"id": "com.netflix.web", "action": {"type": "app"}, "type": "web"})
+    assert not u.canCheck({"id": "faction.store", "builtin": True, "action": {"type": "navigate"}})
+    # Store > Updates: Update all + Check card, then every app and game with an update
+    sh.store.setMode("updates")
+    ids = [i["id"] for i in sh.store.items]
+    assert ids[:2] == ["updates:all", "updates:check"] and {"tv.kodi.Kodi", "steam:2"} <= set(ids)
+    # update one app: busy, then gone from the list and the badge map
+    u.update({"id": "tv.kodi.Kodi", "name": "Kodi"})
+    assert u.busy.get("tv.kodi.Kodi") == "updating"
+    assert spin(qapp, until=lambda: not u.has("tv.kodi.Kodi") and not u.busy, timeout=5000)
+    assert "tv.kodi.Kodi" not in [i["id"] for i in sh.store.items]
+    toasts = []
+    u.toast.connect(lambda *a: toasts.append(a))
+    u.check({"id": "com.spotify.Client", "name": "Spotify"})
+    assert spin(qapp, until=lambda: any(t[0] == "Update available" for t in toasts), timeout=4000)

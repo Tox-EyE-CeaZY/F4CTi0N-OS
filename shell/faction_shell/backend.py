@@ -1054,6 +1054,7 @@ class Store(QObject):
         self._progress: dict[str, dict] = {}  # app id -> {percent, message}
         self._failures = {}
         self._apps_src = None
+        self._updates_src = None
         bus.factionSignal.connect(self._on_signal)
         bus.availabilityChanged.connect(self._availability)
 
@@ -1091,9 +1092,16 @@ class Store(QObject):
         self._apps_src = apps
         apps.appsChanged.connect(lambda: self._mode == "installed" and self.browse(self._query))
 
+    def attach_updates(self, updates):
+        """Updates tab follows AppUpdates (every kind of app, Steam games too)."""
+        self._updates_src = updates
+        updates.changed.connect(lambda: self._mode == "updates" and self.browse(self._query))
+
     @Slot(str)
     def setMode(self, mode):
-        if mode in ("discover", "faction", "installed", "sources"):
+        if mode == "updates" and self._updates_src is not None:
+            self._updates_src.maybe_check_steam()
+        if mode in ("discover", "updates", "faction", "installed", "sources"):
             self._mode = mode
             self.modeChanged.emit()
             self.browse("")
@@ -1124,10 +1132,22 @@ class Store(QObject):
             else:
                 msg = (res or {}).get("error") if isinstance(res, dict) else ""
                 self._finish_load([], msg or _short(err) or "The app store isn't available right now")
-        if mode == "installed":
+        if mode == "updates":
+            ups = self._updates_src.items if self._updates_src else []
+            rows = [dict(u, installed=True, update=True) for u in ups if not q or q.lower() in u.get("name", "").lower()]
+            head = [{"id": "updates:check", "name": "Check for updates", "icon": "refresh", "special": "check",
+                     "subtitle": "Apps, add-ons and Steam games"}]
+            if any(u.get("kind") != "steam" for u in ups):
+                n = sum(1 for u in ups if u.get("kind") != "steam")
+                head.insert(0, {"id": "updates:all", "name": "Update all", "icon": "download", "special": "updateall",
+                                "subtitle": f"{n} app{'s' if n != 1 else ''}" + (" · Steam updates its own games" if n != len(ups) else "")})
+            self._finish_load(head + rows)
+        elif mode == "installed":
             apps = [a for a in (self._apps_src.apps if self._apps_src else []) if not a.get("builtin")]
+            ups = self._updates_src
             apps = [{"id": a["id"], "name": a.get("name", a["id"]), "icon": a.get("icon") or "", "installed": True,
-                     "summary": a.get("type", "").title(), "kind": "installed"} for a in apps
+                     "summary": a.get("type", "").title(), "kind": "installed",
+                     "update": bool(ups and ups.has(a["id"]))} for a in apps
                     if not q or q.lower() in a.get("name", "").lower()]
             self._finish_load(apps)
         elif mode == "faction":
@@ -1207,6 +1227,278 @@ class Store(QObject):
                 self.itemsChanged.emit()
             self.toast.emit("Installed" if args[1] else "Install failed", job["name"] if args[1] else f"{job['name']} · Select the app in the Store for details",
                             "check" if args[1] else "warning")
+
+
+# --------------------------------------------------------------------------- Per-app updates
+class AppUpdates(QObject):
+    """What has an update waiting, across every kind of app: the Store's Updates tab, the glyph
+    on tiles and the hold-OK menu. Flatpaks and add-ons come from org.faction.Packages
+    (PendingUpdates / UpdatesChanged), Steam games from Steam's own files (games scan).
+    Automatic updates keep running; this shows what waits between runs, failed or was skipped."""
+    changed = Signal()
+    busyChanged = Signal()
+    toast = Signal(str, str, str)
+    STEAM_CHECK_GAP_S = 6 * 3600
+
+    def __init__(self, shell, parent=None):
+        super().__init__(parent)
+        self.shell, self.bus = shell, shell.bus
+        self._pending: list[dict] = []        # from the package service
+        self._checked = 0
+        self._steam: list[dict] = []          # games with update_available
+        self._items: list[dict] = []
+        self._ids: dict[str, bool] = {}
+        self._busy: dict[str, str] = {}       # id -> "checking" | "updating"
+        self._jobs: dict[str, dict] = {}      # package job id -> {op, id, name}
+        self._steam_checked_at = 0.0
+        self._timer = QTimer(self)                 # badges follow the package service's own 6 h checks
+        self._timer.setInterval(30 * 60 * 1000)
+        self._timer.timeout.connect(self._tick)
+        if not getattr(shell, "_greeter", False):
+            self._timer.start()
+        self.bus.factionSignal.connect(self._on_signal)
+        self.bus.availabilityChanged.connect(lambda c, up: c == "Packages" and up and self.refresh())
+
+    items = _prop("QVariantList", "_items", changed)
+    ids = _prop("QVariantMap", "_ids", changed)
+    busy = _prop("QVariantMap", "_busy", busyChanged)
+    count = Property(int, lambda s: len(s._items), notify=changed)
+    checked = Property(float, lambda s: float(s._checked), notify=changed)
+
+    # ---- model ----
+    def _set_pending(self, st):
+        if isinstance(st, dict) and isinstance(st.get("apps"), list):
+            self._pending = [a for a in st["apps"] if isinstance(a, dict) and a.get("id")]
+            self._checked = int(st.get("checked") or 0)
+            self._rebuild()
+
+    def set_games(self, games):
+        steam = []
+        for g in games or []:
+            if g.get("update_available"):
+                steam.append({"id": g["id"], "name": g.get("title") or g.get("name") or g["id"], "kind": "steam",
+                              "icon": g.get("icon") or "steam", "image": g.get("image") or "", "banner": g.get("banner") or "",
+                              "latest": "", "updating": bool(g.get("updating")), "game": g})
+        if [x["id"] for x in steam] != [x["id"] for x in self._steam] or \
+                [x["updating"] for x in steam] != [x["updating"] for x in self._steam]:
+            self._steam = steam
+            self._rebuild()
+
+    def _rebuild(self):
+        apps = {a["id"]: a for a in self.shell.apps.apps} if self.shell and hasattr(self.shell, "apps") else {}
+        items = []
+        for a in self._pending:
+            known = apps.get(a["id"], {})
+            sub = ("Version " + a["latest"]) if a.get("latest") and a["latest"] != "flatpak" else \
+                ("Add-on update" if a.get("kind") == "addon" else "Flatpak update")
+            items.append({"id": a["id"], "name": known.get("name") or a.get("name") or a["id"], "kind": a.get("kind", ""),
+                          "icon": a.get("icon") or known.get("icon") or "", "latest": a.get("latest", ""),
+                          "subtitle": sub, "action": known.get("action") or {"type": "app", "id": a["id"]}})
+        for g in self._steam:
+            items.append(dict({k: v for k, v in g.items() if k != "game"},
+                              subtitle="Updating in Steam" if g["updating"] else "Steam game update",
+                              action={"type": "game", "id": g["id"]}))
+        items.sort(key=lambda x: x["name"].lower())
+        self._items = items
+        self._ids = {x["id"]: True for x in items}
+        self.changed.emit()
+
+    @Slot(str, result=bool)
+    def has(self, app_id):
+        return app_id in self._ids
+
+    @Slot("QVariant", result=bool)
+    def canCheck(self, item):
+        """Flatpaks, add-ons that name an update source, and Steam store games."""
+        item = item or {}
+        iid = item.get("id", "")
+        if iid.startswith("steam:") and iid != "steam:bigpicture":
+            return True
+        action = item.get("action") or {}
+        return action.get("type") == "app" and not item.get("builtin") and item.get("type") != "web"
+
+    def _game(self, app_id):
+        for g in self.shell._games or []:
+            if g.get("id") == app_id:
+                return g
+        return None
+
+    def _set_busy(self, app_id, what):
+        if what:
+            self._busy[app_id] = what
+        else:
+            self._busy.pop(app_id, None)
+        self.busyChanged.emit()
+
+    # ---- actions ----
+    @Slot()
+    def refresh(self):
+        self.bus.call_json("Packages", "PendingUpdates", cb=lambda r, e: self._set_pending(r), default=None)
+
+    @Slot()
+    def checkAll(self):
+        """Store > Updates > Check now: every Flatpak remote and add-on source, and each Steam game."""
+        if "updates:check" in self._busy:
+            return
+        self._set_busy("updates:check", "checking")
+
+        def started(job, err):
+            if err or not job:
+                self._set_busy("updates:check", "")
+                self.toast.emit("Couldn't check for updates", _short(err) or "The app service isn't running", "warning")
+                return
+            self._jobs[job] = {"op": "checkall", "id": "updates:check", "name": "Updates"}
+        self.bus.call("Packages", "CheckAllUpdates", cb=started)
+        self._check_steam_all()
+
+    def _tick(self):
+        self.refresh()
+        self.maybe_check_steam()
+
+    @Slot()
+    def maybe_check_steam(self):
+        if time.time() - self._steam_checked_at > self.STEAM_CHECK_GAP_S:
+            self._check_steam_all(quiet=True)
+
+    def _check_steam_all(self, quiet=False):
+        self._steam_checked_at = time.time()
+        games = [g for g in (self.shell._games or []) if g.get("steam_appid") and not g.get("update_available")]
+        if not games:
+            return
+
+        def work():
+            try:
+                from faction.games import steam
+            except ImportError:
+                return 0
+            found = 0
+            for g in games:
+                try:
+                    found += bool(steam.check_update(g)["update"])
+                except Exception:  # noqa: BLE001 - one game's failure doesn't stop the rest
+                    continue
+            return found
+        self.shell.providers.run(work, lambda n: n and self.shell.providers.games(self.shell._got_games))
+
+    @Slot("QVariant")
+    def check(self, item):
+        item = dict(item or {})
+        app_id, name = item.get("id", ""), item.get("name") or item.get("title") or "App"
+        if not app_id or app_id in self._busy:
+            return
+        self._set_busy(app_id, "checking")
+        self.toast.emit("Checking for updates…", name, "refresh")
+        if app_id.startswith("steam:"):
+            game = self._game(app_id) or item
+
+            def work():
+                try:
+                    from faction.games import steam
+                    return steam.check_update(game)
+                except Exception as e:  # noqa: BLE001 - CheckError, or no games module
+                    return {"error": str(e) or "Couldn't check this game"}
+
+            def done(r):
+                self._set_busy(app_id, "")
+                r = r or {"error": "Couldn't check this game"}
+                if r.get("error"):
+                    self.toast.emit("Couldn't check " + name, r["error"], "warning")
+                elif r.get("update"):
+                    self.toast.emit("Update available", name + " · Hold OK on it to update", "download")
+                    self.shell.providers.games(self.shell._got_games)
+                else:
+                    self.toast.emit(name + " is up to date", "", "check")
+            self.shell.providers.run(work, done)
+            return
+
+        def started(job, err):
+            if err or not job:
+                self._set_busy(app_id, "")
+                self.toast.emit("Couldn't check " + name, _short(err) or "The app service isn't running", "warning")
+                return
+            self._jobs[job] = {"op": "check", "id": app_id, "name": name}
+        self.bus.call("Packages", "CheckAppUpdate", app_id, cb=started)
+
+    @Slot("QVariant")
+    def update(self, item):
+        item = dict(item or {})
+        app_id, name = item.get("id", ""), item.get("name") or item.get("title") or "App"
+        if not app_id or app_id in self._busy:
+            return
+        if app_id.startswith("steam:"):
+            # Only the Steam client downloads Steam games: open its Downloads page, where it starts.
+            self.toast.emit("Opening Steam", f"{name} updates in Steam's Downloads", "download")
+            self.shell.providers.steam_bigpicture(
+                lambda e: e and self.toast.emit("Couldn't open Steam", e, "warning"), "steam://open/downloads")
+            return
+        self._set_busy(app_id, "updating")
+
+        def started(job, err):
+            if err or not job:
+                self._set_busy(app_id, "")
+                self.toast.emit("Couldn't update " + name, _short(err) or "The app service isn't running", "warning")
+                return
+            self._jobs[job] = {"op": "update", "id": app_id, "name": name}
+        self.bus.call("Packages", "UpdateApp", app_id, name, cb=started)
+
+    @Slot()
+    def updateAll(self):
+        """Everything the package service can update; Steam games are listed for Steam to do."""
+        if "updates:all" in self._busy:
+            return
+        self._set_busy("updates:all", "updating")
+
+        def started(job, err):
+            if err or not job:
+                self._set_busy("updates:all", "")
+                self.toast.emit("Couldn't update apps", _short(err) or "The app service isn't running", "warning")
+                return
+            self._jobs[job] = {"op": "updateall", "id": "updates:all", "name": "Apps"}
+        self.bus.call("Packages", "UpdateAll", cb=started)
+        self.toast.emit("Updating apps", "This runs in the background", "download")
+
+    def _on_signal(self, comp, member, args):
+        if comp != "Packages":
+            return
+        if member == "UpdatesChanged" and args:
+            try:
+                self._set_pending(json.loads(args[0]))
+            except ValueError:
+                pass
+        elif member == "AppsChanged":
+            self._rebuild()
+        elif member == "JobFinished" and args and args[0] in self._jobs:
+            job = self._jobs.pop(args[0])
+            ok, msg = bool(args[1]), (args[2] if len(args) > 2 else "") or ""
+            self._set_busy(job["id"], "")
+            try:
+                res = json.loads(msg) if ok and msg.lstrip().startswith("{") else {}
+            except ValueError:
+                res = {}
+            if job["op"] == "check":
+                if not ok or res.get("error"):
+                    self.toast.emit("Couldn't check " + job["name"], _short(res.get("error") or msg), "warning")
+                elif res.get("update"):
+                    self.toast.emit("Update available", job["name"] + " · Hold OK on it to update", "download")
+                else:
+                    self.toast.emit(job["name"] + " is up to date", "", "check")
+            elif job["op"] == "update":
+                if ok and res.get("uptodate"):
+                    self.toast.emit(job["name"] + " is up to date", "", "check")
+                elif ok:
+                    self.toast.emit("Updated", job["name"], "check")
+                else:
+                    self.toast.emit("Couldn't update " + job["name"], _short(msg), "warning")
+            elif job["op"] == "checkall":
+                if not ok:
+                    self.toast.emit("Couldn't check for updates", _short(msg), "warning")
+                else:
+                    self.toast.emit(f"{self.count} update{'s' if self.count != 1 else ''} available" if self.count
+                                    else "Everything is up to date", "", "download" if self.count else "check")
+            elif job["op"] == "updateall":
+                self.toast.emit("Apps updated" if ok else "Some apps didn't update",
+                                "" if ok else _short(msg), "check" if ok else "warning")
+            self.refresh()
 
 
 # --------------------------------------------------------------------------- Phone remote / QR
@@ -2345,8 +2637,11 @@ class Shell(QObject):
         self.store = Store(bus, self)
         self.store.attach_apps(self.apps)
         self.apps.retry_install = self.store.install
+        self.app_updates = AppUpdates(self, self)
+        self.store.attach_updates(self.app_updates)
+        self.apps.appsChanged.connect(self.app_updates._rebuild)
         for o in (self.media, self.devices, self.prompts, self.remote, self.updates, self.modes, self.power_,
-                  self.player, self.livetv, self.clock, self.jellyfin, self.store):
+                  self.player, self.livetv, self.clock, self.jellyfin, self.store, self.app_updates):
             o.toast.connect(self.toast)
         self.media.problem.connect(lambda t, b: self.prompts.ask(
             json.dumps({"title": t, "body": b, "icon": "warning", "options": ["Close"]}), lambda _r: None))
@@ -2561,6 +2856,7 @@ class Shell(QObject):
         if self._greeter:
             return
         self.apps.refresh()
+        self.app_updates.refresh()
         self.media.refresh()
         self.devices.refresh()
         self.updates.refresh()
@@ -2593,6 +2889,7 @@ class Shell(QObject):
 
     def _got_games(self, games):
         self._games = games or []
+        self.app_updates.set_games(self._games)
         self.gamesChanged.emit()
         self._build_home()
 
