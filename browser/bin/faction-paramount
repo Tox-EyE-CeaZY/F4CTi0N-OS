@@ -96,7 +96,10 @@ if [ ! -e "$STATE/paramount-chrome-ready" ]; then
 fi
 exec 9>&-   # unlock; Chrome must not hold the lock
 
-args=(--engine chrome --app "$URL")
+# --kiosk: always full screen with no browser frame (--start-fullscreen alone left a 1360x768
+# window at +15+15 under gamescope). --hide-scrollbars: no scroll bar on a TV; scrolling by
+# remote, wheel and touchpad still works.
+args=(--engine chrome --app "$URL" --kiosk --hide-scrollbars)
 if [ "${FACTION_PARAMOUNT_HW_DECODE:-$(setting paramount.hardware_decode off)}" != on ]; then
   export FACTION_BROWSER_HW_DECODE=off
 fi
