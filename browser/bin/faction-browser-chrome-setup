@@ -13,7 +13,6 @@ REF=com.google.Chrome
 EXT_ID=mokjfccjecogefgboilnhdkgbcpimamh
 SHARE="${FACTION_SHARE:-/usr/share/faction}"
 CONF="$HOME/.var/app/$REF/config"
-UPDATE_URL="$(cat "$SHARE/browser/chrome-update-url" 2>/dev/null || true)"
 
 set_engine() {
   python3 - "$1" <<'PY'
@@ -65,20 +64,13 @@ cat > "$CONF/google-chrome/NativeMessagingHosts/org.faction.browser.json" <<JSON
 JSON
 
 # 4. The overlay. Branded Chrome no longer accepts --load-extension, so it is force-installed by
-#    policy from the signed CRX that CI publishes with each GitHub release.
-#    NOTE: where the Flathub Chrome build reads managed policy from is not verified yet.
-if [ -n "$UPDATE_URL" ]; then
-  POLICY_JSON="{\"ExtensionInstallForcelist\": [\"$EXT_ID;$UPDATE_URL\"], \"PromptForDownloadLocation\": false}"
-  for dir in "$CONF/google-chrome/policies/managed" ; do
-    mkdir -p "$dir" && printf '%s\n' "$POLICY_JSON" > "$dir/faction.json"
-  done
-  if [ -w /var/lib/flatpak/extension ] || [ "$(id -u)" = 0 ]; then
-    d=/var/lib/flatpak/extension/$REF.Policy.x86_64/1/policies/managed
-    mkdir -p "$d" && printf '%s\n' "$POLICY_JSON" > "$d/faction.json"
-  fi
-else
-  echo "faction-browser-chrome-setup: no CRX update URL in $SHARE/browser/chrome-update-url;"        "the TV overlay won't load in Chrome until a release publishes one." >&2
-fi
+#    policy from the signed CRX that CI publishes. The policy ships in the image at
+#    /etc/opt/chrome/policies/managed/faction.json (browser/install.sh): the Flathub Chrome has
+#    host-etc access and its launcher (chrome.sh) links the host's /etc/opt/chrome/policies files
+#    into the sandbox. Per-user policy folders are not read by Chrome, so nothing to write here.
+[ -r /etc/opt/chrome/policies/managed/faction.json ] || \
+  echo "faction-browser-chrome-setup: /etc/opt/chrome/policies/managed/faction.json is missing;" \
+       "the TV overlay won't load in Chrome." >&2
 
 if [ "$KEEP_ENGINE" = 1 ]; then
   echo "Chrome is set up."
