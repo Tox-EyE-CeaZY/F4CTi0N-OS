@@ -10,7 +10,7 @@ FocusScope {
     }
     Text {
         anchors.horizontalCenter: parent.horizontalCenter; y: 220
-        text: "Hold Select or press Menu to pin to Home, move or uninstall"
+        text: "Hold Select or press Menu to pin, move, update or uninstall"
         color: Theme.textFaint; font.family: Theme.font; font.pixelSize: Theme.small
     }
     CenteredGrid {

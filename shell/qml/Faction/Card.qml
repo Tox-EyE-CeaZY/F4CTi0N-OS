@@ -11,6 +11,11 @@ FocusScope {
     property bool showCaptionTitle: true
     property bool indeterminateProgress: false
     property bool showTitle: style !== "app"
+    // Update glyph (top-right corner): AppUpdates knows every kind of app, Steam games included.
+    readonly property bool hasUpdates: typeof AppUpdates !== "undefined" && AppUpdates !== null
+    readonly property string itemId: (item && item.id) ? String(item.id) : ""
+    readonly property string updateBusy: hasUpdates && itemId !== "" ? (AppUpdates.busy[itemId] || "") : ""
+    property bool updateAvailable: hasUpdates && itemId !== "" && !!AppUpdates.ids[itemId]
     signal activated(var item)
     signal menuRequested(var item)
 
@@ -141,11 +146,34 @@ FocusScope {
         // source badge (USB / Steam / Jellyfin)
         Rectangle {
             visible: badge.text !== ""
-            anchors { top: parent.top; right: parent.right; margins: 12 }
+            anchors { top: parent.top; right: parent.right; margins: 12; rightMargin: updGlyph.visible ? 46 : 12 }
             width: badge.implicitWidth + 20; height: 34; radius: 17
             color: Qt.rgba(0, 0, 0, 0.55)
             Text { id: badge; anchors.centerIn: parent; color: "white"; font.family: Theme.font; font.pixelSize: 20; font.weight: Font.DemiBold
                    text: c.badgeText }
+        }
+    }
+    // update waiting: accent disc with a download arrow on the tile's top-right corner;
+    // spins a refresh arrow while that app is being checked or updated
+    Rectangle {
+        id: updGlyph
+        objectName: "updateGlyph"
+        visible: c.updateAvailable || c.updateBusy !== ""
+        parent: tile
+        z: 5
+        width: 48; height: 48; radius: 24
+        anchors { top: parent.top; right: parent.right; topMargin: -12; rightMargin: -12 }
+        color: Theme.accent
+        border.width: 3; border.color: "white"
+        Icon {
+            id: updIcon
+            anchors.centerIn: parent; size: 26
+            name: c.updateBusy !== "" ? "refresh" : "download"
+            RotationAnimation on rotation {
+                running: c.updateBusy !== "" && !Theme.reduceMotion
+                loops: Animation.Infinite; from: 0; to: 360; duration: 1100
+                onRunningChanged: if (!running) updIcon.rotation = 0
+            }
         }
     }
     onFocusedChanged: if (focused && Theme.ambient) sweep.restart()

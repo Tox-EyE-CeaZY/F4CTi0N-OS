@@ -235,9 +235,10 @@ class Providers(QObject):
                     "game": any(a.get("id") != self.STEAM_ENTRY["id"] and a.get("kind", "game") == "game" for a in open_)}
         self.run(work, lambda r: cb(r or {"ok": False, "reason": "Steam isn't available", "running": False}))
 
-    def steam_bigpicture(self, cb):
+    def steam_bigpicture(self, cb, url=""):
         """Big Picture via faction.games.launch(): wrapped in gamescope unless we already are in it,
-        and tracked so Guide offers Back to Faction. cb(error_or_None)."""
+        and tracked so Guide offers Back to Faction. url (steam://open/downloads) opens that page;
+        an already open Steam just shows it. cb(error_or_None)."""
         def work():
             g = _module("faction.games")
             if g is None:
@@ -249,7 +250,7 @@ class Providers(QObject):
             except Exception:
                 flat = False
             base = ["flatpak", "run", "com.valvesoftware.Steam"] if flat else ["steam"]
-            entry = dict(self.STEAM_ENTRY, exec=base + ["-gamepadui"])
+            entry = dict(self.STEAM_ENTRY, exec=base + ["-gamepadui"] + ([url] if url.startswith("steam://") else []))
             try:
                 g.launch(entry)
             except Exception as e:

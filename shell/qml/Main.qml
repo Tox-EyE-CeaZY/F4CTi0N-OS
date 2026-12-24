@@ -222,6 +222,7 @@ Window {
         function onNavigate(p) {
             if (p === "livetv") liveGuide.show()
             else if (p === "store") storePage.show()
+            else if (p === "storeupdates") { storePage.show(); Qt.callLater(function () { Store.setMode("updates") }) }
             else if (p === "jellyfin") { if (content.item && content.item.goTab) { content.item.goTab("settings", false); content.item.pageItem.openCategory("jellyfin") } }
             else if (content.item && content.item.goTab) content.item.goTab(p, true) }
         function onShowImage(it) { viewer.view(it) }
@@ -324,6 +325,7 @@ Window {
             else if (p === "quick" || p === "quickpip") quick.show()
             else if (p === "livetv") liveGuide.show()
             else if (p === "store") storePage.show()
+            else if (p === "storeupdates") { storePage.show(); Qt.callLater(function () { Store.setMode("updates") }) }
             else if (p === "installing") { Apps.devDemoInstalls(); content.item.goTab("apps", true) }
             else if (p === "quickplaying") { Player.playItem({title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243})
                                              Qt.callLater(function () { nowPlaying.hide(); quick.show() }) }

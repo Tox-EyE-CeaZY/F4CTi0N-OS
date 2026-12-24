@@ -335,8 +335,40 @@ class Packages(MockService):
     def CheckUpdates(self):
         return json.dumps([])
 
+    # per-app updates: Kodi and Spotify have one waiting in --mock
+    pending = [{"id": "tv.kodi.Kodi", "name": "Kodi", "kind": "flatpak", "current": "", "latest": "21.2", "icon": ""},
+               {"id": "com.spotify.Client", "name": "Spotify", "kind": "flatpak", "current": "", "latest": "1.2.52", "icon": ""}]
+
+    def _pending_state(self):
+        return json.dumps({"checked": 1798000000, "apps": self.pending})
+
+    def PendingUpdates(self):
+        return self._pending_state()
+
+    def _quick_job(self, result, ok=True, drop=None, ms=1500):
+        self._job += 1
+        job = f"job{self._job}"
+
+        def fin():
+            if drop:
+                self.pending = [a for a in self.pending if a["id"] not in drop]
+            self.emit("UpdatesChanged", self._pending_state())
+            self.emit("JobFinished", job, ok, json.dumps(result) if isinstance(result, dict) else result)
+        self.later(ms, fin)
+        return job
+
+    def CheckAllUpdates(self):
+        return self._quick_job({"checked": 1798000000, "apps": self.pending})
+
+    def CheckAppUpdate(self, app_id):
+        up = any(a["id"] == app_id for a in self.pending)
+        return self._quick_job({"id": app_id, "update": up})
+
+    def UpdateApp(self, app_id, name):
+        return self._quick_job({"id": app_id, "ok": True}, drop={app_id}, ms=2500)
+
     def UpdateAll(self):
-        return "job-update"
+        return self._quick_job({"flatpak": 0, "addons": []}, drop={a["id"] for a in self.pending}, ms=3000)
 
     def Launch(self, app_id):
         return True
@@ -597,7 +629,10 @@ def jellyfin_rows():
 def games():
     names = ["Hades", "Celeste", "Rocket League", "Stardew Valley", "Hollow Knight", "Portal 2", "Forza Horizon 5"]
     return [{"id": f"steam:{i}", "title": n, "subtitle": "Steam", "source": "steam", "kind": "game",
-             "color": color_for(n), "action": {"type": "game", "id": f"steam:{i}"}} for i, n in enumerate(names)]
+             "color": color_for(n), "action": {"type": "game", "id": f"steam:{i}"},
+             # one game Steam has marked for an update, to show the glyph
+             **({"update_available": True, "update_source": "steam"} if n == "Rocket League" else {})}
+            for i, n in enumerate(names)]
 
 
 def networks():

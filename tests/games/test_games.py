@@ -567,3 +567,64 @@ def test_window_that_comes_after_the_watch_still_comes_to_the_front(home):
     assert s.front is None
     assert s.watch_late(app, sleep=lambda _s: None, tries=5) is True
     assert s.front == "builtin:waydroid"
+
+
+# ---- update glyph for Steam games ----
+def _acf(**kw):
+    body = "".join(f'\t"{k}"\t\t"{v}"\n' for k, v in kw.items())
+    return '"AppState"\n{\n' + body + '}'
+
+
+def test_steam_manifest_update_flags():
+    assert steam.manifest_update({"stateflags": "4"})["update_available"] is False
+    assert steam.manifest_update({"stateflags": "6"})["update_available"] is True
+    assert steam.manifest_update({"stateflags": "4", "buildid": "10", "targetbuildid": "12"})["update_available"]
+    assert steam.manifest_update({"stateflags": "4", "buildid": "10", "targetbuildid": "0"})["update_available"] is False
+    assert steam.manifest_update({"stateflags": "4", "bytestodownload": "500", "bytesdownloaded": "100"})["update_available"]
+    assert steam.manifest_update({"stateflags": str(4 | 2 | 1048576)}).get("updating") is True
+
+
+def test_steam_scan_marks_update_required(home):
+    root = home / ".local/share/Steam"
+    (root / "steamapps/appmanifest_620.acf").write_text(
+        _acf(appid=620, name="Portal 2", StateFlags=6, installdir="Portal 2", buildid=100, TargetBuildID=101))
+    g = {x["id"]: x for x in steam.scan(home)}
+    assert g["steam:620"]["update_available"] and g["steam:620"]["update_source"] == "steam"
+    assert g["steam:620"]["steam_buildid"] == "100" and g["steam:620"]["steam_branch"] == "public"
+    assert g["steam:570"]["update_available"] is False
+
+
+def test_steam_check_update_compares_branch_build(home):
+    root = home / ".local/share/Steam"
+    (root / "steamapps/appmanifest_620.acf").write_text(
+        _acf(appid=620, name="Portal 2", StateFlags=4, installdir="Portal 2", buildid=100))
+    seen = []
+
+    def api(url, latest="105"):
+        seen.append(url)
+        return {"status": "success", "data": {"620": {"depots": {"branches": {"public": {"buildid": latest}}}}}}
+    game = next(x for x in steam.scan(home) if x["id"] == "steam:620")
+    assert steam.check_update(game, get_json=api) == {"update": True, "latest": "105"}
+    assert seen == ["https://api.steamcmd.net/v1/info/620"]
+    # the glyph stays until Steam has installed the new build
+    again = next(x for x in steam.scan(home) if x["id"] == "steam:620")
+    assert again["update_available"] and again["update_source"] == "check"
+    (root / "steamapps/appmanifest_620.acf").write_text(
+        _acf(appid=620, name="Portal 2", StateFlags=4, installdir="Portal 2", buildid=105))
+    assert not next(x for x in steam.scan(home) if x["id"] == "steam:620")["update_available"]
+    # up to date
+    game = next(x for x in steam.scan(home) if x["id"] == "steam:620")
+    assert steam.check_update(game, get_json=lambda u: api(u, "105"))["update"] is False
+
+
+def test_steam_check_update_cant_tell():
+    with pytest.raises(steam.CheckError):
+        steam.check_update({"id": "steam-shortcut:1"})
+    def private(url):
+        return {"data": {"620": {"depots": {"branches": {"public": {"buildid": "1"}}}}}}
+    with pytest.raises(steam.CheckError, match="private"):
+        steam.check_update({"steam_appid": "620", "steam_buildid": "1", "steam_branch": "secret"}, get_json=private)
+    def down(url):
+        raise OSError("no network")
+    with pytest.raises(steam.CheckError, match="network"):
+        steam.check_update({"steam_appid": "620", "steam_buildid": "1"}, get_json=down)
