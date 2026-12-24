@@ -1,0 +1,27 @@
+[Unit]
+Description=F4CTi0N TV power through the remote's IR blaster (onn)
+Documentation=file:///usr/share/doc/faction/TV-POWER.md
+# Stopped before faction-bt-shutdown closes the Bluetooth chip (reverse of After=), so no IR table
+# write is ever in flight then. Talks to BlueZ over D-Bus only; never connects or disconnects a device.
+After=bluetooth.service dbus.service faction-bt-shutdown.service faction-inputd.service
+Wants=bluetooth.service
+
+[Service]
+Type=dbus
+BusName=org.faction.TvPower
+User=faction
+Group=faction
+StateDirectory=faction-tvird
+# Device services have no login session, so no /run/user/<uid>: give them their own.
+RuntimeDirectory=faction-tvird
+Environment=XDG_RUNTIME_DIR=/run/faction-tvird
+ExecStart=/usr/bin/faction-tvird
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

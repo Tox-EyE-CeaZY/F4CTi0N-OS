@@ -1,0 +1,12 @@
+#!/usr/bin/bash
+# onn / Google reference remote: its Power key holds one IR code and fires it on press, so only
+# --next matters (there is no "send now"). faction-tvird rewrites it while the remote is awake.
+next=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --next) next="${2:-}"; shift ;;
+  esac
+  shift
+done
+case "$next" in on|off) ;; *) exit 0 ;; esac
+exec busctl --system call org.faction.TvPower /org/faction/TvPower org.faction.TvPower SetNext s "$next" >/dev/null
