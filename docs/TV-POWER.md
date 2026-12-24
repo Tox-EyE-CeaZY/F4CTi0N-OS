@@ -72,7 +72,14 @@ On (NEC 04:C4) or Off (04:C5). Verified on Maven's onn remote (fw V3.19) and LG 
 - What Power holds is kept in `/var/lib/faction-tvird/state.json`, so restarts don't lose it.
   Unknown (first run, still Google's toggle, re-paired, or Power seen arriving as a Bluetooth key):
   the press goes to the shell as a plain `power` and the table is rewritten straight away.
-- Known gap: with Power on IR, holding it no longer reaches `faction-powerkeyd` (hold to restart).
+- Hold Power to restart still works: with Power on IR the remote sends no Bluetooth key, so the
+  daemon forwards its presses to `faction-powerkeyd` through the FIFO `/run/faction-powerkey/remote`
+  ("1" down, "0" up, "L" link lost). powerkeyd treats it like any held Power key (3 s clean restart,
+  same Bluetooth-safe shutdown), but never counts it as ACPI triple taps, since BLE can deliver a
+  quick press's down and up together.
+- After a hold-restart the TV and laptop stay in step: the press already sent its code (Off while
+  awake), the shell then asked for On next and that is written within about a second, before the
+  3 s restart. So after boot the first Power turns the TV on; the laptop, awake, then sets Off next.
 
 Debug: `journalctl -u faction-tvird -b`, `busctl call org.faction.TvPower /org/faction/TvPower org.faction.TvPower Status`,
 `journalctl -t faction-tv-power -b`, `cat $XDG_RUNTIME_DIR/faction/tv-power`.
