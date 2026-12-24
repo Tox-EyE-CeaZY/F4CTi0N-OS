@@ -35,7 +35,7 @@
 .app.on { opacity: 1; visibility: visible; transition: opacity .22s ease; }
 .stage { position: absolute; inset: 0; transition: opacity .2s ease; }
 .stage.swap { opacity: 0; }
-.backdrop { position: absolute; inset: 0 0 0 22%; background: center 20%/cover no-repeat; opacity: 0; transition: opacity .4s ease;
+.backdrop { position: absolute; inset: 0 0 0 22%; background: center 20%/cover no-repeat; opacity: 0; transition: opacity .35s ease;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 30%), linear-gradient(to top, transparent 8%, #000 55%);
   -webkit-mask-composite: source-in; mask-composite: intersect; }
 .backdrop.show { opacity: 1; }
@@ -57,6 +57,7 @@
 .sub { color: rgba(255,255,255,.74); margin-bottom: .5em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .desc { color: rgba(255,255,255,.88); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .rowsmode .desc, .rowsmode .actions, .rowsmode .dots { display: none; }
+[hidden] { display: none !important; }
 .actions { display: flex; gap: .7em; margin-top: 2.4vh; }
 .btn { padding: .75em 1.6em; border-radius: .8em; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.16);
   backdrop-filter: blur(20px); transition: transform .12s, background .12s, color .12s; white-space: nowrap; font-weight: 600; }
@@ -105,11 +106,16 @@
     style.textContent = CSS;
     const app = document.createElement("div");
     app.className = "app";
-    app.innerHTML = '<div class="stage"><div class="backdrop"></div><div class="top"></div><div class="info"></div>' +
+    app.innerHTML = '<div class="stage"><div class="backdrop"></div><div class="backdrop"></div>' +
+      '<div class="top"><div class="site"></div><div class="tabs"></div><div class="hint">Menu: show website</div></div>' +
+      '<div class="info"><img class="logo" hidden><div class="title"></div><div class="sub"></div><div class="desc"></div>' +
+      '<div class="actions"></div><div class="dots"></div></div>' +
       '<div class="rows"><div class="rowsin"></div></div></div><div class="spin"></div>';
     shadow.append(style, app);
-    ui = { app, stage: app.querySelector(".stage"), backdrop: app.querySelector(".backdrop"), top: app.querySelector(".top"),
-      info: app.querySelector(".info"), rows: app.querySelector(".rowsin") };
+    const q = (sel) => app.querySelector(sel);
+    ui = { app, stage: q(".stage"), bd: [...app.querySelectorAll(".backdrop")], top: q(".top"), site: q(".site"), tabs: q(".tabs"),
+      info: q(".info"), logo: q(".logo"), title: q(".title"), sub: q(".sub"), desc: q(".desc"), heroActions: q(".actions"),
+      dots: q(".dots"), rows: q(".rowsin") };
     pageStyle = document.createElement("style");
     pageStyle.textContent = PAGE_CSS;
     const attach = () => {
@@ -142,55 +148,79 @@
   function setLoading(on) { if (ui) ui.app.classList.toggle("loading", on); }
 
   // ------------------------------------------------------------------ drawing
+  // Everything is built once and updated in place: re-reads (the site lazy-loads all the time)
+  // move existing nodes instead of rebuilding them, so nothing blinks or reloads its picture.
+  const rowCache = new Map();       // row title -> { row, head, title, track, chipSig }
+  let tabSig = "", actionSig = "";
+  const sameKids = (parent, kids) => parent.children.length === kids.length && kids.every((k, i) => parent.children[i] === k);
+  function setKids(parent, kids) { if (!sameKids(parent, kids)) parent.replaceChildren(...kids); }
+
   function render() {
     ensureUI();
     const m = model;
     const keep = lines[li] ? { kind: lines[li].kind, title: lines[li].title } : null;
-    ui.top.replaceChildren(); ui.rows.replaceChildren();
     lines = [];
-    ui.top.append(el("div", "site", adapter.name || m.siteName || location.hostname.replace(/^www\./, "")));
-    const tabs = el("div", "tabs");
-    ui.top.append(tabs);
-    if (m.tabs.length) lines.push(line("tabs", m.tabs.map((t) => { const n = el("div", "pill" + (t.current ? " current" : ""), t.label); tabs.append(n); return { item: t, node: n }; })));
-    ui.top.append(el("div", "hint", "Menu: show website"));
+    // top bar: rebuilt only when the site's tabs change
+    const tSig = JSON.stringify(m.tabs.map((t) => [t.label, !!t.current]));
+    if (tSig !== tabSig) {
+      tabSig = tSig;
+      ui.tabs.replaceChildren(...m.tabs.map((t) => el("div", "pill" + (t.current ? " current" : ""), t.label)));
+    }
+    ui.site.textContent = adapter.name || m.siteName || location.hostname.replace(/^www\./, "");
+    if (m.tabs.length) lines.push(line("tabs", m.tabs.map((t, i) => ({ item: t, node: ui.tabs.children[i] }))));
     // Hero: the site's banner carousel if it has one, else the page's own title and buttons.
     banner = m.rows.find((r) => r.banner) || null;
     bannerIdx = banner ? Math.min(bannerIdx, banner.tiles.length - 1) : 0;
-    ui.heroActions = el("div", "actions");
-    ui.bannerBtn = banner ? el("div", "btn", "Open") : null;
-    if (banner) ui.heroActions.append(ui.bannerBtn);
+    const aSig = banner ? "banner" : JSON.stringify(m.actions.map((x) => x.label));
+    if (aSig !== actionSig) {
+      actionSig = aSig;
+      ui.heroActions.replaceChildren(...(banner ? [el("div", "btn", "Open")] : m.actions.map((x) => el("div", "btn", x.label))));
+    }
     const heroItems = banner ? banner.tiles : m.actions;
     if (heroItems.length) {
-      lines.push(line("hero", heroItems.map((a) => {
-        const n = banner ? ui.bannerBtn : el("div", "btn", a.label);
-        if (!banner) ui.heroActions.append(n);
-        return { item: a, node: n };
-      }), "hero"));
+      lines.push(line("hero", heroItems.map((x, i) => ({ item: x, node: ui.heroActions.children[banner ? 0 : i] })), "hero"));
       if (banner) lines[lines.length - 1].col = bannerIdx;
     }
     let y = 0;
+    const rowEls = [], seen = new Set();
     for (const r of m.rows) {
       if (r === banner) continue;
+      seen.add(r.title);
       const tall = r.tiles.filter((t) => !t.wide).length > r.tiles.length / 2;
-      const row = el("div", "row " + (tall ? "tall" : "wide")), head = el("div", "rhead"), track = el("div", "track");
-      head.append(el("div", "rtitle", r.title));
-      if (r.chips.length) {
-        lines.push(line("chips", r.chips.map((c) => { const n = el("div", "chip" + (c.current ? " current" : ""), c.label); head.append(n); return { item: c, node: n }; }), r.title, row));
+      let c = rowCache.get(r.title);
+      if (!c) {
+        const row = el("div", "row"), head = el("div", "rhead"), track = el("div", "track");
+        const title = el("div", "rtitle", r.title);
+        head.append(title); row.append(head, track);
+        c = { row, head, title, track, chipSig: "", chips: [] };
+        rowCache.set(r.title, c);
       }
-      lines.push(line("tiles", r.tiles.map((t) => ({ item: t, node: tileNode(t, track) })), r.title, row, track));
-      row.append(head, track);
-      ui.rows.append(row);
-      row._y = y; y += tall ? ROW_VH.tall : ROW_VH.wide;
+      c.row.className = "row " + (tall ? "tall" : "wide") + (c.row.classList.contains("cur") ? " cur" : "");
+      const cSig = JSON.stringify(r.chips.map((x) => [x.label, !!x.current]));
+      if (cSig !== c.chipSig) {
+        c.chipSig = cSig;
+        c.chips = r.chips.map((x) => el("div", "chip" + (x.current ? " current" : ""), x.label));
+        setKids(c.head, [c.title, ...c.chips]);
+      }
+      if (r.chips.length) lines.push(line("chips", r.chips.map((x, i) => ({ item: x, node: c.chips[i] })), r.title, c.row));
+      const nodes = r.tiles.map((t) => tileNode(t));
+      setKids(c.track, nodes);
+      lines.push(line("tiles", r.tiles.map((t, i) => ({ item: t, node: nodes[i] })), r.title, c.row, c.track));
+      rowEls.push(c.row);
+      c.row._y = y; y += tall ? ROW_VH.tall : ROW_VH.wide;
     }
+    for (const k of [...rowCache.keys()]) if (!seen.has(k)) rowCache.delete(k);
+    setKids(ui.rows, rowEls);
     // Keep focus on the same line across re-reads.
     const again = keep ? lines.findIndex((l) => l.kind === keep.kind && l.title === keep.title) : -1;
     li = again >= 0 ? again : Math.max(0, lines.findIndex((l) => l.kind === "hero" || l.kind === "tiles"));
     host.setAttribute("data-rows", JSON.stringify(m.rows.filter((r) => r !== banner).map((r) => [r.title, r.tiles.length])));
     host.setAttribute("data-banner", banner ? String(banner.tiles.length) : "0");
+    host.setAttribute("data-renders", String(+(host.getAttribute("data-renders") || 0) + 1));
     focus();
   }
 
-  function tileNode(t, track) {
+  function tileNode(t) {
     const key = (t.image || "") + "|" + t.label;
     let n = tileNodes.get(key);
     if (!n) {
@@ -199,8 +229,6 @@
       n.append(el("div", "cap", t.label));
       tileNodes.set(key, n);
     }
-    n.classList.remove("focus");
-    track.append(n);
     return n;
   }
 
@@ -208,26 +236,48 @@
     return { kind, items, col: Math.min(colMemory.get(kind + ":" + title) || 0, Math.max(0, items.length - 1)), title, rowNode, track };
   }
 
+  const setText = (node, text) => { node.textContent !== text && (node.textContent = text); node.hidden = !text; };
   function renderInfo(item) {
     const m = model;
-    ui.info.replaceChildren();
     const b = !item && banner ? banner.tiles[bannerIdx] : null;
     const t = item || b;
-    if (!t && m.logo) { const img = el("img", "logo"); img.src = m.logo; img.alt = m.title; ui.info.append(img); }
-    else ui.info.append(el("div", "title", t ? t.label : m.title));
-    if (t && t.subtitle) ui.info.append(el("div", "sub", t.subtitle));
-    if (!t && m.description) ui.info.append(el("div", "desc", m.description));
-    if (!item) {
-      ui.info.append(ui.heroActions);
-      if (banner) {
-        const dots = el("div", "dots");
-        banner.tiles.forEach((_, i) => dots.append(el("div", "dot" + (i === bannerIdx ? " on" : ""))));
-        ui.info.append(dots);
-      }
+    const useLogo = !t && !!m.logo;
+    if (useLogo && ui.logo.getAttribute("src") !== m.logo) { ui.logo.src = m.logo; ui.logo.alt = m.title; }
+    ui.logo.hidden = !useLogo;
+    setText(ui.title, useLogo ? "" : (t ? t.label : m.title) || "");
+    setText(ui.sub, t ? t.subtitle || "" : "");
+    setText(ui.desc, t ? "" : m.description || "");
+    ui.heroActions.hidden = !!item;
+    const dotSig = !item && banner ? banner.tiles.length + ":" + bannerIdx : "";
+    if (ui.dots._sig !== dotSig) {
+      ui.dots._sig = dotSig;
+      ui.dots.replaceChildren(...(dotSig ? banner.tiles.map((_, i) => el("div", "dot" + (i === bannerIdx ? " on" : ""))) : []));
     }
-    const img = t ? t.image : m.image;
-    ui.backdrop.classList.toggle("show", !!img);
-    if (img) ui.backdrop.style.backgroundImage = cssUrl(img);
+    setBackdrop(t ? t.image : m.image);
+  }
+
+  // Two backdrop layers: the next picture loads off screen, then crossfades in. Fast d-pad
+  // movement only loads the picture it settles on.
+  let bdWant = "", bdTimer = 0, bdFront = 0;
+  function setBackdrop(url) {
+    url = url || "";
+    if (url === bdWant) return;
+    bdWant = url;
+    clearTimeout(bdTimer);
+    bdTimer = setTimeout(() => {
+      const show = () => {
+        if (bdWant !== url) return;
+        const [cur, next] = bdFront ? [ui.bd[1], ui.bd[0]] : [ui.bd[0], ui.bd[1]];
+        if (url) next.style.backgroundImage = cssUrl(url);
+        next.classList.toggle("show", !!url);
+        cur.classList.remove("show");
+        bdFront ^= 1;
+      };
+      if (!url) return show();
+      const im = new Image();
+      im.onload = im.onerror = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(show);
+      im.src = url;
+    }, 90);
   }
 
   function focus() {
