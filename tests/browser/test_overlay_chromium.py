@@ -308,3 +308,40 @@ def test_ads_cannot_open_or_take_over_pages_but_sign_in_windows_can(ctx, server)
     pg.wait_for_timeout(3000)
     assert pg.url.endswith("/ad-popup.html")
     pg.close()
+
+
+def test_ok_presses_the_players_skip_intro_in_full_screen(ctx, server):
+    """In TV video mode the ring is hidden; while the player shows its own Skip Intro button, OK
+    presses it instead of pausing."""
+    pg = ctx.new_page()
+    pg.goto(server + "/player.html")
+    pg.wait_for_timeout(500)
+    pg.focus("#play")
+    press(pg, "Enter")
+    pg.wait_for_timeout(800)
+    pg.evaluate("document.getElementById('skipintro').style.display = 'block'")
+    press(pg, "Enter")
+    assert pg.evaluate("window.skipped === true && !document.getElementById('v').paused")
+    pg.evaluate("document.getElementById('skipintro').style.display = 'none'")
+    press(pg, "Enter")
+    assert pg.evaluate("document.getElementById('v').paused")
+    pg.close()
+
+
+def test_page_is_given_back_when_the_player_cannot_fill_the_screen(ctx, server):
+    """No user gesture left for real full screen, and a layout that keeps the pinned player from
+    covering the window: scrolling must not stay locked with the player half off screen. The page
+    goes back to normal (no TV video mode for that video)."""
+    pg = ctx.new_page()
+    pg.goto(server + "/player-stuck.html")
+    pg.wait_for_timeout(500)
+    press(pg, "ArrowDown")              # counts as input for TV video mode...
+    # ...but playback starts from a timer after its user gesture expired (evaluate() itself
+    # would carry a gesture), like a player that loads an ad first.
+    pg.evaluate("setTimeout(() => document.getElementById('play').click(), 5600)")
+    pg.wait_for_timeout(7300)
+    r = pg.evaluate("""({ fs: !!document.fullscreenElement,
+        tv: document.documentElement.hasAttribute('data-faction-tv-video'),
+        overflow: getComputedStyle(document.documentElement).overflow })""")
+    assert not r["fs"] and not r["tv"] and r["overflow"] != "hidden", r
+    pg.close()
