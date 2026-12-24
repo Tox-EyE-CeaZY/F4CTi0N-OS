@@ -115,8 +115,11 @@ flags=(
   --autoplay-policy=no-user-gesture-required   # TV: media starts without a mouse click
   --ozone-platform-hint=auto                   # Wayland under cage, X11/XWayland under gamescope
   --class=faction-browser
-  --check-for-update-interval=31536000         # the OS updates the browser, not the browser
 )
+# The OS updates Chromium, not Chromium itself. Not for Chrome: the same interval drives its
+# extension updater, so the force-installed TV overlay installed once and never updated
+# (the TV kept 1.0.13 while the release offered 1.0.20). Flatpak Chrome doesn't update itself anyway.
+[ "$engine" = chrome ] || flags+=(--check-for-update-interval=31536000)
 if [ "$hardware_decode" = off ]; then
   flags+=(--disable-accelerated-video-decode)
 else

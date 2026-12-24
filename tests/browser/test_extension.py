@@ -197,3 +197,24 @@ def test_launcher_opens_at_screen_size_under_gamescope(tmp_path):
     assert "--force-device-scale-factor=1" in args and "--window-size=1360,768" in args
     # Desktop mode has a real window manager: leave Chromium alone there.
     assert not any(a.startswith("--window-size") for a in launch(base))
+
+
+def test_chrome_keeps_updating_the_tv_overlay(tmp_path):
+    """--check-for-update-interval also drives Chrome's extension updater: with it set to a year,
+    the force-installed overlay never updated on the TV. Chromium keeps it (the OS updates it)."""
+    (tmp_path / "flatpak").write_text('#!/bin/sh\n[ "$1" = run ] && { shift 2; printf "%s\\n" "$@"; }\nexit 0\n')
+    (tmp_path / "flatpak").chmod(0o755)
+    (tmp_path / "chromium-browser").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    (tmp_path / "chromium-browser").chmod(0o755)
+    (tmp_path / ".local/share/flatpak/app/com.google.Chrome/current/active").mkdir(parents=True)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "FACTION_TIER": "full",
+           "XDG_RUNTIME_DIR": str(tmp_path), "FACTION_BROWSER_SCALE": "1"}
+
+    def launch(engine):
+        return subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser"), "--engine", engine],
+                              env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    chrome = launch("chrome")
+    assert "--class=faction-browser" in chrome
+    assert not any(a.startswith("--check-for-update-interval") for a in chrome)
+    assert "--check-for-update-interval=31536000" in launch("chromium")
