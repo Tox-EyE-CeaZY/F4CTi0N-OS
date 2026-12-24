@@ -418,6 +418,56 @@ class Player(QObject):
             self._tick.stop()
         self.changed.emit()
 
+    # ---- "Still watching?" (Power) ----
+    def pause_all(self) -> dict:
+        """Pause everything that is playing: our own video/music and every web player (browser,
+        YouTube app), not only the one Now Playing shows. Returns what to resume_all() afterwards."""
+        token = {"own": False, "web": []}
+        if self._video and not self._vstate["pause"]:
+            token["own"] = True
+        elif self._cur() and not self._paused:
+            token["own"] = True
+        if token["own"]:
+            if self._video:
+                if self._vconn:
+                    self._vconn.send("set_property", "pause", True)
+                self._vstate["pause"] = True
+            else:
+                self._paused = True
+                if self._audio:
+                    self._audio.send("set_property", "pause", True)
+                self._tick.stop()
+        if self._mpris:
+            token["web"] = self._mpris.playing_names()
+            for name in token["web"]:
+                self._mpris.control_player(name, "Pause")
+        if self._ext and self._ext.get("name") in token["web"]:
+            self._ext["status"] = "Paused"
+        self.changed.emit()
+        return token
+
+    def resume_all(self, token: dict | None):
+        """Play again exactly what pause_all() paused (nothing the user paused themselves)."""
+        if not token:
+            return
+        if token.get("own"):
+            if self._video:
+                if self._vconn:
+                    self._vconn.send("set_property", "pause", False)
+                self._vstate["pause"] = False
+            elif self._cur():
+                self._paused = False
+                if self._audio:
+                    self._audio.send("set_property", "pause", False)
+                if self._mock:
+                    self._tick.start()
+        for name in token.get("web") or []:
+            if self._mpris:
+                self._mpris.control_player(name, "Play")
+            if self._ext and self._ext.get("name") == name:
+                self._ext["status"] = "Playing"
+        self.changed.emit()
+
     @Slot()
     def next(self):
         if self._debounced("next") or self._video:
