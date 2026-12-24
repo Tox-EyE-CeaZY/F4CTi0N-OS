@@ -1523,6 +1523,29 @@ IDLE_CHOICES = [0, 5, 10, 15, 30, 60, 120]        # minutes; 0 = never
 GUARD_S = 0.7                                       # ignore wake/sleep bounce right after a transition
 WELCOME_CHOICES = [15, 30, 60, 120]                 # seconds "Welcome back" waits for OK before sleeping again
 TV_POWER = os.environ.get("FACTION_TV_POWER", "/usr/libexec/faction/tv-power")
+STILL_CHOICES = [0, 1, 2, 3, 4, 6]                 # hours of playback with no button press; 0 = never ask
+STILL_ASK_S = 60                                    # "Still watching?" waits this long for OK, then sleeps
+PROFILES = ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles")
+
+
+def _profile(set_to: str | None = None) -> str:
+    """power-profiles-daemon / tuned-ppd ActiveProfile over the system bus (busctl, so no extra deps).
+    Returns the current profile ("" if there is no daemon), or sets one. Blocking: call off the UI thread."""
+    import subprocess
+    exe = shutil.which("busctl")
+    if not exe:
+        return ""
+    base = [exe, "--system"]
+    try:
+        if set_to:
+            subprocess.run(base + ["set-property", *PROFILES, "ActiveProfile", "s", set_to],
+                           capture_output=True, timeout=5)
+            return set_to
+        out = subprocess.run(base + ["get-property", *PROFILES, "ActiveProfile"],
+                             capture_output=True, text=True, timeout=5).stdout.split()
+        return out[1].strip('"') if len(out) == 2 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 class Power(QObject):
@@ -1536,7 +1559,12 @@ class Power(QObject):
     discrete On/Off, never a toggle. After a wake, "Welcome back" covers everything until OK is pressed.
     While it shows, Power resends On instead of sleeping (the TV missed it), and if nobody presses OK within
     power.welcome_seconds the laptop goes back to sleep, so a bumped controller or a TV that never came on
-    doesn't leave it running. Settings: power.welcome_back, power.welcome_seconds."""
+    doesn't leave it running. Settings: power.welcome_back, power.welcome_seconds.
+
+    Nobody watching: after power.still_hours (default 3) of playback with no button press, everything
+    playing is paused first (so autoplay can't fill YouTube history) and "Still watching?" asks. OK plays
+    on; no answer in STILL_ASK_S -> screen off as above. While the screen is off the power profile drops to
+    power-saver (restored on wake), unless a game is open."""
     stateChanged = Signal()
     welcomeRetried = Signal()
     settingsChanged = Signal()
@@ -1567,6 +1595,18 @@ class Power(QObject):
         self._welcome_timer = QTimer(self)
         self._welcome_timer.setInterval(250)
         self._welcome_timer.timeout.connect(self._welcome_tick)
+        self._last_active = clock()           # last input, or last moment something was playing
+        self._asking = False                  # "Still watching?" is up
+        self._ask_until = 0.0
+        self._ask_left = 0
+        self._ask_token = None                # what we paused, to play again on OK
+        self._ask_timer = QTimer(self)
+        self._ask_timer.setInterval(250)
+        self._ask_timer.timeout.connect(self._ask_tick)
+        import threading
+        self._profile_lock = threading.Lock()
+        self._profile_gen = 0
+        self._profile_prev = ""               # profile to restore on wake ("" = we didn't change it)
         shell.settings.valuesChanged.connect(self.settingsChanged)
 
     @staticmethod
@@ -1585,6 +1625,13 @@ class Power(QObject):
 
     welcoming = Property(bool, lambda s: s._welcome, notify=stateChanged)
     welcomeLeft = Property(int, lambda s: s._welcome_left, notify=stateChanged)
+    askingStillWatching = Property(bool, lambda s: s._asking, notify=stateChanged)
+    stillLeft = Property(int, lambda s: s._ask_left, notify=stateChanged)
+
+    @Property(int, notify=settingsChanged)
+    def stillHours(self):
+        v = self.shell.settings.get("power.still_hours")
+        return int(v) if isinstance(v, (int, float)) and v >= 0 else 3
 
     @Property(bool, notify=settingsChanged)
     def welcomeBack(self):
@@ -1607,7 +1654,7 @@ class Power(QObject):
     # --- state ---
     @Slot()
     def touch(self):
-        self._last_input = self._clock()
+        self._last_input = self._last_active = self._clock()
 
     @Slot()
     def sleep(self):
@@ -1618,6 +1665,8 @@ class Power(QObject):
             self.wake()
         elif self._welcome:
             self._retry()
+        elif self._asking:
+            self.enterScreenOff()               # Power on "Still watching?": no, go to sleep now
         elif self.sleepMode == "suspend":
             self.shell.power("suspend")
         else:
@@ -1627,9 +1676,12 @@ class Power(QObject):
     def enterScreenOff(self):
         if self._off:
             return
-        back_to_sleep = self._welcome           # Welcome back timed out: the shell is already on top
+        back_to_sleep = self._welcome or self._asking   # the shell is already on top
         self._welcome = False
         self._welcome_timer.stop()
+        self._asking = False
+        self._ask_timer.stop()
+        self._ask_token = None                  # what we paused stays paused; press Play when back
         self._off = True
         self._entered = self._clock()
         self.stateChanged.emit()
@@ -1638,6 +1690,7 @@ class Power(QObject):
             self.shell.providers.focus_shell(lambda r: setattr(self, "_raised", bool(r)))
         _run(["wlopm", "--off", "*"])           # real output blank where the compositor supports it
         self._tv("off", "on")                   # TV off now if we can; the remote's next Power means On
+        self._low_power(True)
 
     @Slot(result=bool)
     def wake(self):
@@ -1647,6 +1700,7 @@ class Power(QObject):
         if self._clock() - self._entered < GUARD_S:
             return True                         # bounce of the press that put us to sleep
         self._off = False
+        self._low_power(False)
         self._entered = self._clock()
         self._swallow = True
         self._swallow_timer.start()
@@ -1715,6 +1769,107 @@ class Power(QObject):
             self._welcome_left = left
             self.stateChanged.emit()
 
+    # --- Still watching? ---
+    def _media_playing(self) -> bool:
+        player = getattr(self.shell, "player", None)
+        pip = getattr(self.shell, "pip", None)
+        return bool((player is not None and player.playing) or (pip is not None and pip.playing))
+
+    @Slot()
+    def askStillWatching(self):
+        """Long playback, no button pressed: pause first (autoplay stops here), then ask."""
+        if self._off or self._welcome or self._asking:
+            return
+        player = getattr(self.shell, "player", None)
+        token = player.pause_all() if player is not None else {"own": False, "web": []}
+        pip = getattr(self.shell, "pip", None)
+        token["pip"] = bool(pip is not None and pip.playing and pip.set_paused(True))
+        self._ask_token = token
+        self._asking = True
+        self._entered = self._clock()
+        self._ask_until = self._clock() + STILL_ASK_S
+        self._ask_left = STILL_ASK_S
+        self._ask_timer.start()
+        self._raised = False                    # show the question over the YouTube app/browser
+        self.shell.providers.focus_shell(lambda r: setattr(self, "_raised", bool(r)))
+        self.stateChanged.emit()
+
+    @Slot()
+    def confirmWatching(self):
+        """OK on "Still watching?": play on where it was."""
+        if not self._asking or self._clock() - self._entered < GUARD_S:
+            return
+        self._asking = False
+        self._ask_timer.stop()
+        self._swallow = True                    # the same press can arrive twice (key event + Input action)
+        self._swallow_timer.start()
+        self._last_input = self._last_active = self._clock()
+        token, self._ask_token = self._ask_token, None
+        self.stateChanged.emit()
+        self._resume()                          # app back in front first, then play
+        player = getattr(self.shell, "player", None)
+        if player is not None:
+            player.resume_all(token)
+        pip = getattr(self.shell, "pip", None)
+        if token and token.get("pip") and pip is not None:
+            pip.set_paused(False)
+
+    @Slot()
+    def demoStillWatching(self):
+        """Dev/screenshot (--page stillwatching)."""
+        self._asking = True
+        self._ask_until = self._clock() + STILL_ASK_S
+        self._ask_left = STILL_ASK_S
+        self._ask_timer.start()
+        self.stateChanged.emit()
+
+    def _ask_tick(self):
+        if not self._asking:
+            self._ask_timer.stop()
+            return
+        left = max(0, int(self._ask_until - self._clock() + 0.999))
+        if left <= 0:
+            self.enterScreenOff()               # nobody there: sleep (TV Off if a backend can send it)
+            return
+        if left != self._ask_left:
+            self._ask_left = left
+            self.stateChanged.emit()
+
+    @Slot()
+    def cycleStillHours(self):
+        cur = self.stillHours
+        i = STILL_CHOICES.index(cur) if cur in STILL_CHOICES else STILL_CHOICES.index(3)
+        self.shell.settings.set("power.still_hours", STILL_CHOICES[(i + 1) % len(STILL_CHOICES)])
+
+    # --- power profile while the screen is off ---
+    def _low_power(self, on: bool):
+        """power-saver while asleep, the previous profile back on wake. Never under a game left open."""
+        if self.shell._mock:
+            return
+        import threading
+        self._profile_gen += 1
+        threading.Thread(target=self._profile_work, args=(on, self._profile_gen), daemon=True).start()
+
+    def _profile_work(self, on, gen):
+        with self._profile_lock:
+            if gen != self._profile_gen:        # a later sleep/wake already superseded this one
+                return
+            if on:
+                try:
+                    import importlib
+                    g = importlib.import_module("faction.games")
+                    entry = g.running()
+                except Exception:
+                    entry = None
+                if entry and entry.get("kind", "game") == "game":
+                    return
+                cur = _profile()
+                if cur and cur != "power-saver" and _profile("power-saver"):
+                    self._profile_prev = cur
+            elif self._profile_prev:
+                _profile(self._profile_prev)
+                self._profile_prev = ""
+
     def _tv(self, send, nxt):
         """Tell the TV power backends (docs/TV-POWER.md) what to send now and what Power means next."""
         argv = [TV_POWER]
@@ -1731,27 +1886,39 @@ class Power(QObject):
     @Slot()
     def checkIdle(self):
         mins = self.idleMinutes
-        if self._off or self._welcome or mins <= 0 or self.shell._greeter or self._busy:
-            return
-        if self._clock() - self._last_input < mins * 60:
+        if self._off or self._welcome or self._asking or self.shell._greeter or self._busy:
             return
         if self.shell.modes._current != "tv":
             return
         # Nothing registers a logind idle inhibitor under gamescope (mpv, Chromium and VacuumTube use
         # screensaver APIs nobody serves), so our own view of playback is the real guard.
-        player = getattr(self.shell, "player", None)
-        if player is not None and player.playing:
-            self._last_input = self._clock()
+        if self._media_playing():
+            self._last_active = self._clock()   # the nothing-playing countdown starts when it stops
+            hours = self.stillHours
+            if hours > 0 and self._clock() - self._last_input >= hours * 3600:
+                self.askStillWatching()
+            return
+        if mins <= 0 or self._clock() - self._last_active < mins * 60:
             return
         self._busy = True
 
         def done(result, err):
             self._busy = False
-            if self._off or self._clock() - self._last_input < mins * 60:
+            if self._off or self._asking or self._clock() - self._last_active < mins * 60:
                 return
             if not err and inhibited(result):
                 return
-            if getattr(self.shell, "player", None) is not None and self.shell.player.playing:
+            if self._media_playing():
+                return
+            self._busy = True
+            self.shell.providers.game_in_front(game_checked)
+
+        def game_checked(game):
+            self._busy = False
+            if game:                            # a game in a cutscene or a menu is not idle
+                self._last_active = self._clock()
+                return
+            if self._off or self._asking or self._clock() - self._last_active < mins * 60:
                 return
             self.enterScreenOff()
         if self.shell._mock and not self.shell.bus.has_system():
@@ -1884,13 +2051,22 @@ class InputWatcher(QObject):
                 elif t in self._click:
                     p.confirmWake()
                 return True
+            if p.askingStillWatching:           # "Still watching?": OK plays on, Power sleeps now
+                if t == self._keyPress and not ev.isAutoRepeat():
+                    if ev.key() in self._ok_keys:
+                        p.confirmWatching()
+                    elif ev.key() in self._power_keys:
+                        p.sleep()
+                elif t in self._click:
+                    p.confirmWatching()
+                return True
             if t == self._keyPress and ev.key() in self._power_keys:
                 if not ev.isAutoRepeat():
                     p.sleep()
                 return True
             if p.swallowing:
                 return True
-        elif t in self._release and (p.screenOff or p.swallowing or p.welcoming):
+        elif t in self._release and (p.screenOff or p.swallowing or p.welcoming or p.askingStillWatching):
             return True
         return False
 
@@ -2216,6 +2392,12 @@ class Shell(QObject):
                     self.power_.sleep()
                 elif member == "Action" and args[0] == "select":
                     self.power_.confirmWake()
+                return
+            if self.power_.askingStillWatching:  # OK plays on, Power sleeps now, the rest waits
+                if member == "Action" and args[0] == "power":
+                    self.power_.sleep()
+                elif member == "Action" and args[0] in ("select", "play_pause"):
+                    self.power_.confirmWatching()
                 return
             if self.power_.swallowing:          # second copy of a wake/OK press
                 return

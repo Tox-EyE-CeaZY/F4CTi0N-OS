@@ -46,3 +46,21 @@ characteristic, when Power is in IR mode and sends no Bluetooth key) must turn t
 action `power`, so the shell sees them like any other Power press.
 
 Debug: `journalctl -t faction-tv-power -b`, `cat $XDG_RUNTIME_DIR/faction/tv-power`.
+
+## Nobody watching
+
+- **Nothing playing** for `power.idle_minutes` (default 30) → screen off, exactly like Power. The countdown
+  starts when playback stops, not at the last button press. Never while a game is on screen.
+- **Playing with no button pressed** for `power.still_hours` (default 3; 1/2/3/4/6 or Never) → everything
+  playing is **paused first** (our own player, every MPRIS player such as the browser and the YouTube app,
+  and the picture-in-picture video), so autoplay can't keep filling YouTube history. Then the shell comes
+  in front and asks **Still watching?**
+  - **OK** or **Play** → the app comes back in front and exactly what was paused plays again.
+  - **Power** → sleep now.
+  - **No answer in 60 s** → sleep (screen off and `tv-power --send off --next on`, as in the table above).
+    The video stays paused; after waking, press Play.
+- While the screen is off the power profile is set to `power-saver` (power-profiles-daemon or tuned-ppd,
+  through `busctl`) and the previous profile comes back on wake. Skipped while a game is open.
+
+Without a `--send` backend the TV can't be turned off by the laptop alone (the onn remote only sends IR
+when a button is pressed); it shows black until it turns itself off or someone presses Power.

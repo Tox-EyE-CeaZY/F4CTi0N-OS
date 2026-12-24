@@ -370,8 +370,12 @@ FocusScope {
                          onClicked: Power.cycleMode() }
             SettingRow { label: "Turn off screen after"; icon: "tv"; chevron: true
                          value: Power.idleMinutes === 0 ? "Never" : (Power.idleMinutes >= 60 ? (Power.idleMinutes / 60) + (Power.idleMinutes === 60 ? " hour" : " hours") : Power.idleMinutes + " minutes")
-                         detail: "After no input. Never while a video plays or a game is running."
+                         detail: "After nothing has played for this long. Never while a game is on screen."
                          onClicked: Power.cycleIdle() }
+            SettingRow { label: "Ask \"Still watching?\" after"; icon: "play"; chevron: true
+                         value: Power.stillHours === 0 ? "Never" : Power.stillHours + (Power.stillHours === 1 ? " hour" : " hours")
+                         detail: "Of playing with no button pressed. Pauses first, then sleeps if nobody answers in a minute."
+                         onClicked: Power.cycleStillHours() }
             SettingRow { label: "Welcome back after waking"; icon: "tv"; toggle: true
                          checked: Power.welcomeBack
                          detail: "Waits for OK before carrying on. Power resends On if the TV missed it."

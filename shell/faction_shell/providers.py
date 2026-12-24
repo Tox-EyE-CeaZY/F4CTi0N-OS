@@ -305,6 +305,17 @@ class Providers(QObject):
                 g.quit_game(key)
         self.run(work, lambda _r: None, pool=_launch_pool)
 
+    def game_in_front(self, cb):
+        """cb(True) while a game (not an app such as YouTube or the browser) is on screen."""
+        def work():
+            g = _module("faction.games")
+            if g is None or not hasattr(g, "running"):
+                return False
+            e = g.running()
+            front = g.in_front() if hasattr(g, "in_front") else True
+            return bool(e and e.get("kind", "game") == "game" and front)
+        self.run(work, lambda r: cb(bool(r)))
+
     def resume_game(self):
         def work():
             g = _module("faction.games")

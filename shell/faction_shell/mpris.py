@@ -87,6 +87,7 @@ class MprisWatcher(QObject):
         self._bus = None
         self._current = ""
         self._last: dict | None = None
+        self._states: list[dict] = []
         self._stop = False
         self._got.connect(self._on_state)
 
@@ -175,6 +176,7 @@ class MprisWatcher(QObject):
         return out
 
     def _on_state(self, states):
+        self._states = states
         s = pick(states, self._current)
         self._current = s["name"] if s else ""
         if s != self._last:
@@ -184,7 +186,13 @@ class MprisWatcher(QObject):
     # ---- controls (from the Qt thread) ----
     def control(self, method: str, *args):
         """Play / Pause / PlayPause / Next / Previous / Stop, or Seek(relative microseconds)."""
-        name = self._current
+        self.control_player(self._current, method, *args)
+
+    def playing_names(self) -> list[str]:
+        """Every player that is playing right now (not just the one shown)."""
+        return [s["name"] for s in self._states if s["status"] == "Playing"]
+
+    def control_player(self, name: str, method: str, *args):
         if not (name and self._loop and self._bus):
             return
         sig = {"Seek": "x"}.get(method, "")

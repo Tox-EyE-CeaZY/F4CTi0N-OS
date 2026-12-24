@@ -41,6 +41,8 @@ VIDEO_JS = """(() => {
 })()"""
 TOGGLE_JS = """(() => { const v = [...document.querySelectorAll('video')].find(v => v.currentTime > 0);
   if (!v) return null; if (v.paused) v.play(); else v.pause(); return !v.paused; })()"""
+PLAY_JS = """(() => { const v = [...document.querySelectorAll('video')].find(v => v.currentTime > 0);
+  if (v && v.paused) v.play(); return true; })()"""
 PAUSE_JS = """(() => { for (const v of document.querySelectorAll('video')) v.pause(); return true; })()"""
 
 
@@ -245,6 +247,15 @@ class Pip(QObject):
         if self._active and self._session:
             self._eval(PAUSE_JS, lambda _r, _e: None)
         self.stop()
+
+    def set_paused(self, paused: bool) -> bool:
+        """Pause/play the picture-in-picture video without hiding it. True if there was one."""
+        if not (self._active and self._session):
+            return False
+        self._eval(PAUSE_JS if paused else PLAY_JS, lambda _r, _e: None)
+        self._playing = not paused
+        self.changed.emit()
+        return True
 
     @Slot()
     def expand(self):
