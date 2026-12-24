@@ -15,7 +15,6 @@ jobs:
         run: bash -n image/files/usr/bin/* image/files/usr/libexec/faction/* image/scripts/*.sh
       - name: App updater syntax
         run: python -m py_compile image/files/usr/libexec/faction-app/faction-app image/scripts/app_bundle.py
-<<<<<<< HEAD
 
   ships-as:
     # Maven's update rule: anything that isn't a main system change ships as an app update.
@@ -33,5 +32,3 @@ jobs:
           else
             echo "::warning title=Ships as full OS update::Base files changed ($(jq -r '.base_changes | length' /tmp/ships.json)); TVs need a new OS image and a restart. See the job summary."
           fi
-=======
->>>>>>> origin/main
