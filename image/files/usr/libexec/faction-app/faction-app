@@ -7,13 +7,18 @@ code: the Python package, the shell, the SDK and launcher scripts. It is merged 
 systemd-sysext, so after an update only Faction restarts: no reboot, Bluetooth untouched.
 
 This file belongs to the OS image and is never inside a bundle (bundles may only carry the
-paths in ALLOWED), so a broken bundle can't break its own safety net. Standard library only.
+paths in ALLOWED), so a broken bundle can't break its own safety net. Standard library plus
+python3-cryptography (in the image) for the signature.
 
 Safety rules:
 - A bundle is only used on the image it was built for (same base fingerprint) and only while
   it is newer than that image (seq); a newer image is never shadowed by an older bundle.
-- Downloads are size-capped and checked against the manifest's SHA-256; the archive may only
-  hold plain files under ALLOWED; Python must compile before a bundle is installed.
+- The manifest must carry a valid Ed25519 signature from the key whose public half is in this
+  image (/usr/lib/faction-app/signing.pub; the private half only exists as a GitHub Actions
+  secret). The manifest pins the bundle's size and SHA-256, so the bundle is authenticated too.
+  No key or no valid signature: nothing is installed.
+- Downloads are size-capped; the archive may only hold plain files under ALLOWED; Python must
+  compile before a bundle is installed.
 - A new bundle is "trying" until Faction has run stable on it. If the shell or a restarted
   service doesn't come up, it is marked bad and the last good version (or the image's own
   code) comes back by itself. If the machine restarts before the check passed, the boot
@@ -57,6 +62,7 @@ STATE_FILE = STATE / "state.json"
 LOCK = STATE / "lock"
 LINK = ROOT / "run/extensions" / NAME
 IMAGE_JSON = ROOT / "usr/lib/faction-app/image.json"
+SIGNING_PUB = ROOT / "usr/lib/faction-app/signing.pub"
 LAST = ROOT / "run/faction-app/last.json"
 ACTIVE = ROOT / "run/faction-app/active"              # seq mounted at LINK            # result of the last check, for Settings
 
@@ -413,10 +419,30 @@ def shell_call(user: str, method: str) -> str | None:
         return r.stdout.strip()
 
 
+def media_playing(user: str) -> bool:
+    """Any MPRIS player of the user reporting Playing (music in the background, PiP, a cast)."""
+    r = run(["busctl", f"--machine={user}@.host", "--user", "--json=short", "list"], timeout=10)
+    try:
+        names = [n["name"] for n in json.loads(r.stdout or "[]")]
+    except (ValueError, KeyError, TypeError):
+        return True              # can't tell: treat as busy
+    for n in names:
+        if n.startswith("org.mpris.MediaPlayer2."):
+            s = run(["busctl", f"--machine={user}@.host", "--user", "get-property", n,
+                     "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"],
+                    timeout=5)
+            if '"Playing"' in s.stdout:
+                return True
+    return False
+
+
 def shell_can_reload(user: str | None) -> bool:
+    """Never interrupt anyone: no app open, no picture-in-picture, nothing playing."""
     if not user:
         return True              # no shell on screen (Desktop mode): nothing to interrupt
-    return shell_call(user, "CanReload") == "[true]"
+    if shell_call(user, "CanReload") != "[true]":
+        return False
+    return user == "faction-greeter" or not media_playing(user)
 
 
 def reload_shell(user: str | None, old: list[int]) -> None:
@@ -683,6 +709,29 @@ def manifest_url(img: dict) -> str | None:
     return f"https://github.com/{src}/releases/download/faction-app/manifest.json"
 
 
+def verify_signature(data: bytes, sig_b64: bytes) -> str:
+    """'' if sig is a valid Ed25519 signature of data by the image's key, else why not."""
+    import base64
+    import binascii
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    except ImportError:
+        return "python3-cryptography is missing"
+    try:
+        key = load_pem_public_key(SIGNING_PUB.read_bytes())
+    except (OSError, ValueError) as e:
+        return f"no signing key in this OS image ({e})"
+    if not isinstance(key, Ed25519PublicKey):
+        return "signing key isn't Ed25519"
+    try:
+        key.verify(base64.b64decode(sig_b64.strip(), validate=True), data)
+    except (InvalidSignature, binascii.Error, ValueError):
+        return "signature doesn't match"
+    return ""
+
+
 def valid_manifest(m) -> str:
     if not isinstance(m, dict) or m.get("format") != 1:
         return "unknown manifest format"
@@ -749,9 +798,16 @@ def check(apply: str) -> dict:
         if not url or img.get("fingerprint") in (None, "", "dev"):
             return {"result": "unsupported", "message": "this OS build can't take app updates"}
         try:
-            m = json.loads(fetch(url, limit=1 << 20))
+            raw = fetch(url, limit=1 << 20)
+            sig = fetch(url + ".sig", limit=4096)
         except Exception as e:
             return {"result": "error", "message": f"couldn't reach the update server: {e}"}
+        if why := verify_signature(raw, sig):
+            return {"result": "error", "message": f"app update not trusted: {why}"}
+        try:
+            m = json.loads(raw)
+        except ValueError:
+            return {"result": "error", "message": "bad app manifest"}
         if why := valid_manifest(m):
             return {"result": "error", "message": f"bad app manifest: {why}"}
         seq = m["seq"]

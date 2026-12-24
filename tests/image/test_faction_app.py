@@ -56,14 +56,40 @@ def fa(tmp_path, monkeypatch):
 
 
 def image(fa, seq, fp):
+    install_pub(fa)
     fa.IMAGE_JSON.parent.mkdir(parents=True, exist_ok=True)
     fa.IMAGE_JSON.write_text(json.dumps({"seq": seq, "fingerprint": fp, "source": "owner/repo"}))
 
 
-def serve(fa, monkeypatch, out: Path, manifest: dict):
+KEY = None
+
+
+def signing_key():
+    global KEY
+    if KEY is None:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        KEY = Ed25519PrivateKey.generate()
+    return KEY
+
+
+def install_pub(fa, key=None):
+    from cryptography.hazmat.primitives import serialization as s
+    pub = (key or signing_key()).public_key().public_bytes(
+        s.Encoding.PEM, s.PublicFormat.SubjectPublicKeyInfo)
+    fa.SIGNING_PUB.parent.mkdir(parents=True, exist_ok=True)
+    fa.SIGNING_PUB.write_bytes(pub)
+
+
+def serve(fa, monkeypatch, out: Path, manifest: dict, key=None, sig: bytes | None = None):
+    import base64
+    raw = json.dumps(manifest).encode()
+    signature = sig if sig is not None else base64.b64encode((key or signing_key()).sign(raw))
+
     def fetch(url, dest=None, limit=0):
         if url.endswith("manifest.json"):
-            return json.dumps(manifest).encode()
+            return raw
+        if url.endswith("manifest.json.sig"):
+            return signature
         data = (out / url.rsplit("/", 1)[1]).read_bytes()
         dest.write_bytes(data)
         return hashlib.sha256(data).hexdigest().encode()
@@ -289,3 +315,51 @@ def test_bt_units_restart_only_for_their_own_code(fa):
 def test_guard_runs_standalone():
     r = subprocess.run([sys.executable, "-I", str(GUARD), "help"], capture_output=True, text=True)
     assert r.returncode == 2 and "faction-app" in r.stdout
+
+
+@pytest.mark.parametrize("case", ["wrong key", "garbage", "tampered", "no key in image"])
+def test_unsigned_or_forged_updates_are_refused(fa, built, monkeypatch, case):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    _, m, out = built
+    image(fa, m["seq"] - 1, m["fingerprint"])
+    if case == "wrong key":
+        serve(fa, monkeypatch, out, m, key=Ed25519PrivateKey.generate())
+    elif case == "garbage":
+        serve(fa, monkeypatch, out, m, sig=b"not base64!!")
+    elif case == "tampered":
+        import base64
+        good = base64.b64encode(signing_key().sign(json.dumps(m).encode()))
+        serve(fa, monkeypatch, out, dict(m, url="https://evil.example/x.tar.gz"), sig=good)
+    else:
+        serve(fa, monkeypatch, out, m)
+        fa.SIGNING_PUB.unlink()
+    res = fa.check("never")
+    assert res["result"] == "error" and "not trusted" in res["message"]
+    assert not fa.BUNDLES.exists() or not any(fa.BUNDLES.iterdir())
+
+
+def test_cli_signs_what_the_device_accepts(fa, built, tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives import serialization as s
+    ab, m, out = built
+    pem = signing_key().private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())
+    sig = ab.sign(out / "manifest.json", pem)
+    install_pub(fa)
+    assert fa.verify_signature((out / "manifest.json").read_bytes(), sig.read_bytes()) == ""
+
+
+def test_image_ships_the_signing_key():
+    pub = REPO / "image/files/usr/lib/faction-app/signing.pub"
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    assert isinstance(load_pem_public_key(pub.read_bytes()), Ed25519PublicKey)
+    assert "PRIVATE" not in pub.read_text()
+
+
+def test_playing_media_blocks_restart(fa, monkeypatch):
+    monkeypatch.setattr(fa, "shell_call", lambda u, m: "[true]")
+    monkeypatch.setattr(fa, "media_playing", lambda u: True)
+    assert not fa.shell_can_reload("tv")
+    monkeypatch.setattr(fa, "media_playing", lambda u: False)
+    assert fa.shell_can_reload("tv")
+    monkeypatch.setattr(fa, "shell_call", lambda u, m: "[false]")
+    assert not fa.shell_can_reload("tv")

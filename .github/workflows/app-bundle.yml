@@ -41,11 +41,30 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions: { contents: write }
-    env: { GH_TOKEN: "${{ github.token }}", TAG: faction-app, REPO: "${{ github.repository }}" }
+    env:
+      GH_TOKEN: "${{ github.token }}"
+      TAG: faction-app
+      REPO: "${{ github.repository }}"
+      # Ed25519 private key (PEM). Its public half is image/files/usr/lib/faction-app/signing.pub;
+      # devices refuse anything it didn't sign.
+      FACTION_APP_SIGNING_KEY: "${{ secrets.FACTION_APP_SIGNING_KEY }}"
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: image/scripts }
       - uses: actions/download-artifact@v4
         with: { name: faction-app, path: dist }
+      - name: Sign
+        id: sign
+        run: |
+          if [ -z "$FACTION_APP_SIGNING_KEY" ]; then
+            echo "::warning::FACTION_APP_SIGNING_KEY secret is not set; not publishing (devices only take signed updates)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          pip install -q cryptography
+          python3 image/scripts/app_bundle.py sign dist/manifest.json
+          echo "ok=true" >> "$GITHUB_OUTPUT"
       - name: Publish
+        if: steps.sign.outputs.ok == 'true'
         run: |
           seq=$(jq -r .seq dist/manifest.json)
           gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || \
@@ -56,7 +75,7 @@ jobs:
           if [ "${cur:-0}" -gt "$seq" ]; then echo "published $cur is newer than $seq; skipping"; exit 0; fi
           # Bundle first, manifest last: a device never sees a manifest without its file.
           gh release upload "$TAG" dist/faction-app-*.tar.gz --clobber -R "$REPO"
-          gh release upload "$TAG" dist/manifest.json --clobber -R "$REPO"
+          gh release upload "$TAG" dist/manifest.json.sig dist/manifest.json --clobber -R "$REPO"
           # Keep the newest 5 bundles.
           gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' \
             | grep -E '^faction-app-[0-9]+\.tar\.gz$' | sort -t- -k3 -n | head -n -5 \

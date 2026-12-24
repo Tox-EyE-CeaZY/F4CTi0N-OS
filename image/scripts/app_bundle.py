@@ -15,6 +15,12 @@ wasn't built for. A change to any base file therefore needs a new OS image.
   app_bundle.py info                      -> JSON {seq, commit, fingerprint}
   app_bundle.py build --out DIR --source OWNER/REPO
                                           -> DIR/faction-app-<seq>.tar.gz + DIR/manifest.json
+  app_bundle.py sign DIR/manifest.json    -> DIR/manifest.json.sig (Ed25519 key in env
+                                             FACTION_APP_SIGNING_KEY, PEM)
+
+Devices only take a manifest signed by the key whose public half is in the image
+(image/files/usr/lib/faction-app/signing.pub). The manifest holds the bundle's SHA-256, so the
+signature covers the bundle too.
 
 seq = number of commits on the branch (squash merges keep it increasing). Both the image and
 the bundle record it, so a device never lets an older bundle shadow a newer image.
@@ -160,6 +166,15 @@ def build(out: Path, source: str) -> dict:
     return manifest
 
 
+def sign(manifest: Path, key_pem: bytes) -> Path:
+    import base64
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    key = load_pem_private_key(key_pem, password=None)
+    sig = manifest.with_name(manifest.name + ".sig")
+    sig.write_text(base64.b64encode(key.sign(manifest.read_bytes())).decode() + "\n")
+    return sig
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -167,7 +182,15 @@ def main(argv: list[str]) -> int:
     b = sub.add_parser("build")
     b.add_argument("--out", required=True, type=Path)
     b.add_argument("--source", required=True, help="OWNER/REPO the release lives in")
+    sg = sub.add_parser("sign")
+    sg.add_argument("manifest", type=Path)
     a = ap.parse_args(argv)
+    if a.cmd == "sign":
+        key = os.environ.get("FACTION_APP_SIGNING_KEY", "").encode()
+        if not key.strip():
+            raise SystemExit("FACTION_APP_SIGNING_KEY is not set: refusing to publish unsigned")
+        print(sign(a.manifest, key))
+        return 0
     res = info() if a.cmd == "info" else build(a.out, a.source)
     print(json.dumps(res, indent=1))
     return 0

@@ -10,6 +10,11 @@ the rolling `faction-app` GitHub release (`.github/workflows/app-bundle.yml`, bu
 restarts Faction's services and the shell only; Bluetooth services restart only when their own
 code changed.
 
+- Trust: the manifest is signed (Ed25519) in CI with the `FACTION_APP_SIGNING_KEY` Actions secret;
+  devices check it against `/usr/lib/faction-app/signing.pub` from the image and refuse anything
+  else. The manifest pins the bundle's size and SHA-256. Without the secret, CI publishes nothing.
+- Never interrupts: applies only with no app open, no picture-in-picture and nothing playing
+  (MPRIS); otherwise it waits (timer: up to 10 min) and then applies at the next restart.
 - Fits check: a bundle runs only on an image with the same base fingerprint (everything the image
   build adds that isn't app code: units, udev, D-Bus/polkit policy, `/etc`, image scripts) and a
   lower commit count. Change a base file and the change waits for the next OS image.
