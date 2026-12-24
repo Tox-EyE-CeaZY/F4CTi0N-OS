@@ -1,0 +1,44 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Watch Demo Show on Streamy</title>
+<meta property="og:site_name" content="Streamy">
+<meta property="og:description" content="A demo show for the TV skin tests.">
+<style>
+body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
+.tile { display: inline-block; width: 240px; height: 135px; margin: 4px; }
+.tile img { width: 100%; height: 100%; }
+.poster { width: 120px; height: 180px; }
+</style></head>
+<body>
+<header><nav><a href="#home">Streamy</a> <a href="#home" aria-current="page">Home</a> <a href="#shows">Shows</a> <a href="#movies">Movies</a></nav></header>
+<section class="hero"><h1>Demo Show</h1><p>Hero text</p><button id="watch" onclick="window.clicked='watch'">Watch now</button><button onclick="window.clicked='list'">My List</button></section>
+<section aria-label="Continue Watching" id="row1"></section>
+<section id="row2"><h2>Episodes</h2><div><button role="option" aria-selected="true" onclick="window.clicked='s1'">Season 1</button><button role="option" onclick="window.clicked='s2'">Season 2</button></div><div class="list"></div></section>
+<section id="row3"><h2>You May Also Like</h2><div class="list"></div></section>
+<div id="lazy" style="height:1500px"></div>
+<footer><h2>Site Navigation</h2><a href="#x"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="200" height="100">x</a></footer>
+<script>
+
+// data: images are skipped by the reader, so serve real-looking URLs from this server instead
+const img = (n) => 'tile.svg?n=' + n;
+function fill(sel, prefix, n, poster) {
+  const box = document.querySelector(sel);
+  for (let i = 1; i <= n; i++) {
+    const a = document.createElement('a');
+    a.href = '#' + prefix + i; a.className = 'tile' + (poster ? ' poster' : ''); a.id = prefix + i;
+    a.onclick = (e) => { e.preventDefault(); window.clicked = prefix + i; };
+    a.innerHTML = `<img src="${img(i)}" alt=""><div>${prefix.toUpperCase()} ${i}</div><div>About ${prefix} ${i}</div>`;
+    box.appendChild(a);
+  }
+}
+fill('#row1', 'cw', 5);
+fill('#row2 .list', 'ep', 8);
+fill('#row3 .list', 'rel', 6, true);
+// a row that only appears once the page is scrolled (lazy loading)
+addEventListener('scroll', () => {
+  if (document.getElementById('row4') || scrollY < 200) return;
+  const s = document.createElement('section'); s.id = 'row4';
+  s.innerHTML = '<h2>Trending</h2><div class="list"></div>';
+  document.getElementById('lazy').before(s); fill('#row4 .list', 'tr', 4);
+});
+</script>
+</body></html>
