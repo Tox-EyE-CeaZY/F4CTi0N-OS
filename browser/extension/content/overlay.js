@@ -82,10 +82,17 @@
   // styling. While it's on: OK = play/pause, left/right = seek 10 s, up/down wake the player's own
   // controls, Back leaves the video (the page's Back, e.g. to the show page).
   let tvVideo = null;        // { video, box, mode: "fullscreen" | "fit" }
-  // The page the person started a video on. Streaming players play an ad first and then swap in
-  // another <video> for the show, often long after the last key press, so on that page any large,
-  // unmuted video that starts is the same viewing session. Back (or leaving the page) ends it.
-  let tvSession = null;
+  // A viewing session: once the person has started a video, the next one that starts on the site
+  // within a short while is part of it, with no key press needed. Players play an ad first and
+  // then swap in another <video> for the show, and autoplay the next episode (a new URL, sometimes
+  // a whole new page), long after the last key press. Kept in the site's sessionStorage so it
+  // survives a page load; Back ends it, and it lapses SESSION_GAP_MS after the last video stopped.
+  const SESSION_KEY = "faction-tv-session", SESSION_GAP_MS = 30000;
+  function sessionAlive() {
+    try { return Date.now() - Number(sessionStorage.getItem(SESSION_KEY) || 0) < SESSION_GAP_MS; } catch (_) { return false; }
+  }
+  function touchSession() { try { sessionStorage.setItem(SESSION_KEY, String(Date.now())); } catch (_) {} }
+  function endSession() { try { sessionStorage.removeItem(SESSION_KEY); } catch (_) {} }
   let lastInputAt = 0;
   const TV_INPUT_WINDOW_MS = 20000;
   addEventListener("keydown", (e) => { if (e.isTrusted) lastInputAt = Date.now(); }, true);
@@ -106,7 +113,7 @@
     if (!(v instanceof HTMLVideoElement) || tvVideo?.video === v || declined.has(v) || passthrough()) return false;
     if (v.muted || v.volume === 0) return false;              // autoplay previews and hero trailers
     const skinInput = (window.__factionTvApp && window.__factionTvApp.lastInput) || 0;  // keys content/tvapp.js took
-    const inSession = tvSession === location.href;
+    const inSession = sessionAlive();
     if (!inSession && Date.now() - Math.max(lastInputAt, skinInput) > TV_INPUT_WINDOW_MS) return false;
     const r = v.getBoundingClientRect();
     return r.width >= innerWidth * 0.4 && r.height >= innerHeight * 0.3;
@@ -178,9 +185,9 @@
   function enterTV(v) {
     const box = playerBox(v);
     tvVideo = { video: v, box, mode: "fit" };
-    tvSession = location.href;
-    showRing();   // its tick sees tvVideo and hides the ring
+    touchSession();
     fitBox(box);   // pinned over the window right away; also makes the video fill the box in full screen
+    showRing();   // its tick sees tvVideo and hides the ring
     tellParent(true);
     wantFullscreen();
     requestAnimationFrame(() => requestAnimationFrame(checkPinned));
@@ -215,11 +222,11 @@
     wantFullscreen();
     requestAnimationFrame(() => requestAnimationFrame(checkPinned));
   }
-  function leaveTV(endSession = true) {
+  function leaveTV(end = true) {
     if (!tvVideo) return;
     const { box, mode } = tvVideo;
     tvVideo = null;
-    if (endSession) tvSession = null;
+    if (end) endSession(); else touchSession();
     unfitBox(box);
     tellParent(false);
     if (mode === "fullscreen" && document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -269,14 +276,25 @@
     tvVideo ? swapTV(e.target) : enterTV(e.target);
   }, true);
   document.addEventListener("fullscreenchange", () => {
-    if (!document.fullscreenElement && tvVideo?.mode === "fullscreen") leaveTV();  // Esc / the player's own button
+    if (document.fullscreenElement || tvVideo?.mode !== "fullscreen") return;
+    // The site tore the player down (next episode): unpin but keep the session, so the next video
+    // fills the screen again. Otherwise Esc or the player's own button: the person left it.
+    const gone = !tvVideo.video.isConnected || !tvVideo.box.isConnected;
+    leaveTV(!gone);
   });
   addEventListener("popstate", () => leaveTV());
+  function adoptPlaying() {
+    for (const v of document.querySelectorAll("video")) {
+      if (!v.paused && !v.ended && wantsTV(v)) { enterTV(v); return; }
+    }
+  }
+  setTimeout(adoptPlaying, 0);   // after the rest of the overlay is set up
   // The video was removed (the ad's player torn down before the show's starts): unpin but keep the
   // session, so the next video on this page goes straight back to full screen. A different page
   // (the site's own navigation) ends the session.
   setInterval(() => {
-    if (tvSession && tvSession !== location.href) { tvVideo ? leaveTV() : (tvSession = null); return; }
+    if (tvVideo) touchSession();
+    else if (sessionAlive()) adoptPlaying();   // e.g. the next episode on a new page started before we loaded
     if (tvVideo && !tvVideo.video.isConnected) { leaveTV(false); return; }
     if (tvVideo) checkPinned();   // the site re-laid out the page under the pinned player
   }, 1000);
