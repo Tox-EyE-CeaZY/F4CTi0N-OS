@@ -1,6 +1,34 @@
 {
   "version": 1,
   "name": "Official add-ons",
-  "generated": "2026-12-24T13:55:02Z",
-  "addons": []
+  "generated": "2026-12-24T19:26:10Z",
+  "addons": [
+    {
+      "asset": "*.faction",
+      "repo": "Tox-EyE-CeaZY/F4CTi0N-OS",
+      "category": "tools",
+      "summary": "10-band equalizer for all sound on the TV, with presets and volume leveling",
+      "tag_prefix": "equalizer-v",
+      "author": "F4CTi0N",
+      "icon": "https://raw.githubusercontent.com/Tox-EyE-CeaZY/F4CTi0N-OS/main/addons/src/equalizer/icon.png",
+      "name": "Equalizer",
+      "banner": "https://raw.githubusercontent.com/Tox-EyE-CeaZY/F4CTi0N-OS/main/addons/src/equalizer/banner.png",
+      "id": "org.faction.equalizer",
+      "version": "1.0.0",
+      "kinds": [
+        "app"
+      ],
+      "type": "native",
+      "customizations": [],
+      "risk": "medium",
+      "warnings": [
+        "Runs its own program on this device, outside a sandbox."
+      ],
+      "description": "10-band equalizer for everything the TV plays, with presets (bass, treble, clear dialog) and the volume leveling switch.",
+      "input": [
+        "dpad",
+        "pointer"
+      ]
+    }
+  ]
 }
