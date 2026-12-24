@@ -74,6 +74,26 @@ def android_initialized(cfg: Path = WAYDROID_CFG) -> bool:
         return False
 
 
+WAYDROID_FLAVOR = Path("/var/lib/waydroid/faction-flavor")
+ANDROID_NAMES = {"tv": "Android TV", "tablet": "Tablet Android"}
+# Shown before the third-party Android TV image is ever downloaded (docs/ANDROID.md).
+ANDROID_TV_NOTICE = ("Android TV is built by an independent developer, not by F4CTi0N or Google, "
+                     "and its files can't be verified. If you sign in to Google, use a spare account. "
+                     "Streaming apps play at up to about 720p, and some, like Netflix, may not work.")
+
+
+def android_flavor(cfg: Path = WAYDROID_CFG, mark: Path = WAYDROID_FLAVOR) -> str:
+    """Installed Android flavor: "tv", "tablet", or "" before setup. Before flavors existed the
+    stock (tablet) image was the only one, so an install with no mark is "tablet"."""
+    if not android_initialized(cfg):
+        return ""
+    try:
+        name = mark.read_text().strip()
+    except OSError:
+        return "tablet"
+    return name if name in ANDROID_NAMES else "tablet"
+
+
 def android_failure(stderr: str) -> str:
     """One line for the toast from `systemctl start faction-waydroid.service`."""
     e = (stderr or "").lower()
@@ -2801,19 +2821,57 @@ class Shell(QObject):
     def _android_ready(self, item, cmds) -> bool:
         """Android needs root setup first (images, container: faction-waydroid.service). Run it here,
         not inside the launcher, so the first ~1 GB download and any failure show on screen instead
-        of the tile silently doing nothing. True = ready, launch now; False = handled (async)."""
+        of the tile silently doing nothing. True = ready, launch now; False = handled (async).
+        First use asks Android TV or tablet Android (with the third-party notice); an install made
+        before Android TV existed is offered the switch once."""
         if self._mock or not shutil.which("waydroid") or self.providers.tracked("builtin:waydroid"):
             return True     # not installed falls through to "isn't installed"; open = bring forward
         if self._android_setup is not None:
             self.toast.emit("Setting up Android", "Still downloading, it opens when it's ready", "info")
             return False
-        if android_initialized():
-            return True     # waydroid-launch starts the (already set up) container itself
-        self.toast.emit("Setting up Android",
-                        "Downloading Android (about 1 GB). It opens when it's ready.", "info")
+        flavor = android_flavor()
+        if not flavor:
+            self._ask_android("Set up Android TV?",
+                              ANDROID_TV_NOTICE + " Download: about 1 GB.",
+                              {"Set up Android TV": "tv", "Use tablet Android": "tablet", "Cancel": ""},
+                              item, cmds)
+            return False
+        if flavor == "tablet" and not self.settings.get("android.tv_offered"):
+            self._ask_android("Switch to Android TV?",
+                              ANDROID_TV_NOTICE + " Your tablet Android apps are kept and come back if you switch back.",
+                              {"Switch to Android TV": "tv", "Keep tablet Android": "tablet"},
+                              item, cmds, remember=True)
+            return False
+        return True     # waydroid-launch starts the (already set up) container itself
+
+    def _ask_android(self, title, body, options, item=None, cmds=None, remember=False):
+        def answered(raw):
+            try:
+                choice = json.loads(raw).get("choice", "")
+            except (ValueError, AttributeError):
+                choice = ""
+            flavor = options.get(choice, "")
+            if not flavor:
+                return                      # Cancel / Back: ask again next time
+            if remember:
+                self.settings.set("android.tv_offered", True)
+            if flavor == android_flavor():
+                if item is not None:
+                    self._launch_builtin("waydroid", item, cmds)
+                return
+            self._android_setup_start(flavor, item, cmds)
+        self.prompts.ask(json.dumps({"title": title, "body": body, "options": list(options)}), answered)
+
+    def _android_setup_start(self, flavor, item=None, cmds=None):
+        """Start the root unit that downloads the flavor's images, then open Android (if a tile
+        was pressed). flavor "" = plain setup (faction-waydroid.service)."""
+        unit = f"faction-waydroid-flavor@{flavor}.service" if flavor else "faction-waydroid.service"
+        name = ANDROID_NAMES.get(flavor, "Android")
+        self.toast.emit(f"Setting up {name}", "Downloading Android (about 1 GB). "
+                        + ("It opens when it's ready." if item is not None else "It's ready when this finishes."), "info")
         proc = QProcess(self)
         proc.setProgram(shutil.which("systemctl") or "systemctl")
-        proc.setArguments(["start", "faction-waydroid.service"])
+        proc.setArguments(["start", unit])
 
         def done(code, _status=None):
             if self._android_setup is not proc:     # errorOccurred and finished can both fire
@@ -2821,16 +2879,49 @@ class Shell(QObject):
             self._android_setup = None
             err = bytes(proc.readAllStandardError()).decode(errors="replace")
             proc.deleteLater()
+            self.androidChanged.emit()
             if code == 0:
-                self._launch_builtin("waydroid", item, cmds)
+                if item is not None:
+                    self._launch_builtin("waydroid", item, cmds)
+                else:
+                    self.toast.emit(f"{name} is ready", "Open Android Apps to use it", "info")
             else:
-                log.warning("faction-waydroid.service failed (%s): %s", code, err.strip())
+                log.warning("%s failed (%s): %s", unit, code, err.strip())
                 self.toast.emit("Android didn't start", android_failure(err), "warning")
         proc.finished.connect(done)
         proc.errorOccurred.connect(lambda _e: proc.state() == QProcess.NotRunning and done(-1))
         self._android_setup = proc
+        self.androidChanged.emit()
         proc.start()
-        return False
+
+    androidChanged = Signal()
+    androidFlavor = Property(str, lambda s: "" if s._mock else android_flavor(), notify=androidChanged)
+    androidBusy = Property(bool, lambda s: s._android_setup is not None, notify=androidChanged)
+
+    @Slot()
+    def switchAndroid(self):
+        """Settings > System > Android: switch between Android TV and tablet Android."""
+        if self._mock or not shutil.which("waydroid"):
+            self.toast.emit("Not available", "Android isn't installed", "warning")
+            return
+        if self._android_setup is not None:
+            self.toast.emit("Setting up Android", "Still downloading", "info")
+            return
+        if self.providers.tracked("builtin:waydroid"):
+            self.toast.emit("Android is open", "Close Android first, then switch", "info")
+            return
+        cur = android_flavor()
+        if cur == "tv":
+            self._ask_android("Switch to tablet Android?",
+                              "Downloads the standard Waydroid image (about 1 GB). Your Android TV apps and "
+                              "sign-ins are kept and come back if you switch back.",
+                              {"Switch to tablet Android": "tablet", "Cancel": ""})
+        else:
+            self._ask_android("Switch to Android TV?" if cur else "Set up Android TV?",
+                              ANDROID_TV_NOTICE + (" Your tablet Android apps are kept and come back if you "
+                                                   "switch back." if cur else " Download: about 1 GB."),
+                              {"Switch to Android TV" if cur else "Set up Android TV": "tv", "Cancel": ""},
+                              remember=bool(cur))
 
     @Slot(str)
     def power(self, what):

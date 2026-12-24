@@ -24,6 +24,42 @@ notify() {
 command -v waydroid >/dev/null || { echo "waydroid is not installed"; notify "Android isn't installed" \
   "Waydroid is missing from this image"; exit 127; }
 
+# Android flavors (tv/tablet, see /etc/faction/waydroid.conf) have incompatible Android versions,
+# so each keeps this profile's apps and data apart. When the installed flavor differs from the
+# one this profile last used, park the old data as ~/.local/share/waydroid-<old> (with its app
+# shortcuts) and bring back ~/.local/share/waydroid-<new> if there is one. Nothing is deleted.
+swap_data() {
+  local lib=${FACTION_WAYDROID_LIB:-/var/lib/waydroid} share=${XDG_DATA_HOME:-$HOME/.local/share}
+  local mark="$state/waydroid-flavor" have want f
+  want=tablet; [ -s "$lib/faction-flavor" ] && want=$(tr -dc 'a-z' < "$lib/faction-flavor")
+  have=tablet; [ -s "$mark" ] && have=$(tr -dc 'a-z' < "$mark")
+  if [ "$have" != "$want" ]; then
+    echo "Android flavor $have -> $want: swapping this profile's Android data"
+    waydroid session stop 2>/dev/null
+    if [ -e "$share/waydroid" ]; then
+      if [ -e "$share/waydroid-$have" ]; then
+        echo "$share/waydroid-$have already exists; leaving current data in place"
+        notify "Android data not switched" "Old $have Android data is in the way: $share/waydroid-$have"
+        return
+      fi
+      mv "$share/waydroid" "$share/waydroid-$have" || return
+      for f in "$share"/applications/waydroid.*.desktop; do
+        [ -e "$f" ] || continue
+        mkdir -p "$share/waydroid-$have/applications" && mv "$f" "$share/waydroid-$have/applications/"
+      done
+    fi
+    if [ -d "$share/waydroid-$want" ]; then
+      mv "$share/waydroid-$want" "$share/waydroid"
+      if [ -d "$share/waydroid/applications" ]; then
+        mkdir -p "$share/applications"
+        mv "$share"/waydroid/applications/waydroid.*.desktop "$share/applications/" 2>/dev/null
+        rmdir "$share/waydroid/applications" 2>/dev/null
+      fi
+    fi
+  fi
+  echo "$want" > "$mark"
+}
+
 # Root part (images, props, container): polkit lets active TV profiles start faction-* units.
 if ! systemctl start faction-waydroid.service; then
   echo "faction-waydroid.service failed:"
@@ -31,6 +67,8 @@ if ! systemctl start faction-waydroid.service; then
   notify "Android didn't start" "Setup failed. Check the network and try again"
   exit 1
 fi
+
+swap_data   # after setup: it knows which flavor is installed now
 
 cleanup() {
   waydroid session stop 2>/dev/null

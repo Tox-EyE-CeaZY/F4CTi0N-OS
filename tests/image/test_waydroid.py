@@ -80,3 +80,75 @@ def test_launch_stops_when_setup_fails(tmp_path):
     assert "cage" not in calls.read_text()
     assert "Android didn't start" in calls.read_text()     # shown on screen, not just logged
     assert "faction-waydroid.service failed" in (tmp_path / "state/faction/waydroid.log").read_text()
+
+
+def _setup_env(tmp_path, lib):
+    init = f'[ "$1" = init ] && {{ echo x > "{lib}/waydroid.cfg"; echo ro.hardware.gralloc=default > "{lib}/waydroid_base.prop"; }}; ' \
+           f'[ "$1" = status ] && [ ! -s "{lib}/waydroid.cfg" ] && echo "WayDroid is not initialized"; exit 0'
+    bindir, calls = _stubs(tmp_path, {"waydroid": init, "systemctl": "exit 0", "modprobe": "exit 0",
+                                      "restorecon": "exit 0"})
+    return _env(tmp_path, bindir, FACTION_WAYDROID_LIB=str(lib), FACTION_WAYDROID_RETRY_S="0"), calls
+
+
+def test_setup_switches_flavor_and_marks_it(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    assert subprocess.run(["bash", str(SETUP), "tv"], env=env).returncode == 0
+    log = calls.read_text()
+    assert "waydroid init -f -s GAPPS -c https://waydroid-atv.github.io/ota/a16-tv/system " \
+           "-v https://waydroid-atv.github.io/ota/a16-tv/vendor -r lineage" in log
+    assert (lib / "faction-flavor").read_text().strip() == "tv"
+    assert "ro.hardware.gralloc=default" in (lib / "waydroid_base.prop").read_text()  # TV keeps its own
+    calls.unlink()
+    assert subprocess.run(["bash", str(SETUP), "tv"], env=env).returncode == 0
+    assert "init" not in calls.read_text()          # already tv: nothing downloaded
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    assert "init" not in calls.read_text()          # plain start keeps the chosen flavor
+    assert subprocess.run(["bash", str(SETUP), "tablet"], env=env).returncode == 0
+    log = calls.read_text()
+    assert "systemctl stop waydroid-container.service" in log
+    assert "waydroid init -f -s VANILLA -c https://ota.waydro.id/system" in log
+    assert (lib / "faction-flavor").read_text().strip() == "tablet"
+
+
+def test_setup_without_a_choice_uses_the_stock_image(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    assert "ota.waydro.id" in calls.read_text() and "waydroid-atv" not in calls.read_text()
+
+
+def test_setup_rejects_unknown_flavors(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    r = subprocess.run(["bash", str(SETUP), "https://evil.example/ota"], env=env, capture_output=True, text=True)
+    assert r.returncode == 2 and not calls.exists()
+
+
+def test_launch_keeps_each_flavors_data_apart(tmp_path):
+    lib, share = tmp_path / "lib", tmp_path / "share"
+    lib.mkdir()
+    (share / "waydroid/data").mkdir(parents=True)
+    (share / "waydroid/data/tablet-app").write_text("x")
+    (share / "applications").mkdir()
+    (share / "applications/waydroid.com.example.desktop").write_text("[Desktop Entry]\n")
+    (share / "applications/other.desktop").write_text("[Desktop Entry]\n")
+    bindir, calls = _stubs(tmp_path, {"waydroid": "exit 0", "systemctl": "exit 0", "cage": "exit 0"})
+    env = _env(tmp_path, bindir, GAMESCOPE_WAYLAND_DISPLAY="gamescope-0", DISPLAY=":0",
+               FACTION_WAYDROID_LIB=str(lib), XDG_DATA_HOME=str(share))
+    # The MacBook case: tablet Android set up before flavors, now switched to Android TV.
+    (lib / "faction-flavor").write_text("tv\n")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env).returncode == 0
+    assert (share / "waydroid-tablet/data/tablet-app").exists() and not (share / "waydroid").exists()
+    assert (share / "waydroid-tablet/applications/waydroid.com.example.desktop").exists()
+    assert (share / "applications/other.desktop").exists()
+    # Android TV makes its own data; switching back brings the tablet apps back and parks TV's.
+    (share / "waydroid/data").mkdir(parents=True)
+    (lib / "faction-flavor").write_text("tablet\n")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env).returncode == 0
+    assert (share / "waydroid/data/tablet-app").exists() and (share / "waydroid-tv/data").exists()
+    assert (share / "applications/waydroid.com.example.desktop").exists()
+    assert (tmp_path / "state/faction/waydroid-flavor").read_text().strip() == "tablet"

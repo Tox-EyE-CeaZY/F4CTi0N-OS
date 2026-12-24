@@ -1,0 +1,14 @@
+[Unit]
+Description=F4CTi0N: switch Android to the %i flavor (Waydroid images)
+Wants=network-online.target
+After=network-online.target
+# Never while the normal setup is mid-download.
+After=faction-waydroid.service
+
+[Service]
+Type=oneshot
+# Downloads about 1 GB of Android images. Only "tv" and "tablet" are accepted.
+TimeoutStartSec=45min
+ExecStart=/usr/libexec/faction/waydroid-setup %i
+# Zero background cost: waydroid-launch starts the container again when Android opens.
+ExecStartPost=-/usr/bin/systemctl stop waydroid-container.service
