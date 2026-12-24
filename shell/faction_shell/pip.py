@@ -44,6 +44,12 @@ TOGGLE_JS = """(() => { const v = [...document.querySelectorAll('video')].find(v
 PLAY_JS = """(() => { const v = [...document.querySelectorAll('video')].find(v => v.currentTime > 0);
   if (v && v.paused) v.play(); return true; })()"""
 PAUSE_JS = """(() => { for (const v of document.querySelectorAll('video')) v.pause(); return true; })()"""
+# Back: more than a few seconds in, start the video over (true); otherwise false = go to the previous one.
+RESTART_JS = """(() => { const v = [...document.querySelectorAll('video')].find(v => v.currentTime > 0);
+  if (!v || v.currentTime <= 5) return false; v.currentTime = 0; return true; })()"""
+# Previous/next video: the media keys, which YouTube's TV page maps to its own previous/next.
+NEXT_KEY = ("MediaTrackNext", 176)
+PREV_KEY = ("MediaTrackPrevious", 177)
 
 
 def socket_path() -> str:
@@ -276,14 +282,32 @@ class Pip(QObject):
                 self.changed.emit()
         self._eval(TOGGLE_JS, done)
 
+    @Slot()
+    def next(self):
+        """Next video (quick menu, remote's Next)."""
+        if self._active and self._session:
+            self._key(*NEXT_KEY)
+
+    @Slot()
+    def prev(self):
+        """Start the video over, or the previous one when it has only just started."""
+        if not (self._active and self._session):
+            return
+
+        def done(restarted, err):
+            if not err and not restarted:
+                self._key(*PREV_KEY)
+        self._eval(RESTART_JS, done)
+
     def remote(self, action: str) -> bool:
         """Remote media keys while Faction is in front. True if handled."""
         if not self._active:
             return False
-        if action == "play_pause":
-            self.toggle()
-            return True
-        return False
+        handler = {"play_pause": self.toggle, "next": self.next, "prev": self.prev}.get(action)
+        if handler is None:
+            return False
+        handler()
+        return True
 
     def demo(self, path: str = ""):
         """Dev/screenshots (--page pip): show the window with a still picture."""
@@ -312,6 +336,12 @@ class Pip(QObject):
             cb(r.get("value"), (res or {}).get("exceptionDetails", {}).get("text"))
         self._dt.call("Runtime.evaluate", {"expression": js, "returnByValue": True, "awaitPromise": False},
                       self._session, done)
+
+    def _key(self, key: str, code: int):
+        for kind in ("rawKeyDown", "keyUp"):
+            self._dt.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "code": key,
+                                                     "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code},
+                          self._session)
 
     def _detach(self):
         if self._session and self._dt.connected:

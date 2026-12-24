@@ -23,6 +23,7 @@ notify() {
 
 command -v waydroid >/dev/null || { echo "waydroid is not installed"; notify "Android isn't installed" \
   "Waydroid is missing from this image"; exit 127; }
+<<<<<<< HEAD
 
 # Android flavors (tv/tablet, see /etc/faction/waydroid.conf) have incompatible Android versions,
 # so each keeps this profile's apps and data apart. When the installed flavor differs from the
@@ -59,6 +60,8 @@ swap_data() {
   fi
   echo "$want" > "$mark"
 }
+=======
+>>>>>>> origin/main
 
 # Root part (images, props, container): polkit lets active TV profiles start faction-* units.
 if ! systemctl start faction-waydroid.service; then

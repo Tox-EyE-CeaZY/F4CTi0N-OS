@@ -41,6 +41,11 @@ class FakeDevTools:
             if "v.paused ? v.play()" in expr or "if (v.paused) v.play()" in expr:
                 self.video["playing"] = not self.video["playing"]
                 res = {"result": {"value": self.video["playing"]}}
+            elif "v.currentTime = 0" in expr:            # Back: restart when past 5 s
+                t = self.video.get("t", 0)
+                if t > 5:
+                    self.video["t"] = 0
+                res = {"result": {"value": t > 5}}
             elif "v.pause()" in expr and "for (const v" in expr:
                 self.video["playing"] = False
                 res = {"result": {"value": True}}
@@ -109,7 +114,7 @@ def test_toggle_close_expand(qapp):
     pip.toggle()
     assert not pip.playing and not dt.video["playing"]
     assert pip.remote("play_pause") and pip.playing
-    assert not pip.remote("next")
+    assert not pip.remote("seek")
     pip.close()
     assert not pip.active and not dt.video["playing"]          # closing pauses YouTube
     assert "Page.stopScreencast" in dt.methods() and not dt.connected
@@ -121,6 +126,23 @@ def test_toggle_close_expand(qapp):
     pip.expand()
     assert asked == ["builtin:youtube"] and not pip.active and dt.video["playing"]   # keeps playing
     assert not pip.remote("play_pause")
+
+
+def test_next_and_back(qapp):
+    def keys(dt):
+        return [(c[1]["type"], c[1]["key"], c[2]) for c in dt.calls if c[0] == "Input.dispatchKeyEvent"]
+    pip, dt = make()
+    pip.next()                                   # not showing: nothing to do
+    assert keys(dt) == []
+    pip.start()
+    assert pip.remote("next")
+    assert keys(dt) == [("rawKeyDown", "MediaTrackNext", "S1"), ("keyUp", "MediaTrackNext", "S1")]
+    dt.calls.clear()
+    dt.video["t"] = 42.0
+    pip.prev()                                   # well into the video: start it over
+    assert dt.video["t"] == 0 and keys(dt) == []
+    assert pip.remote("prev")                    # at the start: previous video
+    assert keys(dt) == [("rawKeyDown", "MediaTrackPrevious", "S1"), ("keyUp", "MediaTrackPrevious", "S1")]
 
 
 def test_youtube_quitting_hides_it(qapp):

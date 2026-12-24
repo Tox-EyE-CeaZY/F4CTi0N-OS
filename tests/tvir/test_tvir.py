@@ -200,3 +200,26 @@ def test_onn_hook_script_passes_next(tmp_path):
     subprocess.run(["bash", str(hook), "--send", "on", "--next", "off"], env=env, check=True)
     subprocess.run(["bash", str(hook), "--send", "on"], env=env, check=True)
     assert log.read_text().split("\n")[0].endswith("SetNext s off") and len(log.read_text().splitlines()) == 1
+
+
+def test_power_hold_reaches_powerkeyd(tmp_path, monkeypatch):
+    monkeypatch.setattr(dmod.asyncio, "sleep", _nosleep)
+    import os
+    fifo = tmp_path / "remote"
+    os.mkfifo(fifo)
+    rfd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    monkeypatch.setattr(dmod, "POWERKEY_FIFO", str(fifo))
+
+    async def go():
+        d = FakeDaemon(tmp_path)
+        await d.scan()
+        await settle(d)
+        ev = lambda b: d.handle(changed(CH[EVENT], "org.bluez.GattCharacteristic1", {"Value": Variant("ay", b)}))
+        ev(b"\x00\x00\x1a")
+        ev(b"\x01\x00\x1a")
+        ev(b"\x00\x00\x1a")
+        d.handle(changed(DEV, "org.bluez.Device1", {"Connected": Variant("b", False)}))   # gone mid-hold
+        ev(b"\x00\x00\xb2")                                    # other IR keys: not Power
+        await settle(d)
+        assert os.read(rfd, 64) == b"101L"
+    run(go())
