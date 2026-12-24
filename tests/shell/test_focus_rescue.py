@@ -116,3 +116,42 @@ def test_action_with_no_x_focus_while_an_app_is_shown_focuses_the_app(qapp, rig)
     assert r.on_remote_action("left") is True
     spin(qapp, 100)
     assert bounced == [0x800003] and got(win) == []         # keys belong to the app, nothing replayed here
+
+
+# ---- keys going somewhere else although the shell is on screen: deliver the press ourselves ----
+
+def test_press_that_never_arrives_as_a_key_is_delivered(qapp, rig):
+    from PySide6.QtCore import Qt
+    _r, win, state = rig
+    state["focus"] = win
+    r, _b = _rescue_for(qapp, win, int(win.winId()), int(win.winId()), state)
+    lost = []
+    r._on_lost = lambda: lost.append(1)
+    assert r.on_remote_action("down") is False          # nothing wrong yet
+    spin(qapp, 700, until=lambda: got(win) == [int(Qt.Key_Down)])
+    assert got(win) == [int(Qt.Key_Down)] and lost == [1]
+
+
+def test_press_that_arrives_is_not_delivered_twice(qapp, rig):
+    from PySide6.QtCore import Qt
+    _r, win, state = rig
+    state["focus"] = win
+    r, _b = _rescue_for(qapp, win, int(win.winId()), int(win.winId()), state)
+    qapp.installEventFilter(r)
+    try:
+        r.on_remote_action("down")
+        press(qapp, win, Qt.Key_Down)                   # the real key, a moment later
+        spin(qapp, 700)
+    finally:
+        qapp.removeEventFilter(r)
+    assert got(win) == [int(Qt.Key_Down)]
+
+
+def test_mouse_mode_presses_are_not_verified(qapp, rig):
+    _r, win, state = rig
+    state["focus"] = win
+    r, _b = _rescue_for(qapp, win, int(win.winId()), int(win.winId()), state)
+    r.on_bus_signal("Input", "MouseModeChanged", [True, "dev", ""])
+    r.on_bus_signal("Input", "Action", ["select", "dev"])
+    spin(qapp, 700)
+    assert got(win) == []

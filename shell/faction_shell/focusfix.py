@@ -20,10 +20,17 @@ at all and the check above never runs. inputd also announces every remote press 
 (org.faction.Input.Action), which still arrives, so each press also checks where X sends keys. When
 nobody valid has them, the focus goes to the window gamescope shows (GAMESCOPE_FOCUSED_WINDOW, the
 shell's when that is unset), and if that is the shell, the press is replayed as its key.
+
+Third way (Android launch left running in cage, 2026-12-24): X focus and gamescope's focused window
+were the shell, yet no key arrived at all; gamescope was sending the keyboard somewhere else (a
+Wayland surface). So when the shell is the window on screen and a remote press announced over D-Bus
+never shows up as a key within VERIFY_MS, the shell delivers that press itself, and asks the game
+session to put Faction back in front of gamescope's focus list.
 """
 from __future__ import annotations
 
 import logging
+import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeyEvent
@@ -35,9 +42,16 @@ RETRY_MS = 60          # wait for the FocusIn this long, then check
 TRIES = 5              # then give up on this batch (the next press tries again)
 MAX_PENDING = 8        # presses kept for replay while recovering
 
+VERIFY_MS = 400        # a remote press announced over D-Bus should arrive as a key within this
+LOST_HOOK_GAP_S = 5.0  # at most one "put Faction back in front" per this many seconds
+
 # remote actions (org.faction.Input.Action) that are plain keys in the shell, for replay
 ACTION_KEYS = {"up": Qt.Key_Up, "down": Qt.Key_Down, "left": Qt.Key_Left, "right": Qt.Key_Right,
                "select": Qt.Key_Return, "back": Qt.Key_Escape}
+# any of these arriving counts as that action's key having reached us
+ACTION_SEEN = {"up": {Qt.Key_Up}, "down": {Qt.Key_Down}, "left": {Qt.Key_Left}, "right": {Qt.Key_Right},
+               "select": {Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select, Qt.Key_Space},
+               "back": {Qt.Key_Escape, Qt.Key_Back, Qt.Key_Backspace}}
 
 
 class KeyFocusRescue(QObject):
@@ -48,6 +62,11 @@ class KeyFocusRescue(QObject):
         self._main, self._overlay = main, overlay       # the shell's two windows (for the D-Bus check)
         self._x_state_fn = x_state or self._x_state
         self._bounce_fn = bounce or self._x_bounce
+        self._seen: dict[int, float] = {}               # Qt key -> when a real press last reached us
+        self._on_lost = None                            # callback: keys go elsewhere, fix gamescope's focus
+        self._lost_at = -1e9
+        self._mouse = False                             # inputd's mouse mode (arrows move a cursor)
+        self.clock = time.monotonic
         self._focus_window = focus_window or QGuiApplication.focusWindow
         self._dpy = None
         self._window = None
@@ -67,6 +86,8 @@ class KeyFocusRescue(QObject):
             return False
         if not ev.spontaneous():                 # our own replays and test/dev key injection
             return False
+        if t == QEvent.KeyPress:
+            self._seen[int(ev.key())] = self.clock()
         if t == QEvent.KeyRelease:
             if ev.key() in self._swallowed and not ev.isAutoRepeat():
                 self._swallowed.discard(ev.key())
@@ -90,16 +111,20 @@ class KeyFocusRescue(QObject):
             self._timer.start()
         return True
 
-    def attach(self, main, overlay, bus=None):
-        """After QML loads: the shell's windows, and the bus whose remote actions trigger the X check."""
+    def attach(self, main, overlay, bus=None, on_lost=None):
+        """After QML loads: the shell's windows, the bus whose remote actions trigger the X check, and
+        on_lost(): called when keys go somewhere else although the shell is on screen."""
         self._main, self._overlay = main, overlay
+        self._on_lost = on_lost
         if bus is not None:
             bus.factionSignal.connect(self.on_bus_signal)
 
     # ---- the X focus itself lost (no key reaches us at all) ----
     def on_bus_signal(self, comp, member, args):
         """Connected to Bus.factionSignal (queued to this thread)."""
-        if comp == "Input" and member == "Action" and args:
+        if comp == "Input" and member == "MouseModeChanged" and args:
+            self._mouse = bool(args[0])          # OK is a mouse click then, not a key: nothing to verify
+        elif comp == "Input" and member == "Action" and args:
             self.on_remote_action(str(args[0]))
 
     def on_remote_action(self, action: str) -> bool:
@@ -118,7 +143,12 @@ class KeyFocusRescue(QObject):
         if ov_id and ov.isVisible() and ov.property("hasKeys"):
             ours.add(ov_id)                      # a menu over an app: the overlay should have the keys
         if focus in ours:
-            return False                         # keys reach us; a deaf window is the key filter's job
+            # keys should reach us (a deaf window is the key filter's job); make sure this one does
+            if action in ACTION_KEYS and not self._mouse and (not shown or shown in ours):
+                t0 = self.clock()
+                target = ov if focus == ov_id else main
+                QTimer.singleShot(VERIFY_MS, lambda: self._verify(action, t0, target))
+            return False
         if focus and focus != ov_id:
             return False                         # another app has the keys (it's on screen): fine
         target = shown if shown and shown != ov_id else int(main.winId())
@@ -135,6 +165,28 @@ class KeyFocusRescue(QObject):
         self._tries = 0
         self._refocus(main)
         self._timer.start()
+        return True
+
+    def _verify(self, action: str, t0: float, target) -> bool:
+        """VERIFY_MS after a remote press: did its key arrive? If not, deliver it ourselves."""
+        seen = max((self._seen.get(int(k), -1e9) for k in ACTION_SEEN[action]), default=-1e9)
+        if seen >= t0 - 0.5 or self._window is not None:
+            return False
+        self.rescues += 1
+        log.warning("remote %r never arrived as a key: delivering it to %r directly", action, target.title())
+        now = self.clock()
+        if self._on_lost is not None and now - self._lost_at >= LOST_HOOK_GAP_S:
+            self._lost_at = now
+            try:
+                self._on_lost()
+            except Exception as e:
+                log.warning("couldn't put Faction back in front: %s", e)
+        self._pending.append((int(ACTION_KEYS[action]), 0, "\r" if action == "select" else ""))
+        self._window = target
+        self._tries = 0
+        if self._focus_window() is not target:
+            self._refocus(target)
+        self._check()                            # replays now if the window is active, else retries
         return True
 
     def _safe_bounce(self, wid):

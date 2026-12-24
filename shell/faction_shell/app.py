@@ -153,7 +153,8 @@ def main(argv=None) -> int:
     else:
         logging.warning("app overlay window missing: menus will raise the shell over apps")
     if _focus_rescue is not None:
-        _focus_rescue.attach(window, overlay, None if args.no_dbus else bus)
+        _focus_rescue.attach(window, overlay, None if args.no_dbus else bus,
+                             on_lost=lambda: providers.focus_shell())
     if app.platformName() == "xcb" and tier == "full":
         providers.tag_shell(int(window.winId()))
         if overlay is not None and not args.greeter:

@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: If Android (or any app) left behind an invisible window that grabbed the remote, the home screen stopped responding even though it was on screen. F4CTi0N now notices when a button press never reaches it and handles the press itself.
 - fixed: The quick menu fits the screen. With a YouTube video in picture-in-picture, the video moves up above the menu and stays in view, and the menu's now-playing row (press Up) has back, play/pause, next and stop. OK on the title goes back to the video. The menu's background is now solid enough to read over Home.
 - fixed: The remote could also stop working after "Check now" in Updates or after opening a menu while an app was still starting. The next button press now brings it back (and still does what you pressed).
 - fixed: Updates no longer says "Status unavailable" while an update is downloading. It keeps showing your version with "Checking…", or says why it can't check.
