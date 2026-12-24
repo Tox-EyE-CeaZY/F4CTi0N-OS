@@ -1,11 +1,14 @@
-/* TV app skin — content script, top frame. On supported streaming sites it hides the site's
- * desktop layout and draws the same content as a F4CTi0N TV app: a top bar, a big info area and
- * rows of tiles moved through with the d-pad. The real page keeps running underneath: choosing
- * anything clicks the real element, so sign-in, DRM and playback stay the site's own.
+/* TV app skin — content script, top frame, runs at document_start. On supported streaming sites
+ * it covers the site's desktop layout from the first moment and draws the same content as a
+ * F4CTi0N TV app: a big hero (the site's banner art), and rows of tiles moved through with the
+ * d-pad. The real page keeps running underneath: choosing anything clicks the real element, so
+ * sign-in, DRM and playback stay the site's own.
  *
+ * No website flashes: until the page has been read, the cover shows the last TV screen seen for
+ * this address (kept in sessionStorage) or a loading screen, then fades to the new one.
  * The skin steps aside (the page shows, with the normal overlay) on the site's player, on
- * sign-in forms, and when the user presses Menu ("Show website"). Depends on lib/keys.js,
- * lib/tvapp-read.js, lib/tvapp-sites.js. Turned off with the setting tvapp.enabled = false. */
+ * sign-in forms, if a page can't be read, and when the user presses Menu ("Show website").
+ * Depends on lib/keys.js, lib/tvapp-read.js, lib/tvapp-sites.js. Setting tvapp = false turns it off. */
 (function () {
   "use strict";
   if (window.top !== window || window.__factionTvApp) return;
@@ -13,62 +16,87 @@
   const forced = /[#&?]faction-tvapp\b/.test(location.href) || sessionStorage.getItem("faction-tvapp") === "1";
   if (forced) sessionStorage.setItem("faction-tvapp", "1");
   const adapter = Sites.forLocation(location, forced);
-  const api = window.__factionTvApp = { active: false };
+  const api = window.__factionTvApp = { active: false, lastInput: 0 };
   if (!adapter) return;
 
   const send = (msg) => new Promise((res) => {
     try { chrome.runtime.sendMessage(msg, (r) => { void chrome.runtime.lastError; res(r); }); } catch (_) { res(undefined); }
   });
+  const GIVE_UP_MS = 9000;          // nothing readable by then: show the website instead
+  const CACHE = "faction-tvapp:";
 
   // ------------------------------------------------------------------ UI
   const CSS = String.raw`
 :host { all: initial; }
 * { box-sizing: border-box; }
 .app { position: fixed; inset: 0; z-index: 2147483646; background: #07080c; color: #fff; overflow: hidden;
-  font-family: "Inter", "Noto Sans", "Cantarell", system-ui, sans-serif; font-size: clamp(14px, 1.45vw, 30px);
-  -webkit-font-smoothing: antialiased; display: none; }
-.app.on { display: block; }
-.backdrop { position: absolute; inset: 0 0 35% 30%; background: center/cover no-repeat; opacity: 0;
-  transition: opacity .45s ease; -webkit-mask-image: linear-gradient(to right, transparent, #000 35%), linear-gradient(to top, transparent, #000 40%);
+  font-family: "Inter", "Noto Sans", "Cantarell", system-ui, sans-serif; font-size: 2.35vh;
+  -webkit-font-smoothing: antialiased; opacity: 0; visibility: hidden; transition: opacity .22s ease, visibility 0s .22s; }
+.app.on { opacity: 1; visibility: visible; transition: opacity .22s ease; }
+.stage { position: absolute; inset: 0; transition: opacity .2s ease; }
+.stage.swap { opacity: 0; }
+.backdrop { position: absolute; inset: 0 0 0 22%; background: center 20%/cover no-repeat; opacity: 0; transition: opacity .4s ease;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 30%), linear-gradient(to top, transparent 8%, #000 55%);
   -webkit-mask-composite: source-in; mask-composite: intersect; }
-.backdrop.show { opacity: .85; }
-.top { position: absolute; left: 4.5vw; right: 4.5vw; top: 3.2vh; display: flex; align-items: center; gap: .5em; overflow: hidden; }
-.site { font-weight: 700; font-size: 1.15em; margin-right: 1em; letter-spacing: .02em; }
-.pill { padding: .45em 1.05em; border-radius: 2em; color: rgba(255,255,255,.75); white-space: nowrap;
+.backdrop.show { opacity: 1; }
+.rowsmode .backdrop.show { opacity: .55; }
+.top { position: absolute; left: 4.5vw; right: 4.5vw; top: 3.5vh; height: 3.4em; display: flex; align-items: center; gap: .4em; overflow: hidden; }
+.site { font-weight: 750; font-size: 1.15em; margin-right: .9em; letter-spacing: .02em; flex: none; }
+.pill { padding: .42em 1em; border-radius: 2em; color: rgba(255,255,255,.72); white-space: nowrap; flex: none;
   transition: background .12s, color .12s, transform .12s; }
 .pill.current { color: #fff; background: rgba(255,255,255,.12); }
-.info { position: absolute; left: 4.5vw; top: 13vh; width: 52vw; }
-.logo { max-height: 4.6em; max-width: 26em; display: block; margin-bottom: .6em; }
-.title { font-size: 2.6em; font-weight: 750; line-height: 1.08; margin: 0 0 .35em; text-shadow: 0 .1em .6em rgba(0,0,0,.6); }
-.sub { color: rgba(255,255,255,.72); font-size: 1em; margin-bottom: .6em; min-height: 1.3em; }
-.desc { color: rgba(255,255,255,.86); line-height: 1.45; max-height: 2.9em; overflow: hidden; }
-.actions { display: flex; gap: .7em; margin-top: 1.2em; }
-.btn { padding: .7em 1.5em; border-radius: .8em; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.16);
-  backdrop-filter: blur(20px); transition: transform .12s, background .12s, color .12s; white-space: nowrap; }
-.focus.pill, .focus.btn, .focus.chip { background: rgba(255,255,255,.94); color: #0b0d14; transform: scale(1.06);
+.tabs { display: flex; gap: .4em; overflow: hidden; flex: 1; min-width: 0; padding: .4em 0; }
+.hint { margin-left: auto; flex: none; font-size: .72em; color: rgba(255,255,255,.4); white-space: nowrap; padding-left: 1em; }
+.info { position: absolute; left: 4.5vw; top: 14vh; width: 50vw; transition: top .25s ease; }
+.rowsmode .info { top: 13vh; }
+.logo { max-height: 14vh; max-width: 30vw; display: block; margin-bottom: 1.6vh; object-fit: contain; object-position: left bottom; }
+.rowsmode .logo { max-height: 9vh; }
+.title { font-size: 2.7em; font-weight: 750; line-height: 1.08; margin: 0 0 .3em; text-shadow: 0 .1em .6em rgba(0,0,0,.6);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rowsmode .title { font-size: 2em; }
+.sub { color: rgba(255,255,255,.74); margin-bottom: .5em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.desc { color: rgba(255,255,255,.88); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rowsmode .desc, .rowsmode .actions, .rowsmode .dots { display: none; }
+.actions { display: flex; gap: .7em; margin-top: 2.4vh; }
+.btn { padding: .75em 1.6em; border-radius: .8em; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.16);
+  backdrop-filter: blur(20px); transition: transform .12s, background .12s, color .12s; white-space: nowrap; font-weight: 600; }
+.dots { display: flex; gap: .45em; margin-top: 2.2vh; }
+.dot { width: .55em; height: .55em; border-radius: 50%; background: rgba(255,255,255,.3); transition: background .2s, width .2s; }
+.dot.on { background: #fff; width: 1.6em; border-radius: .3em; }
+.focus.pill, .focus.btn, .focus.chip { background: rgba(255,255,255,.95); color: #0b0d14; transform: scale(1.06);
   box-shadow: 0 0 0 3px rgba(90,160,255,.55), 0 .4em 1.4em rgba(90,160,255,.4); }
-.rows { position: absolute; left: 0; right: 0; top: 61vh; bottom: 0; overflow: hidden; padding-top: 1vh; }
-.rowsin { transition: transform .28s cubic-bezier(.2,.7,.2,1); }
-.row { margin-bottom: 2.2em; }
-.rhead { display: flex; align-items: center; gap: .6em; padding: 0 4.5vw; margin-bottom: .6em; }
-.rtitle { font-weight: 650; font-size: 1.1em; margin-right: .6em; }
-.row:not(.cur) .rtitle { color: rgba(255,255,255,.7); }
-.chip { padding: .3em .9em; border-radius: 2em; font-size: .85em; background: rgba(255,255,255,.08); color: rgba(255,255,255,.8); transition: transform .12s, background .12s; }
+.rows { position: absolute; left: 0; right: 0; top: 40vh; bottom: 0; overflow: hidden; }
+.rowsin { transition: transform .3s cubic-bezier(.2,.7,.2,1); transform: translateY(36vh); }
+.row { padding-top: 1.2vh; height: 31vh; }
+.row.tall { height: 40vh; }
+.rhead { display: flex; align-items: center; gap: .55em; padding: 0 4.5vw; height: 4.2vh; }
+.rtitle { font-weight: 700; font-size: 1.12em; margin-right: .5em; white-space: nowrap; }
+.row:not(.cur) .rtitle { color: rgba(255,255,255,.65); }
+.chip { padding: .28em .9em; border-radius: 2em; font-size: .85em; background: rgba(255,255,255,.08); color: rgba(255,255,255,.8);
+  transition: transform .12s, background .12s; white-space: nowrap; }
 .chip.current { background: rgba(255,255,255,.2); color: #fff; }
-.track { display: flex; gap: 1.1em; padding: .5em 4.5vw; transition: transform .25s cubic-bezier(.2,.7,.2,1); }
-.tile { flex: none; width: 15em; aspect-ratio: 16/9; border-radius: .9em; background: #1a1c25 center/cover no-repeat;
-  position: relative; transition: transform .16s ease, box-shadow .16s ease; box-shadow: 0 .4em 1.2em rgba(0,0,0,.4); }
-.tile.tall { width: 9.5em; aspect-ratio: 2/3; }
+.track { display: flex; gap: 1.6vw; padding: 1.4vh 4.5vw; transition: transform .25s cubic-bezier(.2,.7,.2,1); }
+.tile { flex: none; height: 21vh; aspect-ratio: 16/9; border-radius: 1.1vh; background: #1a1c25 center/cover no-repeat;
+  position: relative; transition: transform .16s ease, box-shadow .16s ease; box-shadow: 0 .5vh 1.4vh rgba(0,0,0,.45); }
+.row.tall .tile { height: 30vh; aspect-ratio: 2/3; }
 .tile .cap { position: absolute; left: .6em; right: .6em; bottom: .5em; font-size: .8em; font-weight: 600;
   text-shadow: 0 1px 4px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile.hasimg .cap { display: none; }
-.tile.focus { transform: scale(1.1); z-index: 2;
-  box-shadow: 0 0 0 3px rgba(255,255,255,.95), 0 0 0 7px rgba(90,160,255,.5), 0 1em 2.4em rgba(0,0,0,.6); }
-.hint { position: absolute; right: 4.5vw; bottom: 2.5vh; font-size: .78em; color: rgba(255,255,255,.45); }
-.empty { position: absolute; left: 4.5vw; top: 60vh; color: rgba(255,255,255,.6); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }`;
+.tile.focus { transform: scale(1.08); z-index: 2;
+  box-shadow: 0 0 0 .35vh rgba(255,255,255,.95), 0 0 0 .8vh rgba(90,160,255,.5), 0 1.2vh 2.8vh rgba(0,0,0,.6); }
+.loading .info, .loading .rows, .loading .top { opacity: .35; transition: opacity .2s; }
+.spin { position: absolute; left: 50%; top: 50%; width: 5vh; height: 5vh; margin: -2.5vh; border-radius: 50%;
+  border: .45vh solid rgba(255,255,255,.18); border-top-color: #fff; animation: spin .9s linear infinite; display: none; }
+.loading .spin { display: block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }`;
+  const ROW_VH = { wide: 31, tall: 40 };   // must match .row heights above
 
-  let host, shadow, ui;
+  // Hide the page's own focus outlines and scrolling while the skin is up.
+  const PAGE_CSS = `html[data-faction-tvapp] *:focus, html[data-faction-tvapp] *:focus-visible { outline: none !important; }
+    html[data-faction-tvapp], html[data-faction-tvapp] body { overflow: hidden !important; }`;
+
+  let host, shadow, ui, pageStyle;
   function ensureUI() {
     if (host) return;
     host = document.createElement("faction-tv-app");
@@ -77,109 +105,162 @@
     style.textContent = CSS;
     const app = document.createElement("div");
     app.className = "app";
-    app.innerHTML = '<div class="backdrop"></div><div class="top"></div><div class="info"></div>' +
-      '<div class="rows"><div class="rowsin"></div></div><div class="hint">Menu: show website</div>';
+    app.innerHTML = '<div class="stage"><div class="backdrop"></div><div class="top"></div><div class="info"></div>' +
+      '<div class="rows"><div class="rowsin"></div></div></div><div class="spin"></div>';
     shadow.append(style, app);
-    ui = { app, backdrop: app.querySelector(".backdrop"), top: app.querySelector(".top"), info: app.querySelector(".info"), rows: app.querySelector(".rowsin") };
-    document.documentElement.appendChild(host);
-    new MutationObserver(() => { if (!host.isConnected) document.documentElement.appendChild(host); })
-      .observe(document.documentElement, { childList: true });
+    ui = { app, stage: app.querySelector(".stage"), backdrop: app.querySelector(".backdrop"), top: app.querySelector(".top"),
+      info: app.querySelector(".info"), rows: app.querySelector(".rowsin") };
+    pageStyle = document.createElement("style");
+    pageStyle.textContent = PAGE_CSS;
+    const attach = () => {
+      if (!host.isConnected) document.documentElement.appendChild(host);
+      if (!pageStyle.isConnected) (document.head || document.documentElement).appendChild(pageStyle);
+    };
+    attach();
+    new MutationObserver(attach).observe(document.documentElement, { childList: true });
   }
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const cssUrl = (u) => `url("${String(u).replace(/["\\\n]/g, encodeURIComponent)}")`;
 
   // ------------------------------------------------------------------ state
-  // lines[i] = { kind: "tabs"|"actions"|"chips"|"tiles", items: [{ item, node }], col, row? }
-  let model = null, lines = [], li = 0, userHidden = false, enabled = true, lastSig = "";
-  const colMemory = new Map();   // row title -> column, kept across re-reads
+  // lines[i] = { kind: "tabs"|"hero"|"chips"|"tiles", items: [{ item, node }], col, title, rowNode?, track? }
+  let model = null, lines = [], li = 0, userHidden = false, enabled = true, lastSig = "", live = false;
+  let banner = null, bannerIdx = 0, pendingChoose = null, loadStart = Date.now();
+  const colMemory = new Map();
+  const tileNodes = new Map();      // image|label -> node, reused across re-reads so pictures don't reload
 
   function setActive(on) {
-    api.active = on;
     ensureUI();
+    api.active = on;
     ui.app.classList.toggle("on", on);
-    host.setAttribute("data-kind", model ? model.kind : "");
-    // While the skin is up the page must not scroll or show under it; restore on hide.
-    document.documentElement.style.setProperty("overflow", on ? "hidden" : "", on ? "important" : "");
+    host.setAttribute("data-kind", model ? model.kind : "loading");
+    if (on) document.documentElement.setAttribute("data-faction-tvapp", "");
+    else document.documentElement.removeAttribute("data-faction-tvapp");
+    const a = document.activeElement;
+    if (on && a && a !== document.body && a !== document.documentElement) try { a.blur(); } catch (_) {}
   }
+  function setLoading(on) { if (ui) ui.app.classList.toggle("loading", on); }
 
+  // ------------------------------------------------------------------ drawing
   function render() {
     ensureUI();
-    const keepTitle = lines[li] && lines[li].title, keepKind = lines[li] && lines[li].kind;
+    const m = model;
+    const keep = lines[li] ? { kind: lines[li].kind, title: lines[li].title } : null;
     ui.top.replaceChildren(); ui.rows.replaceChildren();
     lines = [];
-    const m = model;
     ui.top.append(el("div", "site", adapter.name || m.siteName || location.hostname.replace(/^www\./, "")));
-    if (m.tabs.length) lines.push(line("tabs", m.tabs.map((t) => { const n = el("div", "pill" + (t.current ? " current" : ""), t.label); ui.top.append(n); return { item: t, node: n }; })));
-    // info area: page hero with its buttons, replaced by the focused tile's details while on a row
+    const tabs = el("div", "tabs");
+    ui.top.append(tabs);
+    if (m.tabs.length) lines.push(line("tabs", m.tabs.map((t) => { const n = el("div", "pill" + (t.current ? " current" : ""), t.label); tabs.append(n); return { item: t, node: n }; })));
+    ui.top.append(el("div", "hint", "Menu: show website"));
+    // Hero: the site's banner carousel if it has one, else the page's own title and buttons.
+    banner = m.rows.find((r) => r.banner) || null;
+    bannerIdx = banner ? Math.min(bannerIdx, banner.tiles.length - 1) : 0;
     ui.heroActions = el("div", "actions");
-    if (m.actions.length) lines.push(line("actions", m.actions.map((a) => { const n = el("div", "btn", a.label); ui.heroActions.append(n); return { item: a, node: n }; })));
-    renderInfo(m);
-    m.rows.forEach((r, ri) => {
-      const row = el("div", "row"), head = el("div", "rhead"), track = el("div", "track");
+    ui.bannerBtn = banner ? el("div", "btn", "Open") : null;
+    if (banner) ui.heroActions.append(ui.bannerBtn);
+    const heroItems = banner ? banner.tiles : m.actions;
+    if (heroItems.length) {
+      lines.push(line("hero", heroItems.map((a) => {
+        const n = banner ? ui.bannerBtn : el("div", "btn", a.label);
+        if (!banner) ui.heroActions.append(n);
+        return { item: a, node: n };
+      }), "hero"));
+      if (banner) lines[lines.length - 1].col = bannerIdx;
+    }
+    let y = 0;
+    for (const r of m.rows) {
+      if (r === banner) continue;
+      const tall = r.tiles.filter((t) => !t.wide).length > r.tiles.length / 2;
+      const row = el("div", "row " + (tall ? "tall" : "wide")), head = el("div", "rhead"), track = el("div", "track");
       head.append(el("div", "rtitle", r.title));
       if (r.chips.length) {
         lines.push(line("chips", r.chips.map((c) => { const n = el("div", "chip" + (c.current ? " current" : ""), c.label); head.append(n); return { item: c, node: n }; }), r.title, row));
       }
-      lines.push(line("tiles", r.tiles.map((t) => {
-        const n = el("div", "tile" + (t.wide ? "" : " tall") + (t.image ? " hasimg" : ""));
-        if (t.image) n.style.backgroundImage = `url("${t.image.replace(/"/g, "%22")}")`;
-        n.append(el("div", "cap", t.label));
-        track.append(n);
-        return { item: t, node: n };
-      }), r.title, row, track));
+      lines.push(line("tiles", r.tiles.map((t) => ({ item: t, node: tileNode(t, track) })), r.title, row, track));
       row.append(head, track);
       ui.rows.append(row);
-    });
-    if (!m.rows.length) ui.rows.append(el("div", "empty", "Loading…"));
-    // keep focus on the same line across re-reads
-    const again = lines.findIndex((l) => l.kind === keepKind && l.title === keepTitle);
-    li = again >= 0 ? again : Math.max(0, lines.findIndex((l) => l.kind === "actions" || l.kind === "tiles"));
-    host.setAttribute("data-rows", JSON.stringify(m.rows.map((r) => [r.title, r.tiles.length])));
+      row._y = y; y += tall ? ROW_VH.tall : ROW_VH.wide;
+    }
+    // Keep focus on the same line across re-reads.
+    const again = keep ? lines.findIndex((l) => l.kind === keep.kind && l.title === keep.title) : -1;
+    li = again >= 0 ? again : Math.max(0, lines.findIndex((l) => l.kind === "hero" || l.kind === "tiles"));
+    host.setAttribute("data-rows", JSON.stringify(m.rows.filter((r) => r !== banner).map((r) => [r.title, r.tiles.length])));
+    host.setAttribute("data-banner", banner ? String(banner.tiles.length) : "0");
     focus();
+  }
+
+  function tileNode(t, track) {
+    const key = (t.image || "") + "|" + t.label;
+    let n = tileNodes.get(key);
+    if (!n) {
+      n = el("div", "tile" + (t.image ? " hasimg" : ""));
+      if (t.image) n.style.backgroundImage = cssUrl(t.image);
+      n.append(el("div", "cap", t.label));
+      tileNodes.set(key, n);
+    }
+    n.classList.remove("focus");
+    track.append(n);
+    return n;
   }
 
   function line(kind, items, title = "", rowNode = null, track = null) {
     return { kind, items, col: Math.min(colMemory.get(kind + ":" + title) || 0, Math.max(0, items.length - 1)), title, rowNode, track };
   }
 
-  function renderInfo(m, tile) {
+  function renderInfo(item) {
+    const m = model;
     ui.info.replaceChildren();
-    const t = tile ? tile.label : m.title;
-    if (!tile && m.logo) { const img = el("img", "logo"); img.src = m.logo; img.alt = t; ui.info.append(img); }
-    else ui.info.append(el("div", "title", t));
-    ui.info.append(el("div", "sub", tile ? tile.subtitle : ""));
-    if (!tile && m.description) ui.info.append(el("div", "desc", m.description));
-    if (!tile && ui.heroActions) ui.info.append(ui.heroActions);
-    const img = tile ? tile.image : m.image;
+    const b = !item && banner ? banner.tiles[bannerIdx] : null;
+    const t = item || b;
+    if (!t && m.logo) { const img = el("img", "logo"); img.src = m.logo; img.alt = m.title; ui.info.append(img); }
+    else ui.info.append(el("div", "title", t ? t.label : m.title));
+    if (t && t.subtitle) ui.info.append(el("div", "sub", t.subtitle));
+    if (!t && m.description) ui.info.append(el("div", "desc", m.description));
+    if (!item) {
+      ui.info.append(ui.heroActions);
+      if (banner) {
+        const dots = el("div", "dots");
+        banner.tiles.forEach((_, i) => dots.append(el("div", "dot" + (i === bannerIdx ? " on" : ""))));
+        ui.info.append(dots);
+      }
+    }
+    const img = t ? t.image : m.image;
     ui.backdrop.classList.toggle("show", !!img);
-    if (img) ui.backdrop.style.backgroundImage = `url("${img.replace(/"/g, "%22")}")`;
+    if (img) ui.backdrop.style.backgroundImage = cssUrl(img);
   }
 
   function focus() {
-    for (const l of lines) for (const x of l.items) x.node.classList.remove("focus");
-    shadow.querySelectorAll(".row.cur").forEach((r) => r.classList.remove("cur"));
+    shadow.querySelectorAll(".focus, .row.cur").forEach((n) => n.classList.remove("focus", "cur"));
     const l = lines[li];
-    if (!l || !l.items.length) return;
+    if (!l || !l.items.length) { ui.app.classList.remove("rowsmode"); ui.rows.style.transform = ""; renderInfo(); return; }
     const x = l.items[l.col];
-    x.node.classList.add("focus");
     colMemory.set(l.kind + ":" + l.title, l.col);
     host.setAttribute("data-focus", x.item.label);
-    if (l.kind === "tiles" || l.kind === "chips") {
+    const inRows = l.kind === "tiles" || l.kind === "chips";
+    ui.app.classList.toggle("rowsmode", inRows);
+    if (inRows) {
+      x.node.classList.add("focus");
       l.rowNode.classList.add("cur");
-      ui.rows.style.transform = `translateY(${-l.rowNode.offsetTop}px)`;
+      ui.rows.style.transform = `translateY(${-l.rowNode._y}vh)`;
       if (l.kind === "tiles") {
-        renderInfo(model, x.item);
+        renderInfo(x.item);
         // scroll the row only once the focused tile would leave the right side
         const start = l.track.children[0].offsetLeft, view = l.track.clientWidth;
-        const off = Math.max(0, x.node.offsetLeft + x.node.offsetWidth * 1.6 - view);
+        const off = Math.max(0, x.node.offsetLeft + x.node.offsetWidth * 1.5 - view);
         l.track.style.transform = `translateX(${-Math.min(off, Math.max(0, x.node.offsetLeft - start))}px)`;
         if (l.items.length - l.col <= 3) nudgeLazyLoad(x.item.el);
-        // near the last row: let the site load more rows below
-        if (lines.length - li <= 2) nudgeLazyLoad(document.scrollingElement.lastElementChild || document.body, true);
+        if (lines.length - li <= 2) nudgeLazyLoad(null, true);
+      } else {
+        const nx = lines[li + 1];
+        renderInfo(nx && nx.kind === "tiles" ? nx.items[nx.col].item : null);
       }
     } else {
-      if (l.kind === "tabs") x.node.scrollIntoView({ block: "nearest", inline: "nearest" });
       ui.rows.style.transform = "";
-      renderInfo(model);
+      if (l.kind === "hero" && banner) bannerIdx = l.col;
+      renderInfo();
+      x.node.classList.add("focus");
+      if (l.kind === "tabs") x.node.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 
@@ -187,7 +268,7 @@
   function nudgeLazyLoad(target, toEnd) {
     try {
       if (toEnd) window.scrollTo(0, document.documentElement.scrollHeight);
-      else target.scrollIntoView({ block: "nearest", inline: "end" });
+      else if (target && target.isConnected) target.scrollIntoView({ block: "nearest", inline: "end" });
     } catch (_) {}
   }
 
@@ -201,73 +282,135 @@
       return;
     }
     const n = li + (dir === "down" ? 1 : -1);
-    if (n >= 0 && n < lines.length) {
-      // land on the item nearest in x when moving between button lines; tiles keep their column
-      li = n;
-      focus();
-    }
+    if (n >= 0 && n < lines.length) { li = n; focus(); }
   }
 
   function choose() {
     const l = lines[li];
-    if (!l) return;
+    if (!l || !l.items.length) return;
     const it = l.items[l.col].item;
+    if (!live || !it.el || !it.el.isConnected) {     // drawn from the cache: wait for the real page
+      pendingChoose = { kind: l.kind, title: l.title, label: it.label };
+      reread(true);
+      return;
+    }
     const target = it.el;
-    if (!target || !target.isConnected) { reread(true); return; }
     const before = location.href;
+    setLoading(true);
+    setTimeout(() => setLoading(false), 4000);
     target.click();
     // A link the site didn't handle in script: follow it ourselves.
-    const href = target.closest && target.closest("a[href]") && target.closest("a[href]").href;
-    if (href && !href.startsWith("javascript:")) setTimeout(() => { if (location.href === before && !document.fullscreenElement && !document.querySelector("[data-faction-tv-box]")) location.assign(href); }, 600);
+    const a = target.closest && target.closest("a[href]");
+    const href = a && a.href;
+    if (href && !href.startsWith("javascript:")) setTimeout(() => {
+      if (location.href === before && !document.fullscreenElement && !document.querySelector("[data-faction-tv-box]")) location.assign(href);
+    }, 600);
     setTimeout(() => reread(true), 450);
   }
 
   function back() {
     const l = lines[li];
-    const firstContent = Math.max(0, lines.findIndex((x) => x.kind === "actions" || x.kind === "tiles"));
-    if (l && (l.kind === "tiles" || l.kind === "chips") && li > firstContent + 1) { li = firstContent; focus(); return; }
+    const home = Math.max(0, lines.findIndex((x) => x.kind === "hero" || x.kind === "tiles"));
+    if (l && li !== home) { li = home; focus(); return; }
+    setLoading(true);
     if (history.length > 1) history.back();
     else send({ t: "browser:back-out" });
   }
 
+  // ------------------------------------------------------------------ cache (no flash on revisits)
+  function saveCache(m) {
+    try {
+      const lite = { kind: "browse", title: m.title, siteName: m.siteName, description: m.description, image: m.image, logo: m.logo,
+        tabs: m.tabs.map((t) => ({ label: t.label, current: t.current })), actions: m.actions.map((a) => ({ label: a.label })),
+        rows: m.rows.slice(0, 12).map((r) => ({ title: r.title, banner: r.banner, chips: r.chips.map((c) => ({ label: c.label, current: c.current })),
+          tiles: r.tiles.slice(0, 30).map((t) => ({ label: t.label, image: t.image, subtitle: t.subtitle, wide: t.wide })) })) };
+      sessionStorage.setItem(CACHE + location.pathname, JSON.stringify(lite));
+    } catch (_) {}
+  }
+  function loadCache() {
+    try { return JSON.parse(sessionStorage.getItem(CACHE + location.pathname) || "null"); } catch (_) { return null; }
+  }
+  // Cover the page with the last screen for this address, or a loading screen.
+  function cover() {
+    const cached = loadCache();
+    model = cached || { kind: "browse", title: "", tabs: [], actions: [], rows: [] };
+    lastSig = "";
+    render();
+    setLoading(true);
+    setActive(true);
+  }
+
   // ------------------------------------------------------------------ reading the page
-  let readTimer = 0, primed = false;
+  let readTimer = 0, primed = false, sideCount = 0;
   function reread(now) {
     clearTimeout(readTimer);
-    readTimer = setTimeout(doRead, now ? 0 : 350);
+    readTimer = setTimeout(doRead, now ? 0 : 250);
   }
   function doRead() {
     if (!enabled) return;
+    if (!document.body) return reread();
     let m;
     try { m = Read.read(document, window, adapter); } catch (e) { console.warn("faction tvapp:", e); return; }
-    const show = m.kind === "browse" && !userHidden;
-    const sig = JSON.stringify([m.kind, m.title, m.actions && m.actions.map((a) => a.label), m.tabs.map((t) => t.label),
+    const urlSide = (adapter.player && adapter.player.test(location.pathname)) || (adapter.form && adapter.form.test(location.pathname));
+    // Step aside for the player or a form only once it's certain (two reads in a row, or the address says so).
+    if (m.kind !== "browse") {
+      sideCount++;
+      if (urlSide || sideCount >= 2 || document.fullscreenElement) { model = m; live = false; setLoading(false); setActive(false); }
+      else reread();
+      return;
+    }
+    sideCount = 0;
+    if (!m.rows.length && !m.actions.length) {
+      // Still loading: keep the cover up; show the website if the page never becomes readable.
+      if (!live && Date.now() - loadStart > GIVE_UP_MS) { setLoading(false); setActive(false); host.setAttribute("data-kind", "unreadable"); return; }
+      return reread();
+    }
+    const sig = JSON.stringify([m.title, m.actions.map((a) => a.label), m.tabs.map((t) => t.label),
       m.rows.map((r) => [r.title, r.chips.map((c) => c.label + c.current), r.tiles.map((t) => t.label + t.image)])]);
+    const wasLive = live;
     model = m;
-    if (show && sig !== lastSig) render();
-    lastSig = sig;
-    setActive(show);
-    if (show && !primed) { primed = true; primeLazy(); }
+    live = true;
+    setLoading(false);
+    if (sig !== lastSig) {
+      lastSig = sig;
+      if (!wasLive) {         // fade from the cover to the real screen
+        ui.stage.classList.add("swap");
+        setTimeout(() => { render(); ui.stage.classList.remove("swap"); runPending(); }, 140);
+      } else render();
+      saveCache(m);
+    } else runPending();
+    setActive(!userHidden);
+    if (!primed) { primed = true; primeLazy(); }
+  }
+  function runPending() {
+    if (!pendingChoose) return;
+    const p = pendingChoose; pendingChoose = null;
+    const i = lines.findIndex((l) => l.kind === p.kind && l.title === p.title);
+    const c = i >= 0 ? lines[i].items.findIndex((x) => x.item.label === p.label) : -1;
+    if (c >= 0) { li = i; lines[i].col = c; focus(); choose(); }
   }
   // First visit: scroll through the hidden page once so lazily loaded rows appear.
   async function primeLazy() {
     const H = () => document.documentElement.scrollHeight;
-    for (let y = 0, i = 0; y < H() && i < 12; y += innerHeight, i++) {
+    for (let y = 0, i = 0; y < H() && i < 14; y += innerHeight, i++) {
       window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 140));
     }
     window.scrollTo(0, 0);
     reread();
   }
 
-  new MutationObserver((recs) => {
-    if (recs.every((r) => host && host.contains(r.target))) return;
-    reread();
-  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "class", "aria-selected", "data-selected", "hidden"] });
   let lastHref = location.href;
   setInterval(() => {
-    if (location.href !== lastHref) { lastHref = location.href; userHidden = false; primed = false; colMemory.clear(); reread(true); }
-  }, 400);
+    if (location.href === lastHref) return;
+    lastHref = location.href;
+    // Same document, new page (the site routes in script): keep a cover up until the new page is read.
+    userHidden = false; primed = false; live = false; sideCount = 0; bannerIdx = 0; loadStart = Date.now();
+    colMemory.clear();
+    const side = (adapter.player && adapter.player.test(location.pathname)) || (adapter.form && adapter.form.test(location.pathname));
+    if (side) { setLoading(false); setActive(false); } else cover();
+    reread(true);
+  }, 300);
   document.addEventListener("fullscreenchange", () => reread(true));
   document.addEventListener("play", () => reread(true), true);
   document.addEventListener("pause", () => reread(true), true);
@@ -276,8 +419,8 @@
   window.addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
     const act = Keys.action(e);
-    if (act === "menu" && model && model.kind === "browse") {   // toggle website / TV view
-      userHidden = !userHidden; setActive(!userHidden); if (!userHidden) render();
+    if (act === "menu" && model && model.kind === "browse" && live) {   // toggle website / TV view
+      userHidden = !userHidden; setActive(!userHidden);
       e.preventDefault(); e.stopImmediatePropagation(); return;
     }
     if (!api.active || !act) return;
@@ -290,8 +433,20 @@
   window.addEventListener("keyup", (e) => { if (api.active && Keys.action(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 
   send({ t: "settings:get" }).then((s) => {
-    if (s && s.tvapp === false) { enabled = false; setActive(false); }
+    if (s && s.tvapp === false) { enabled = false; setLoading(false); setActive(false); }
   });
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => reread(true), { once: true });
-  else reread(true);
+
+  // Start: cover now (document_start, before the site paints), unless this is the player or a form.
+  const sideAtStart = (adapter.player && adapter.player.test(location.pathname)) || (adapter.form && adapter.form.test(location.pathname));
+  if (!sideAtStart) {
+    ensureUI();
+    ui.app.style.transition = "none";      // no fade-in on a fresh page: the site must never show first
+    cover();
+    requestAnimationFrame(() => requestAnimationFrame(() => { ui.app.style.transition = ""; }));
+  }
+  new MutationObserver((recs) => {
+    if (recs.every((r) => host && (r.target === host || host.contains(r.target)))) return;
+    reread();
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "class", "aria-selected", "data-selected", "hidden"] });
+  reread();
 })();

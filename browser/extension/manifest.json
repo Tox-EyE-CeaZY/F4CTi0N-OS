@@ -18,7 +18,13 @@
       "all_frames": true,
       "match_about_blank": true,
       "run_at": "document_idle",
-      "js": ["lib/keys.js", "lib/spatial.js", "lib/osk.js", "lib/tvapp-read.js", "lib/tvapp-sites.js", "content/tvapp.js", "content/style.js", "content/overlay.js"]
+      "js": ["lib/keys.js", "lib/spatial.js", "lib/osk.js", "content/style.js", "content/overlay.js"]
+    },
+    {
+      "matches": ["<all_urls>"],
+      "exclude_matches": ["file:///usr/share/faction/browser/extension/newtab/index.html"],
+      "run_at": "document_start",
+      "js": ["lib/keys.js", "lib/tvapp-sites.js", "lib/tvapp-read.js", "content/tvapp.js"]
     },
     {
       "matches": ["https://www.youtube.com/tv*"],
