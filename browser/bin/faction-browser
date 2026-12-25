@@ -170,6 +170,52 @@ else
   if [ ${#args[@]} -eq 0 ] && [ "$engine" != chrome ]; then args=("$START_PAGE"); fi
 fi
 
+# Overlay builds before 1.0.21 had no update_url. Chrome uses the policy's update URL only for the
+# first install of a force-installed extension and the manifest's afterwards, so those copies never
+# updated (the TV stayed on 1.0.13). Once, while Chrome is closed: drop such a copy and its profile
+# entry, and the policy installs the current build on this start. Only the overlay is touched.
+OVERLAY_ID="mokjfccjecogefgboilnhdkgbcpimamh"
+repair_stuck_overlay() {
+  local profile="${FACTION_CHROME_PROFILE:-$HOME/.var/app/$CHROME_REF/config/google-chrome/Default}"
+  [ -d "$profile/Extensions/$OVERLAY_ID" ] || return 0
+  # Chrome running (its profile lock is held and a Chrome process is up): leave it for next time.
+  if [ -L "$profile/../SingletonLock" ] && pgrep -u "$(id -u)" -f "/app/$CHROME_REF/|$CHROME_REF " >/dev/null 2>&1; then
+    return 0
+  fi
+  python3 - "$profile" "$OVERLAY_ID" <<'PY' || true
+import json, os, shutil, sys
+profile, ext = sys.argv[1], sys.argv[2]
+root = os.path.join(profile, "Extensions", ext)
+stale = []
+for v in os.listdir(root):
+    try:
+        with open(os.path.join(root, v, "manifest.json")) as f:
+            if "update_url" in json.load(f):
+                continue
+    except (OSError, ValueError):
+        pass
+    stale.append(v)
+if not stale:
+    sys.exit(0)
+for v in stale:
+    shutil.rmtree(os.path.join(root, v), ignore_errors=True)
+for name in ("Preferences", "Secure Preferences"):
+    path = os.path.join(profile, name)
+    try:
+        with open(path) as f:
+            prefs = json.load(f)
+    except (OSError, ValueError):
+        continue
+    prefs.get("extensions", {}).get("settings", {}).pop(ext, None)
+    prefs.get("protection", {}).get("macs", {}).get("extensions", {}).get("settings", {}).pop(ext, None)
+    tmp = path + ".faction-tmp"
+    with open(tmp, "w") as f:
+        json.dump(prefs, f)
+    os.replace(tmp, path)
+print("faction-browser: reinstalling the TV overlay (old build without updates)", file=sys.stderr)
+PY
+}
+
 case "$engine" in
   chrome)
     # Branded Chrome ignores --load-extension (Chrome 137+); the overlay is force-installed by
@@ -178,6 +224,7 @@ case "$engine" in
       echo "faction-browser: Google Chrome is not installed. Find it in the Faction Store." >&2
       exit 127
     fi
+    repair_stuck_overlay
     exec flatpak run --branch=stable "$CHROME_REF" "${flags[@]}" "${args[@]}"
     ;;
   chromium|*)
