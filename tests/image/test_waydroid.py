@@ -154,3 +154,27 @@ def test_launch_keeps_each_flavors_data_apart(tmp_path):
     assert (share / "waydroid/data/tablet-app").exists() and (share / "waydroid-tv/data").exists()
     assert (share / "applications/waydroid.com.example.desktop").exists()
     assert (tmp_path / "state/faction/waydroid-flavor").read_text().strip() == "tablet"
+
+
+def test_android_stuck_booting_is_closed_with_a_toast(tmp_path):
+    # waydroid never reports sys.boot_completed=1: the TV used to sit on a loading screen for an hour.
+    bindir, calls = _stubs(tmp_path, {"waydroid": '[ "$1" = prop ] && echo 0; exit 0', "systemctl": "exit 0",
+                                      "cage": "sleep 20", "xwininfo": "exit 0", "xprop": "exit 0",
+                                      "gdbus": "exit 0"})
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1",
+               FACTION_WAYDROID_BOOT_S="1", FACTION_WAYDROID_BOOT_STEP_S="1")
+    r = subprocess.run(["bash", str(LAUNCH)], env=env, timeout=15)
+    assert r.returncode != 0
+    assert "Android didn't start" in calls.read_text()
+    assert "still not booted" in (tmp_path / "state/faction/waydroid.log").read_text()
+
+
+def test_android_that_boots_is_left_alone(tmp_path):
+    bindir, calls = _stubs(tmp_path, {"waydroid": '[ "$1" = prop ] && echo 1; exit 0', "systemctl": "exit 0",
+                                      "cage": "sleep 3", "xwininfo": "exit 0", "xprop": "exit 0",
+                                      "gdbus": "exit 0"})
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1",
+               FACTION_WAYDROID_BOOT_S="1", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=15).returncode == 0
+    assert "gdbus" not in calls.read_text()
+    assert "android booted" in (tmp_path / "state/faction/waydroid.log").read_text()
