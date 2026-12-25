@@ -96,6 +96,29 @@ mark_window() {   # cage pid
   echo "cage window not found"
 }
 
+# Android can hang while booting (bad image, GPU driver), leaving the TV on a loading screen
+# forever. Give it FACTION_WAYDROID_BOOT_S (first boot of a new image is the slow one), then say so
+# on screen, log what Waydroid reports and close the window.
+boot_watch() {   # cage pid
+  local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0
+  while kill -0 "$1" 2>/dev/null; do
+    if [ "$(waydroid prop get sys.boot_completed 2>/dev/null | tr -dc 0-9)" = 1 ]; then
+      echo "android booted after ${t}s"
+      return
+    fi
+    if [ "$t" -ge "$limit" ]; then
+      echo "android still not booted after ${t}s: giving up"
+      waydroid status 2>&1
+      tail -n 60 "${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/waydroid.log" 2>&1
+      notify "Android didn't start" "It was still starting after $((limit / 60)) minutes. Details: ~/.local/state/faction/waydroid.log"
+      kill "$1" 2>/dev/null
+      return
+    fi
+    sleep "$step"
+    t=$((t + step))
+  done
+}
+
 started=$SECONDS
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
   # cage picks its X11 backend from $DISPLAY; size its one output to the TV.
@@ -103,7 +126,13 @@ if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; the
     'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; exec waydroid "$@"' _ "$size" "$@" &
   cage_pid=$!
   mark_window "$cage_pid"
+  boot_watch "$cage_pid" &
+  watch_pid=$!
   wait "$cage_pid"
+  rc=$?
+  kill "$watch_pid" 2>/dev/null
+  wait "$watch_pid" 2>/dev/null
+  (exit "$rc")
 else
   waydroid "$@"      # already on a Wayland desktop (Desktop mode)
 fi
