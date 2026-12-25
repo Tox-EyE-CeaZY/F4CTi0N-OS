@@ -50,10 +50,13 @@ jobs:
           # manifest major.minor + this workflow's run number.
           base_version=$(jq -r .version browser/extension/manifest.json | cut -d. -f1-2)
           version="$base_version.${{ github.run_number }}"
-          cp -r browser/extension "$RUNNER_TEMP/extension"
-          jq --arg v "$version" '.version = $v' browser/extension/manifest.json > "$RUNNER_TEMP/extension/manifest.json"
-          npx --yes crx3@1 -p "$RUNNER_TEMP/key.pem" -o faction-tv.crx "$RUNNER_TEMP/extension"
           base="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          cp -r browser/extension "$RUNNER_TEMP/extension"
+          # update_url: Chrome takes the policy's URL only for the first install of a force-installed
+          # extension; later updates come from the manifest's, and without one it never updated.
+          jq --arg v "$version" --arg u "$base/update.xml" '.version = $v | .update_url = $u' \
+            browser/extension/manifest.json > "$RUNNER_TEMP/extension/manifest.json"
+          npx --yes crx3@1 -p "$RUNNER_TEMP/key.pem" -o faction-tv.crx "$RUNNER_TEMP/extension"
           cat > update.xml <<XML
           <?xml version='1.0' encoding='UTF-8'?>
           <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>

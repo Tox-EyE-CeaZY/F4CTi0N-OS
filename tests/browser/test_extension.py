@@ -218,3 +218,42 @@ def test_chrome_keeps_updating_the_tv_overlay(tmp_path):
     assert "--class=faction-browser" in chrome
     assert not any(a.startswith("--check-for-update-interval") for a in chrome)
     assert "--check-for-update-interval=31536000" in launch("chromium")
+
+
+def test_chrome_launch_repairs_an_overlay_copy_that_cannot_update(tmp_path):
+    """Overlay builds without update_url never update under Chrome (the policy's URL only covers
+    the first install). With Chrome closed, the launcher drops such a copy and its profile entry so
+    the policy reinstalls the current build; copies that can update are left alone."""
+    (tmp_path / "flatpak").write_text('#!/bin/sh\n[ "$1" = run ] && { shift 2; printf "%s\\n" "$@"; }\nexit 0\n')
+    (tmp_path / "flatpak").chmod(0o755)
+    (tmp_path / ".local/share/flatpak/app/com.google.Chrome/current/active").mkdir(parents=True)
+    ext = "mokjfccjecogefgboilnhdkgbcpimamh"
+    profile = tmp_path / "profile"
+    old = profile / "Extensions" / ext / "1.0.13_0"
+    old.mkdir(parents=True)
+    (old / "manifest.json").write_text(json.dumps({"version": "1.0.13"}))
+    prefs = {"extensions": {"settings": {ext: {"path": f"{ext}/1.0.13_0"}, "other": {"path": "x"}}}}
+    (profile / "Preferences").write_text(json.dumps(prefs))
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "FACTION_TIER": "full",
+           "XDG_RUNTIME_DIR": str(tmp_path), "FACTION_BROWSER_SCALE": "1",
+           "FACTION_CHROME_PROFILE": str(profile)}
+
+    def launch():
+        subprocess.run(["bash", str(ROOT / "browser/bin/faction-browser"), "--engine", "chrome"],
+                       env=env, capture_output=True, text=True, check=True)
+
+    launch()
+    assert not old.exists()
+    settings = json.loads((profile / "Preferences").read_text())["extensions"]["settings"]
+    assert ext not in settings and "other" in settings
+    # The reinstalled build carries update_url: left alone from now on.
+    new = profile / "Extensions" / ext / "1.0.21_0"
+    new.mkdir(parents=True)
+    (new / "manifest.json").write_text(json.dumps({"version": "1.0.21", "update_url": "https://x/update.xml"}))
+    launch()
+    assert new.exists()
+
+
+def test_crx_build_sets_update_url():
+    wf = (ROOT / ".github/workflows/browser-crx.yml").read_text()
+    assert ".update_url = $u" in wf and '--arg u "$base/update.xml"' in wf
