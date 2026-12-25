@@ -101,7 +101,9 @@ def test_setup_switches_flavor_and_marks_it(tmp_path):
     assert "waydroid init -f -s GAPPS -c https://waydroid-atv.github.io/ota/a16-tv/system " \
            "-v https://waydroid-atv.github.io/ota/a16-tv/vendor -r lineage" in log
     assert (lib / "faction-flavor").read_text().strip() == "tv"
-    assert "ro.hardware.gralloc=default" in (lib / "waydroid_base.prop").read_text()  # TV keeps its own
+    prop = (lib / "waydroid_base.prop").read_text()
+    assert "ro.hardware.gralloc=default" in prop                  # TV keeps its own
+    assert "atv.setup.bt_remote_pairing=false" in prop            # no "hold Back + Home" pairing screen
     calls.unlink()
     assert subprocess.run(["bash", str(SETUP), "tv"], env=env).returncode == 0
     assert "init" not in calls.read_text()          # already tv: nothing downloaded
