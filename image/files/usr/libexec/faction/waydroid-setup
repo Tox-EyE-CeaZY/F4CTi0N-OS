@@ -94,6 +94,12 @@ if [ -w "$PROP" ]; then
   setprop persist.waydroid.udev true        # controllers and remotes reach Android as input devices
   setprop persist.waydroid.uevent true
   [ -n "$F_GRALLOC" ] && setprop ro.hardware.gralloc "$F_GRALLOC"
+  if [ "$(current)" = tv ]; then
+    # Android TV's setup waits on "hold Back + Home to pair your remote", a Bluetooth pairing
+    # Android can't do here: the TV's remotes and controllers come in from the host instead.
+    # (WayDroid-ATV's documented workaround.)
+    setprop atv.setup.bt_remote_pairing false
+  fi
 fi
 
 # SELinux policy Android needs (see the .cil). Loaded once per policy version; ~20 s the first time.
