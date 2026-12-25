@@ -98,18 +98,23 @@ mark_window() {   # cage pid
 
 # Android can hang while booting (bad image, GPU driver), leaving the TV on a loading screen
 # forever. Give it FACTION_WAYDROID_BOOT_S (first boot of a new image is the slow one), then say so
-# on screen, log what Waydroid reports and close the window.
-boot_watch() {   # cage pid
-  local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0
+# on screen, log what Waydroid reports and close the window. Readiness comes from Waydroid's own
+# log ("Android with user 0 is ready"): `waydroid prop get` answers "session is stopped" to the TV
+# user even while Android runs. If the log can't be read, never close anything.
+boot_watch() {   # cage pid, log line count at launch
+  local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0 from=$2
+  local wlog="${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/waydroid.log"
+  [ -r "$wlog" ] || { echo "can't read $wlog: no boot watchdog"; return; }
   while kill -0 "$1" 2>/dev/null; do
-    if [ "$(waydroid prop get sys.boot_completed 2>/dev/null | tr -dc 0-9)" = 1 ]; then
+    [ "$(wc -l < "$wlog")" -lt "$from" ] && from=0     # log rotated
+    if tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; then
       echo "android booted after ${t}s"
       return
     fi
     if [ "$t" -ge "$limit" ]; then
       echo "android still not booted after ${t}s: giving up"
       waydroid status 2>&1
-      tail -n 60 "${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/waydroid.log" 2>&1
+      tail -n 60 "$wlog" 2>&1
       notify "Android didn't start" "It was still starting after $((limit / 60)) minutes. Details: ~/.local/state/faction/waydroid.log"
       kill "$1" 2>/dev/null
       return
@@ -122,11 +127,12 @@ boot_watch() {   # cage pid
 started=$SECONDS
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
   # cage picks its X11 backend from $DISPLAY; size its one output to the TV.
+  log_at=$(wc -l < "${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/waydroid.log" 2>/dev/null || echo 0)
   env -u WAYLAND_DISPLAY cage -- bash -c \
     'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; exec waydroid "$@"' _ "$size" "$@" &
   cage_pid=$!
   mark_window "$cage_pid"
-  boot_watch "$cage_pid" &
+  boot_watch "$cage_pid" "$log_at" &
   watch_pid=$!
   wait "$cage_pid"
   rc=$?

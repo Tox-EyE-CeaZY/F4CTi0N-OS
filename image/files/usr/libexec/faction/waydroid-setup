@@ -96,4 +96,15 @@ if [ -w "$PROP" ]; then
   [ -n "$F_GRALLOC" ] && setprop ro.hardware.gralloc "$F_GRALLOC"
 fi
 
+# SELinux policy Android needs (see the .cil). Loaded once per policy version; ~20 s the first time.
+POLICY=${FACTION_WAYDROID_POLICY:-/usr/share/faction/selinux/faction-waydroid.cil}
+if [ -r "$POLICY" ] && command -v semodule >/dev/null && selinuxenabled 2>/dev/null; then
+  sum=$(sha256sum "$POLICY" | cut -d' ' -f1)
+  if [ "$(cat "$LIB/faction-selinux.sha" 2>/dev/null)" != "$sum" ] || ! semodule -l 2>/dev/null | grep -qx faction-waydroid; then
+    echo "loading SELinux module faction-waydroid"
+    if semodule -i "$POLICY"; then echo "$sum" > "$LIB/faction-selinux.sha"
+    else echo "could not load the SELinux module: Android may show a black screen" >&2; fi
+  fi
+fi
+
 systemctl start waydroid-container.service || { echo "waydroid-container failed to start" >&2; exit 6; }

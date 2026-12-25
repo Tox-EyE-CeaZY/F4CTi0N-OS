@@ -1,0 +1,8 @@
+; Android apps (Waydroid 1.6 on Fedora/Bazzite): Android's processes run as spc_t and talk to the
+; host side of Waydroid (container_runtime_t) over binder. The stock policy denies it (waydroid
+; issue #2440), so the HALs never register, nothing gets focus, and the TV shows black, then grey.
+; Loaded by /usr/libexec/faction/waydroid-setup. Only binder between these two types.
+(allow spc_t container_runtime_t (binder (call transfer)))
+(allow container_runtime_t spc_t (binder (call transfer)))
+(allow spc_t container_runtime_t (fd (use)))
+(allow container_runtime_t spc_t (fd (use)))

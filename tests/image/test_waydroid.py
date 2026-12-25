@@ -156,25 +156,52 @@ def test_launch_keeps_each_flavors_data_apart(tmp_path):
     assert (tmp_path / "state/faction/waydroid-flavor").read_text().strip() == "tablet"
 
 
-def test_android_stuck_booting_is_closed_with_a_toast(tmp_path):
-    # waydroid never reports sys.boot_completed=1: the TV used to sit on a loading screen for an hour.
-    bindir, calls = _stubs(tmp_path, {"waydroid": '[ "$1" = prop ] && echo 0; exit 0', "systemctl": "exit 0",
-                                      "cage": "sleep 20", "xwininfo": "exit 0", "xprop": "exit 0",
+def _boot_env(tmp_path, ready: bool, cage="sleep 20"):
+    lib = tmp_path / "lib"
+    lib.mkdir(exist_ok=True)
+    (lib / "waydroid.log").write_text("old run: Android with user 0 is ready\n")   # must not count
+    wd = f'echo "[x] Android with user 0 is ready" >> "{lib}/waydroid.log"' if ready else ""
+    # `prop get` lies ("session is stopped") for the TV user, so it must not be used
+    bindir, calls = _stubs(tmp_path, {"waydroid": f'[ "$1" = show-full-ui ] && {{ {wd or ":"}; }}; '
+                                                  f'[ "$1" = prop ] && echo "session is stopped"; exit 0',
+                                      "systemctl": "exit 0", "cage": f"waydroid show-full-ui; {cage}",
+                                      "xwininfo": "exit 0", "xprop": "exit 0",
                                       "gdbus": "exit 0"})
-    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1",
-               FACTION_WAYDROID_BOOT_S="1", FACTION_WAYDROID_BOOT_STEP_S="1")
-    r = subprocess.run(["bash", str(LAUNCH)], env=env, timeout=15)
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1", FACTION_WAYDROID_LIB=str(lib),
+               FACTION_WAYDROID_BOOT_S="2", FACTION_WAYDROID_BOOT_STEP_S="1")
+    return env, calls
+
+
+def test_android_stuck_booting_is_closed_with_a_toast(tmp_path):
+    # Android never says it's ready: the TV used to sit on a loading screen for an hour.
+    env, calls = _boot_env(tmp_path, ready=False)
+    r = subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20)
     assert r.returncode != 0
     assert "Android didn't start" in calls.read_text()
     assert "still not booted" in (tmp_path / "state/faction/waydroid.log").read_text()
 
 
 def test_android_that_boots_is_left_alone(tmp_path):
-    bindir, calls = _stubs(tmp_path, {"waydroid": '[ "$1" = prop ] && echo 1; exit 0', "systemctl": "exit 0",
-                                      "cage": "sleep 3", "xwininfo": "exit 0", "xprop": "exit 0",
-                                      "gdbus": "exit 0"})
-    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1",
-               FACTION_WAYDROID_BOOT_S="1", FACTION_WAYDROID_BOOT_STEP_S="1")
-    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=15).returncode == 0
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 4")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
     assert "gdbus" not in calls.read_text()
     assert "android booted" in (tmp_path / "state/faction/waydroid.log").read_text()
+
+
+def test_setup_loads_the_selinux_module_once(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    pol = FILES / "usr/share/faction/selinux/faction-waydroid.cil"
+    assert "(allow spc_t container_runtime_t (binder (call transfer)))" in pol.read_text()
+    bindir = Path(env["PATH"].split(":")[0])
+    for name, body in {"selinuxenabled": "exit 0", "semodule": f'[ "$1" = -l ] && cat "{tmp_path}/mods" 2>/dev/null; '
+                       f'[ "$1" = -i ] && echo faction-waydroid > "{tmp_path}/mods"; exit 0'}.items():
+        (bindir / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{calls}"\n{body}\n')
+        (bindir / name).chmod(0o755)
+    env["FACTION_WAYDROID_POLICY"] = str(pol)
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    assert f"semodule -i {pol}" in calls.read_text()
+    calls.unlink()
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    assert "semodule -i" not in calls.read_text()        # already loaded, same version
