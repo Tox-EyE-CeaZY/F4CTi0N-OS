@@ -6,7 +6,9 @@ The shell window is tagged SHELL_APPID.
 
 Several apps can run at once (Apple TV style). Each launch is tracked by its library id; tapping
 an app that is already open brings it to the front instead of starting a second copy, and the
-recents switcher (double-tap Home) lists what is open. Home leaves the app running behind the shell.
+recents switcher (double-tap Home) lists what is open. Home leaves the app open behind the shell,
+and after FREEZE_DELAY_S it is frozen (console-style suspend, freeze.py) unless it is playing music,
+showing picture-in-picture or downloading; it is thawed the moment it comes back to the front.
 
 Steam is special: under `gamescope -e` the Steam client is the session controller. It writes the
 base-layer focus itself and its own overlay windows (STEAM_OVERLAY) take the keyboard whenever they
@@ -19,6 +21,8 @@ outside gamescope they are no-ops.
 """
 from __future__ import annotations
 
+import atexit
+import json
 import logging
 import os
 import re
@@ -27,7 +31,10 @@ import subprocess
 import threading
 import time
 import zlib
+from pathlib import Path
 from typing import Callable
+
+from .freeze import Freezer
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +48,9 @@ STEAM_STUCK_S = 8.0               # Steam client gone but its helpers still up: 
 GUARD_INTERVAL_S = 1.5
 LATE_WINDOW_S = 1200.0           # after the launch watch, keep looking this long for a window (first-run downloads)
 LATE_WINDOW_POLL_S = 2.0
+FREEZE_DELAY_S = 3.0             # behind Faction this long before an app is frozen (quick Home-and-back stays cheap)
+FREEZE_CHECK_S = 3.0             # how often apps behind Faction are looked at (music stopped? download done?)
+DOWNLOAD_ACTIVE_S = 30.0         # a partial download written to this recently = still downloading
 Runner = Callable[[list[str]], "subprocess.CompletedProcess"]
 
 # xwininfo: WxH+x+y  +x+y; off-screen windows print "+-100+-100"
@@ -53,6 +63,24 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
         return subprocess.run(argv, capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(argv, 1, "", "")
+
+
+_freeze_cache: tuple[float, bool] = (-1e9, True)
+
+
+def _freeze_setting() -> bool:
+    """Settings: apps.freeze_on_home (default on). Read at most every 5 s."""
+    global _freeze_cache
+    now = time.monotonic()
+    if now - _freeze_cache[0] > 5.0:
+        on = True
+        try:
+            from faction.common import settings
+            on = settings.load().get("apps.freeze_on_home", True) not in (False, "false", "off", 0)
+        except Exception:
+            pass
+        _freeze_cache = (now, on)
+    return _freeze_cache[1]
 
 
 def is_steam_client(entry: dict | None) -> bool:
@@ -125,6 +153,8 @@ class App:
         self.rejected: set[str] = set()      # windows known not to be its own (skip re-reading them)
         self.rejected_handed_off = False     # rejected was built before the launcher handed off
         self.main_seen = False               # a window big enough to be the app itself got tagged
+        self.bg_since: float | None = None   # when it last went behind Faction or another app
+        self.keep_reason = ""                # why it isn't frozen right now ("" = nothing said yet)
 
     @property
     def id(self) -> str:
@@ -140,7 +170,7 @@ class Session:
     def __init__(self, runner: Runner = _run, env: dict | None = None, watch: bool = True,
                  clock: Callable[[], float] = time.monotonic,
                  procs: Callable[[], dict[int, list[str]]] = _proc_cmdlines,
-                 kill: Callable[[int, int], None] = os.kill):
+                 kill: Callable[[int, int], None] = os.kill, freezer: Freezer | None = None):
         self._run = runner
         self._watch = watch
         self._clock, self._procs, self._kill = clock, procs, kill
@@ -154,6 +184,12 @@ class Session:
         self._overlays: dict[str, bool] = {}           # window -> is a STEAM_OVERLAY (cache)
         self._lock = threading.RLock()
         self._guard: threading.Thread | None = None
+        self.freezer = freezer if freezer is not None else Freezer()
+        self._freeze_thread: threading.Thread | None = None
+        # Set by the shell: (entry, pids) -> reason to keep this app running ("playing", "pip"), or "".
+        self.keep_running: Callable[[dict, set[int]], str] | None = None
+        # Set by the shell: is freezing on? Default: the apps.freeze_on_home setting.
+        self.freeze_enabled: Callable[[], bool] = _freeze_setting
 
     # ----- compatibility: the front app -----
     @property
@@ -494,12 +530,18 @@ class Session:
                 excluded = {int(str(w), 0) for w in (self.shell_wid, self.overlay_wid)
                             if w and re.fullmatch(r"0x[0-9a-fA-F]+|[0-9]+", str(w))}
                 previous.preview = capture(self.env["DISPLAY"], previous.appid, excluded)
+        if self.front and self.front != app_id and self.front in self.apps:
+            self.apps[self.front].bg_since = self._clock()
+        if app_id and app_id in self.apps:
+            self._thaw(self.apps[app_id])
         self.front = app_id
         if app_id:
             if app_id in self.order:
                 self.order.remove(app_id)
             self.order.insert(0, app_id)
         self.set_focus(self._stack())
+        if any(i != self.front for i in self.apps):
+            self._start_freezer()
 
     def alive(self, app: App, procs: dict[int, list[str]] | None = None) -> bool:
         now = self._clock()
@@ -553,6 +595,8 @@ class Session:
             procs = self._procs() if needs_procs else None
             gone = [i for i, a in list(self.apps.items()) if not self.alive(a, procs)]
             for i in gone:
+                if self.freezer.is_frozen(i):
+                    self.freezer.thaw(i)         # Android: unfreeze the container it leaves behind
                 self.apps.pop(i, None)
                 if i in self.order:
                     self.order.remove(i)
@@ -640,6 +684,174 @@ class Session:
             sleep(GUARD_INTERVAL_S)
         return ticks
 
+    # ----- freezing apps behind Faction (freeze.py) -----
+    def _thaw(self, app: App) -> None:
+        """Before an app is shown or quit. Android is always asked to unfreeze: it may have
+        frozen itself while it slept."""
+        app.keep_reason = ""
+        if self.freezer.is_frozen(app.id):
+            self.freezer.thaw(app.id)
+        elif self._is_android(app):
+            self.freezer.unfreeze_android()
+
+    @staticmethod
+    def _cmdline(pid: int) -> list[str]:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                return [a.decode(errors="replace") for a in f.read().rstrip(b"\0").split(b"\0")]
+        except OSError:
+            return []
+
+    def _is_android(self, app: App) -> bool:
+        if app.id in ("builtin:waydroid", "builtin:android") or app.entry.get("type") == "android":
+            return True
+        if not app.proc_alive():
+            return False
+        return any(any(a.endswith("waydroid-launch") for a in self._cmdline(p)[:2])
+                   for p in self._tree_pids(app.proc.pid))
+
+    def freeze_targets(self, app: App) -> tuple[set[int], bool]:
+        """(pids to stop, whether it is Android). Steam itself (Big Picture) keeps running for its
+        downloads; only the games it started (under Steam's reaper) are frozen."""
+        if self._is_android(app):
+            return set(), True        # the container is frozen; cage and the waydroid client stay up
+        src = app.entry.get("source")
+        if is_steam_client(app.entry):
+            roots = [p for p, argv in self._procs().items()
+                     if argv and argv[0].endswith("reaper") and "SteamLaunch" in argv]
+        elif src == "steam":
+            roots = steam_game_pids(self._procs(), app.appid)
+        elif app.proc_alive():
+            roots = [app.proc.pid]
+        else:
+            roots = []            # a window inside another app's process (web app in the browser)
+        pids: set[int] = set()
+        for r in roots:
+            pids |= self._tree_pids(r)
+        return pids, False
+
+    ANDROID_READY = "/var/lib/waydroid/faction-android-home"   # waydroid-setup writes it once Android is up
+
+    def _ready_to_freeze(self, app: App) -> bool:
+        if self._is_android(app):
+            # never mid-boot: the setup's own waits (controllers, Home key) would run out frozen
+            return os.path.exists(self.ANDROID_READY)
+        if is_steam_client(app.entry):
+            return app.client_seen or app.proc_alive()
+        if app.entry.get("source") == "steam":
+            return app.game_seen
+        return app.main_seen          # still starting (first-run download, installing Chrome): leave it
+
+    @staticmethod
+    def _downloading(home: str | None = None) -> bool:
+        """A browser download in progress: Chromium's .crdownload / Firefox's .part, written lately."""
+        d = Path(home or os.path.expanduser("~")) / "Downloads"
+        try:
+            now = time.time()
+            for f in d.iterdir():
+                if f.suffix in (".crdownload", ".part") and now - f.stat().st_mtime < DOWNLOAD_ACTIVE_S:
+                    return True
+        except OSError:
+            pass
+        return False
+
+    def _native_audio(self, pids: set[int]) -> bool:
+        """A native PipeWire client of these pids is playing. A stopped native client stalls the
+        whole PipeWire graph (other apps' sound loops; pipewire issue #3847), so it isn't frozen.
+        Clients going through pipewire-pulse (Chromium, Proton, most SDL2 games) just underrun."""
+        if not pids:
+            return False
+        out = self._run(["pw-dump", "--no-colors"]).stdout or ""
+        try:
+            objs = json.loads(out) if out.strip() else []
+        except ValueError:
+            return False
+        for o in objs if isinstance(objs, list) else []:
+            info = o.get("info") or {}
+            props = info.get("props") or {}
+            if o.get("type") != "PipeWire:Interface:Node" or info.get("state") != "running":
+                continue
+            if not str(props.get("media.class", "")).startswith("Stream/Output/Audio"):
+                continue
+            if props.get("client.api") == "pipewire-pulse":
+                continue
+            try:
+                if int(props.get("application.process.id", -1)) in pids:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        return False
+
+    def keep_reason(self, app: App, pids: set[int]) -> str:
+        """Why this app stays running behind Faction, or "" to freeze it."""
+        if not self._ready_to_freeze(app):
+            return "starting"
+        if app.entry.get("kind") == "app" and self._downloading():
+            return "downloading"
+        if self.keep_running is not None:
+            try:
+                inner = {i for i in map(self._inner_pid, pids) if i is not None}   # Flatpak's own view
+                why = self.keep_running(app.entry, pids | inner)
+            except Exception as e:           # the shell's hook must never break freezing
+                log.debug("keep_running hook: %s", e)
+                why = ""
+            if why:
+                return why
+        if self._native_audio(pids):
+            return "native audio"
+        return ""
+
+    def freeze_tick(self) -> int:
+        """Freeze every app that has been behind Faction or another app for FREEZE_DELAY_S and has
+        no reason to keep running. Returns how many apps are still running in the background (left
+        to look at again later)."""
+        with self._lock:
+            self.prune()
+            if not self.available() or not self.freeze_enabled():
+                return 0
+            now = self._clock()
+            waiting = 0
+            for app in list(self.apps.values()):
+                if app.id == self.front or self.freezer.is_frozen(app.id):
+                    continue
+                waiting += 1
+                if app.bg_since is None or now - app.bg_since < FREEZE_DELAY_S:
+                    continue
+                pids, android = self.freeze_targets(app)
+                if not pids and not android:
+                    app.keep_reason = app.keep_reason or "nothing to freeze"
+                    continue
+                why = self.keep_reason(app, pids)
+                if why:
+                    if why != app.keep_reason:
+                        log.info("%s keeps running behind Faction: %s", app.id, why)
+                    app.keep_reason = why
+                    continue
+                if self.freezer.freeze(app.id, pids, android):
+                    waiting -= 1
+            return waiting
+
+    def _start_freezer(self) -> None:
+        if not self._watch or not self.available():
+            return
+        with self._lock:
+            if self._freeze_thread is not None and self._freeze_thread.is_alive():
+                return
+            self._freeze_thread = threading.Thread(target=self._freeze_loop, name="faction-freeze", daemon=True)
+            self._freeze_thread.start()
+
+    def _freeze_loop(self, sleep: Callable[[float], None] = time.sleep) -> None:
+        while True:
+            sleep(FREEZE_CHECK_S)
+            try:
+                if self.freeze_tick() == 0:
+                    with self._lock:
+                        if not any(i != self.front and not self.freezer.is_frozen(i) for i in self.apps):
+                            self._freeze_thread = None
+                            return
+            except Exception:
+                log.exception("freezing apps behind Faction failed")
+
     # ----- quitting -----
     def _killpg(self, app: App, sig: int) -> None:
         if app.proc is None or not app.proc_alive():
@@ -706,6 +918,8 @@ class Session:
             if app is None:
                 return
         entry = app.entry
+        with self._lock:
+            self._thaw(app)                  # a stopped process can't act on SIGTERM
         if is_steam_client(entry):
             self._quit_steam(app)
         elif entry.get("source") == "steam":
@@ -785,4 +999,9 @@ def session() -> Session:
     global _session
     if _session is None:
         _session = Session()
+        if _session.available():
+            # thaw whatever an earlier shell left frozen (crash, restart), and never leave
+            # anything frozen behind when this one exits
+            _session.freezer.recover()
+            atexit.register(_session.freezer.thaw_all)
     return _session

@@ -18,6 +18,8 @@ most recent first, each with front: bool ; is_running(id) ; overlay_actions() ->
 label:"Back to Faction"}, {id:"quit", ...}] ; back_to_home() ; resume(id=None) ; quit_game(id=None) ;
 tag_shell(x_window_id) once at shell start. Menus over the app: tag_overlay(x_window_id) once,
 show_overlay(x_window_id, shown, focus=shown), in_front() -> True while an app is showing on top of the shell.
+Apps behind Faction are frozen after a few seconds and thawed when shown or quit (freeze.py; setting
+apps.freeze_on_home). The shell sets ingame.session().keep_running to keep music and PiP going.
 """
 from __future__ import annotations
 

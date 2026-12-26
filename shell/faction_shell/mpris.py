@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 
 from PySide6.QtCore import QObject, Signal
@@ -88,6 +89,7 @@ class MprisWatcher(QObject):
         self._current = ""
         self._last: dict | None = None
         self._states: list[dict] = []
+        self._pids: dict[str, list[int]] = {}    # player bus name -> owner pids (names are unique per owner)
         self._stop = False
         self._got.connect(self._on_state)
 
@@ -170,10 +172,36 @@ class MprisWatcher(QObject):
             try:
                 props = (await self._call(n, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties",
                                           "GetAll", "s", [PLAYER_IFACE]))[0]
-                out.append(parse_state(n, props))
+                st = parse_state(n, props)
+                st["pids"] = await self._owner_pids(n)
+                out.append(st)
             except Exception as e:     # the player went away between ListNames and GetAll
                 log.debug("%s: %s", n, e)
         return out
+
+    async def _owner_pids(self, name: str) -> list[int]:
+        """Processes behind a player, so the app that plays can be told apart (apps behind Faction
+        that play music aren't frozen): the D-Bus connection's pid, and Chromium's own pid suffix
+        (instance<pid>; the pid inside the sandbox for Flatpak Chrome)."""
+        if name not in self._pids:
+            pids = []
+            m = re.search(r"\.instance(\d+)$", name)
+            if m:
+                pids.append(int(m.group(1)))
+            try:
+                pids.append(int((await self._call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                  "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                                  "s", [name]))[0]))
+            except Exception:
+                pass
+            if len(self._pids) > 64:
+                self._pids.clear()
+            self._pids[name] = pids
+        return self._pids[name]
+
+    def playing_pids(self) -> set[int]:
+        """Every process behind a player that is playing right now (any thread may ask)."""
+        return {p for s in list(self._states) if s.get("status") == "Playing" for p in s.get("pids") or []}
 
     def _on_state(self, states):
         self._states = states

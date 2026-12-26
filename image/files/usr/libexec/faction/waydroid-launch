@@ -105,7 +105,12 @@ boot_watch() {   # cage pid, log line count at launch
   local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0 from=$2
   local wlog="${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/waydroid.log"
   [ -r "$wlog" ] || { echo "can't read $wlog: no boot watchdog"; return; }
+  local frozen="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/faction/android-frozen"
   while kill -0 "$1" 2>/dev/null; do
+    if [ -e "$frozen" ]; then    # frozen behind Faction (games/freeze.py): the clock stops too
+      sleep "$step"
+      continue
+    fi
     [ "$(wc -l < "$wlog")" -lt "$from" ] && from=0     # log rotated
     if tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; then
       echo "android booted after ${t}s"
