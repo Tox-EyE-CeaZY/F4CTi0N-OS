@@ -109,9 +109,11 @@ apps_watch() {   # cage pid
   local tool=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
   [ -x "$tool" ] || return
   local frozen=${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/android-frozen   # Faction froze Android (Home)
+  # Not in Waydroid's own busy first seconds after ready (its session starts services then).
+  sleep "${FACTION_ANDROID_APPS_FIRST_S:-20}"
   while kill -0 "$1" 2>/dev/null; do
     [ -e "$frozen" ] || timeout 30 "$tool" list || echo "android app list failed"
-    sleep "${FACTION_ANDROID_APPS_S:-120}"
+    sleep "${FACTION_ANDROID_APPS_S:-600}"
   done
 }
 

@@ -33,7 +33,7 @@ opened this way goes straight back to Faction; the Android Apps tile keeps Andro
 - The list comes from `/usr/libexec/faction/android-apps list`, which asks Waydroid's platform
   service over binder (as the TV user; `waydroid app list` refuses there). It includes TV-only apps
   (LEANBACK_LAUNCHER), which Waydroid's own desktop files leave out. `waydroid-launch` runs it once
-  Android is ready and every 2 minutes while it runs; it writes
+  Android is ready (20 s later) and every 10 minutes while it runs; it writes
   `~/.local/state/faction/android-apps.json` only when something changed.
 - Waydroid's desktop files (`~/.local/share/applications/waydroid.*.desktop`) are read too, so phone
   apps installed while Android runs show up at once. Icons: `~/.local/share/waydroid/data/icons`.

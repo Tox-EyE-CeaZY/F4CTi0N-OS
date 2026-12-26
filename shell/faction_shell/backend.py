@@ -100,6 +100,9 @@ ANDROID_APPS_FILE = _XDG_STATE / "faction" / "android-apps.json"
 ANDROID_DESKTOP_DIR = _XDG_DATA / "applications"
 ANDROID_ICONS_DIR = _XDG_DATA / "waydroid" / "data" / "icons"
 ANDROID_TILE = "android:"
+# Parts of Android that have a launcher entry but aren't apps to open from a TV menu.
+ANDROID_HIDDEN = {"com.google.android.tv.remote.service", "com.google.android.gms",
+                  "com.google.android.tvlauncher", "com.google.android.apps.tv.launcherx"}
 
 
 def _desktop_entry(f: Path) -> dict:
@@ -138,7 +141,7 @@ def android_apps(listing: Path = ANDROID_APPS_FILE, desktop_dir: Path = ANDROID_
         e = _desktop_entry(f)
         if pkg in found or e.get("NoDisplay", "").lower() == "true":
             continue
-        if pkg.startswith(("com.android.", "org.lineageos.")):   # Android's own parts
+        if pkg in ANDROID_HIDDEN or pkg.startswith(("com.android.", "org.lineageos.")):   # Android's own parts
             continue
         found[pkg] = e.get("Name") or pkg
     out = []

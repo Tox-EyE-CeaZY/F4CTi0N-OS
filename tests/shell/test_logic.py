@@ -1502,6 +1502,7 @@ def test_android_apps_become_tiles(tmp_path):
     (desk / "waydroid.org.xbmc.kodi.desktop").write_text("[Desktop Entry]\nName=Kodi (desktop)\n")
     (desk / "waydroid.com.example.hidden.desktop").write_text("[Desktop Entry]\nName=Hidden\nNoDisplay=true\n")
     (desk / "waydroid.com.android.vending.desktop").write_text("[Desktop Entry]\nName=Android part\n")
+    (desk / "waydroid.com.google.android.tv.remote.service.desktop").write_text("[Desktop Entry]\nName=Android TV Remote\n")
     (desk / "waydroid.com.example.pkg.desktop").write_text("[Desktop Entry]\nName=Installed as package\n")
     icons = tmp_path / "icons"
     icons.mkdir()
