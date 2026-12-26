@@ -235,3 +235,14 @@ def test_play_pause_goes_to_pip_when_faction_is_in_front(qapp, tmp_path, monkeyp
     pip.stop()
     sh.bus.factionSignal.emit("Input", "Action", ["play_pause", "r"])
     assert remote == ["play_pause"]
+
+
+def test_ambient_animation_stops_while_an_app_is_in_front(qapp, tmp_path):
+    sh, pip, dt = shell(tmp_path)
+    seen = []
+    sh.frontChanged.connect(lambda: seen.append(sh.appInFront))
+    sh._set_front("builtin:waydroid")
+    sh._set_front("builtin:waydroid")          # no change, no signal
+    assert sh.appInFront and seen == [True]
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert not sh.appInFront and seen == [True, False]
