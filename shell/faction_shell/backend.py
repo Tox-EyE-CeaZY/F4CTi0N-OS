@@ -2859,6 +2859,9 @@ class Shell(QObject):
         self.profiles = Profiles(bus, greeter, parent=self)
         self.profiles.toast.connect(self.toast)
         self.toast.connect(self._route_toast)
+        from .notiflog import NotificationLog, default_path
+        self.notifications = NotificationLog(None if use_mock or greeter else default_path(), self)
+        self.toast.connect(self.notifications.add)
         self.changelog = Changelog(self.settings, use_mock, parent=self)
         bus.factionSignal.connect(self._on_input)
         self._failed_at = {}

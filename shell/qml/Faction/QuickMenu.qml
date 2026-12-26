@@ -17,6 +17,7 @@ Overlay {
     readonly property int tileW: 150
     property var baseActions: [
         {id: "recents", label: "Open apps", icon: "apps"},
+        {id: "notifs", label: Notifs.unread > 0 ? "Notifications (" + Notifs.unread + ")" : "Notifications", icon: "bell"},
         {id: "mouse", label: Devices.mouseMode ? "Mouse off" : "Mouse mode", icon: "mouse"},
         {id: "switch", label: "Switch profile", icon: "user"},
         {id: "pair", label: "Controllers", icon: "gamepad"},
@@ -33,9 +34,10 @@ Overlay {
     onOpenChanged: if (open) Qt.callLater(function () { lv.currentIndex = 0; lv.forceActiveFocus() })
     function run(id) {
         hide()
-        if (overApp && ["pair", "qr", "wifi", "desktop"].indexOf(id) >= 0) Shell.raiseShell()
+        if (overApp && ["notifs", "pair", "qr", "wifi", "desktop"].indexOf(id) >= 0) Shell.raiseShell()
         switch (id) {
         case "recents": Shell.openRecents(); break
+        case "notifs": Nav.go("notifications"); break
         case "mouse": Devices.toggleMouseMode(); break
         case "switch": Profiles.switchTo(""); break
         case "pair": Devices.startSeeking("user"); Nav.go("pairing"); break
