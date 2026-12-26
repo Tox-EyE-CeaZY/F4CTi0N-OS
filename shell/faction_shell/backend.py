@@ -1759,8 +1759,12 @@ class Updates(QObject):
             self._check_failed = False
             self._ready = args[0] == "os" or self._ready
             if args[0] == "app":
-                self.toast.emit("Faction update downloaded",
-                                f"Version {args[1]} installs when nothing is open or playing", "download")
+                # Once per version: each Check now while it waits would say the same again.
+                if getattr(self, "_told_app", None) != args[1]:
+                    self._told_app = args[1]
+                    self.toast.emit("Faction update downloaded",
+                                    f"Version {args[1]} installs when nothing is open or playing, "
+                                    "or once the screen turns off", "download")
             else:
                 self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
             self.refresh()
@@ -2131,6 +2135,16 @@ class Power(QObject):
     def start(self):
         if not self.shell._greeter:
             self._idle_timer.start()
+        marker = getattr(type(self.shell), "RELOAD_ASLEEP", None)
+        if marker is not None and marker.exists():
+            # Restarted by a Faction update while the screen was off: stay off.
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+            if not self.shell._greeter:
+                self.enterScreenOff()
+                return
         self._tv(None, "off")                   # awake: the remote's next Power means Off
 
     # --- state ---
@@ -3748,10 +3762,57 @@ class Shell(QObject):
 
     def can_reload(self, resolve):
         """Safe to restart the shell for a Faction update: nothing on screen but the shell."""
-        resolve(self._front_id is None and not self.pip.active)
+        resolve(not self.reload_blocker())
+
+    def _open_apps(self) -> list[dict]:
+        """Apps and games running behind (or in front of) Faction."""
+        if self._mock:
+            return []
+        try:
+            import faction.games as g
+            return [e for e in g.running_apps() if isinstance(e, dict)] if g.available() else []
+        except Exception:
+            return []
+
+    def reload_blocker(self) -> str:
+        """Why a Faction update can't restart the shell now ("" = it can). Shown in Settings.
+
+        Restarting the shell loses track of open apps, so with an app open the update waits until
+        the TV is resting (screen off after the idle timeout, which never happens during a game or
+        playback); the open apps are then closed first, like a console updating in rest mode."""
+        if self.pip.active:
+            return "Picture-in-picture is on"
+        if self.power_._off:
+            return ""
+        open_ = self._open_apps()
+        if self._front_id is not None or open_:
+            title = next((e.get("title") for e in open_ if e.get("front")), None) or \
+                (open_[0].get("title") if open_ else None) or \
+                str(self._front_id or "").split(":")[-1].split(".")[-1].replace("-", " ").title()
+            return f"{title or 'An app'} is open (installs once the screen turns off)"
+        return ""
+
+    RELOAD_ASLEEP = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "faction" / "reload-asleep"
+    RELOAD_CLOSE_S = 4000           # ms for open apps to close before the shell restarts
 
     def reload(self):
-        if not self._mock:
+        if self._mock:
+            return
+        resting = self.power_._off
+        if resting:                     # come back with the screen still off
+            try:
+                self.RELOAD_ASLEEP.parent.mkdir(parents=True, exist_ok=True)
+                self.RELOAD_ASLEEP.write_text("1\n")
+            except OSError:
+                pass
+        open_ = self._open_apps() if resting else []
+        for e in open_:
+            if e.get("id"):
+                self.quitApp(e["id"])
+        if open_:
+            log.info("closing %d open app(s) before restarting for an update", len(open_))
+            QTimer.singleShot(self.RELOAD_CLOSE_S, lambda: QCoreApplication.exit(75))
+        else:
             QCoreApplication.exit(75)   # faction-shell starts it again (new code)
 
     # Built-ins a background helper may open when it's done (faction-paramount after installing

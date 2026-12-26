@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import subprocess
 import time
 from pathlib import Path
@@ -19,6 +20,8 @@ from dbus_fast.service import ServiceInterface, method, signal
 
 from faction.updater import core as upd
 from faction.common import paths
+
+log = logging.getLogger("faction.updater")
 
 TIMER_UNIT = "faction-update-system.service"
 LIVE_FLAG = Path("/run/ostree-live")
@@ -69,6 +72,7 @@ class UpdaterInterface(ServiceInterface):
         self._task: asyncio.Task | None = None
         self._last_os: dict | None = None        # last good answer, for while bootc is busy
         self._pending_task: asyncio.Task | None = None
+        self._waiting_on = ""                    # why a downloaded app update hasn't installed
 
     # ---------- queries ----------
     @method()
@@ -89,6 +93,8 @@ class UpdaterInterface(ServiceInterface):
             return json.dumps({"error": "The system is busy. Try again in a minute."})
         os_ = {"current": _label(st.get("booted")), "checking": self._checking or running}
         app = await asyncio.to_thread(self._app_info)
+        if app.get("pending") and self._waiting_on:
+            app["waiting_on"] = self._waiting_on
         if st.get("staged"):
             os_["staged"] = _label(st["staged"])
         if st.get("rollback"):
@@ -122,13 +128,29 @@ class UpdaterInterface(ServiceInterface):
         await asyncio.sleep(60)
         while True:
             try:
-                if not self._checking and not await asyncio.to_thread(timer_running):
-                    res = await asyncio.to_thread(upd.apply_pending, True)
-                    if res == "started":
-                        await asyncio.sleep(600)   # it restarts Faction (and this service)
+                if await self._try_pending():
+                    await asyncio.sleep(600)       # it restarts Faction (and this service)
             except Exception:
-                pass
+                log.exception("waiting app update: check failed")
             await asyncio.sleep(self.PENDING_POLL_S)
+
+    async def _try_pending(self) -> bool:
+        """One look at a waiting app update. True if its install was started."""
+        if self._checking or await asyncio.to_thread(timer_running):
+            return False
+        seq = (await asyncio.to_thread(upd.app_status)).get("next")
+        if not isinstance(seq, int):
+            self._waiting_on = ""
+            return False
+        why = await asyncio.to_thread(upd.idle_blocker)
+        if why != self._waiting_on:
+            log.info("app update %s %s", seq, f"waiting: {why}" if why else "installing: TV is idle")
+        self._waiting_on = why
+        if why:
+            return False
+        res = await asyncio.to_thread(upd.apply_pending, True)
+        log.info("app update %s: %s", seq, res)
+        return res == "started"
 
     @method()
     def Changelog(self, which: "s") -> "s":

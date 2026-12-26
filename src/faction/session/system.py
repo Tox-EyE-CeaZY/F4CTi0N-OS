@@ -30,4 +30,6 @@ async def run() -> None:
 
 
 if __name__ == "__main__":
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
     asyncio.run(run())

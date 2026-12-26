@@ -156,35 +156,50 @@ def shell_user() -> str | None:
     return next((u for u in users if u != "faction-greeter"), users[0] if users else None)
 
 
-def tv_idle() -> bool:
-    """Nothing would be interrupted by restarting Faction: no app or picture-in-picture on
-    screen (Shell.CanReload), nothing playing, no Flatpak install running."""
+def _user_bus(user: str, *args: str, timeout: int = 15):
+    return _run(["busctl", f"--machine={user}@.host", "--user", *args], timeout=timeout)
+
+
+def idle_blocker() -> str:
+    """Why restarting Faction for an update would interrupt someone now ("" = it wouldn't):
+    an app or picture-in-picture on screen, something playing, an app install running."""
     for _d, cmd in _proc_cmdlines():
         if cmd and cmd[0].endswith(b"flatpak") and any(
                 a in (b"install", b"update", b"uninstall") for a in cmd[1:4]):
-            return False
+            return "An app is installing"
     user = shell_user()
     if not user:
-        return True
-    r = _run(["busctl", f"--machine={user}@.host", "--user", "call", "org.faction.Shell",
-              "/org/faction/Shell", "org.faction.Shell", "CanReload"], timeout=15)
-    if r.returncode or r.stdout.strip() != "b true":
-        return False
+        return ""
+    r = _user_bus(user, "call", "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell",
+                  "ReloadBlocker")
+    if r.returncode == 0 and r.stdout.startswith("s "):
+        why = json.loads(r.stdout[2:].strip() or '""')
+        if why:
+            return why
+    else:                    # a shell from before ReloadBlocker
+        r = _user_bus(user, "call", "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell",
+                      "CanReload")
+        if r.returncode or r.stdout.strip() != "b true":
+            return "Faction is busy" if r.returncode == 0 else "Faction isn't answering"
     if user == "faction-greeter":
-        return True
-    r = _run(["busctl", f"--machine={user}@.host", "--user", "--json=short", "list"], timeout=10)
+        return ""
+    r = _user_bus(user, "--json=short", "list", timeout=10)
     try:
         names = [n["name"] for n in json.loads(r.stdout or "[]")]
     except (ValueError, KeyError, TypeError):
-        return False
+        return "Faction isn't answering"
     for n in names:
         if n.startswith("org.mpris.MediaPlayer2."):
-            p = _run(["busctl", f"--machine={user}@.host", "--user", "get-property", n,
-                      "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"],
-                     timeout=5)
+            p = _user_bus(user, "get-property", n, "/org/mpris/MediaPlayer2",
+                          "org.mpris.MediaPlayer2.Player", "PlaybackStatus", timeout=5)
             if '"Playing"' in p.stdout:
-                return False
-    return True
+                who = n.removeprefix("org.mpris.MediaPlayer2.").split(".")[0]
+                return f"Something is playing ({who})"
+    return ""
+
+
+def tv_idle() -> bool:
+    return not idle_blocker()
 
 
 def apply_pending(detach: bool = False) -> str:
