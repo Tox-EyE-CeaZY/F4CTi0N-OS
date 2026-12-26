@@ -15,6 +15,10 @@ if [ "${1:-}" = app ] && [ "${2:-}" = launch ] && [ -n "${3:-}" ]; then
   set -- show-full-ui
 fi
 ANDROID_APPS=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
+# Opening one app: keep Android's window hidden (untagged, so gamescope keeps showing Faction's
+# "Opening <app>..." screen) through Android's boot, and show it once the app is opened.
+hide_boot=false
+[ -n "$launch_pkg" ] && [ "${FACTION_ANDROID_HIDE_BOOT:-1}" = 1 ] && hide_boot=true
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/faction
 mkdir -p "$state"
@@ -131,7 +135,7 @@ apps_watch() {   # cage pid
 boot_watch() {   # cage pid, log line count at launch
   local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0 from=$2
   local wlog="$state/waydroid.log"
-  [ -r "$wlog" ] || { echo "can't read $wlog: no boot watchdog"; return; }
+  [ -r "$wlog" ] || { echo "can't read $wlog: no boot watchdog"; $hide_boot && mark_window "$1"; return; }
   local frozen="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/faction/android-frozen"
   while kill -0 "$1" 2>/dev/null; do
     if [ -e "$frozen" ]; then    # frozen behind Faction (games/freeze.py): the clock stops too
@@ -144,6 +148,7 @@ boot_watch() {   # cage pid, log line count at launch
       if [ -n "$launch_pkg" ]; then
         timeout 30 "$ANDROID_APPS" launch "$launch_pkg" && echo "opened $launch_pkg" || echo "couldn't open $launch_pkg"
       fi
+      $hide_boot && mark_window "$1"     # now show it: the app is (about to be) in front
       apps_watch "$1"
       return
     fi
@@ -172,7 +177,7 @@ if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; the
 'waydroid "$@"; rc=$?; if [ "$rc" -gt 128 ]; then echo "waydroid $1 died on signal $((rc - 128)): '\
 'starting it once more"; waydroid "$@"; rc=$?; fi; exit "$rc"' _ "$size" "$@" &
   cage_pid=$!
-  mark_window "$cage_pid"
+  $hide_boot || mark_window "$cage_pid"
   boot_watch "$cage_pid" "$log_at" &
   watch_pid=$!
   wait "$cage_pid"
