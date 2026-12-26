@@ -225,7 +225,7 @@ def test_setup_passes_connected_controllers_to_android_once_it_is_ready(tmp_path
                                     '*) echo ID_INPUT_MOUSE=1;; esac\n')
     (bindir / "udevadm").chmod(0o755)
     (lib / "waydroid.log").write_text("earlier session: Android with user 0 is ready\n")   # not a signal
-    env.update(FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    env.update(FACTION_ANDROID_PADS="1", FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     proc = subprocess.Popen(["bash", str(SETUP)], env=env)
     assert proc.wait(timeout=10) == 0           # setup itself doesn't wait for Android
     import time
@@ -472,6 +472,24 @@ def test_android_apps_launch_waits_for_a_thaw(tmp_path):
     assert subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env).returncode == 0
     assert time.monotonic() - t >= 0.4 and "launchApp com.cbs.ott" in calls.read_text()
 
+
+def test_controller_replay_can_be_turned_off(tmp_path):
+    import time
+    lib, sysfs = tmp_path / "lib", tmp_path / "sys"
+    lib.mkdir()
+    (sysfs / "event18").mkdir(parents=True)
+    (sysfs / "event18/uevent").write_text("")
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    (bindir / "udevadm").write_text('#!/bin/bash\necho ID_INPUT_JOYSTICK=1\n')
+    (bindir / "udevadm").chmod(0o755)
+    (lib / "booted").write_text("1\n")
+    env.update(FACTION_ANDROID_PADS="0", FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="5",
+               FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    assert _wait_for(lambda: (lib / "faction-android-home").exists() or "getprop" in calls.read_text(), 5)
+    time.sleep(1.5)
+    assert (sysfs / "event18/uevent").read_text() == ""
 
 def test_launch_starts_waydroid_again_after_it_dies_on_a_signal(tmp_path):
     lib = tmp_path / "lib"
