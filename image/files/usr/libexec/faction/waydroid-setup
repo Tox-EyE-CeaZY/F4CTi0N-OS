@@ -219,6 +219,9 @@ FACTION_ANDROID_DISPLAY_WATCH=${FACTION_ANDROID_DISPLAY_WATCH:-1}
 android_watch() {
   rm -f "$LIB/faction-android-home" "$LIB/faction-android-top"
   wait_ready || return
+  # Android's own media level stays at max: the TV's volume is Faction's (PipeWire) alone, so a
+  # level Android lowered earlier (or a keyboard's volume key it still sees) never stacks on top.
+  timeout 10 waydroid shell -- cmd media_session volume --stream 3 --set 15 >/dev/null 2>&1
   [ "$FACTION_ANDROID_PADS" = 1 ] && pads_to_android
   [ "$FACTION_ANDROID_TOP" = 1 ] && top_watch &
   [ "$FACTION_ANDROID_DISPLAY_WATCH" = 1 ] && display_watch
