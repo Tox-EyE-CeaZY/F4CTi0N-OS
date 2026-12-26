@@ -375,3 +375,38 @@ def test_classify_app_vs_os(tmp_path):
     assert "app" in ab.summary_md({"ships_as": "app", "base_changes": []}).lower()
     md = ab.summary_md({"ships_as": "os", "base_changes": ["usr/lib/systemd/system/x.service"]})
     assert "full OS update" in md and "x.service" in md
+
+
+def test_waiting_update_is_applied_not_called_up_to_date(fa, built, monkeypatch):
+    """On the MacBook: bundle 239 staged as "next", check said up-to-date and applied nothing."""
+    _, m, out = built
+    image(fa, m["seq"] - 1, m["fingerprint"])
+    serve(fa, monkeypatch, out, m)
+    monkeypatch.setattr(fa, "tv_shell_user", lambda: "tv")
+    monkeypatch.setattr(fa, "flatpak_busy", lambda: False)
+    monkeypatch.setattr(fa, "shell_can_reload", lambda u: False)        # busy: saved as next
+    monkeypatch.setattr(fa, "switch_to", lambda *a: pytest.fail("busy"))
+    assert fa.check("now")["result"] == "next-boot"
+    assert fa.load_state()["next"] == m["seq"]
+    assert fa.check("never") == {"result": "next-boot", "seq": m["seq"]}
+    switched = []
+    monkeypatch.setattr(fa, "shell_can_reload", lambda u: True)         # idle now
+    monkeypatch.setattr(fa, "switch_to", lambda seq, why: switched.append(seq) or True)
+    assert fa.check("now") == {"result": "applied", "seq": m["seq"]}
+    assert switched == [m["seq"]]
+    st = fa.load_state()
+    assert st["good"] == m["seq"] and st["next"] is None
+    assert fa.check("now")["result"] == "up-to-date"
+
+
+def test_waiting_update_applies_even_when_newest_needs_os(fa, built, monkeypatch):
+    _, m, out = built
+    image(fa, m["seq"] - 1, m["fingerprint"])
+    serve(fa, monkeypatch, out, m)
+    fa.check("never")                                   # installs, waits as next
+    newer = dict(m, seq=m["seq"] + 5, fingerprint="newer-os")
+    serve(fa, monkeypatch, out, newer)
+    monkeypatch.setattr(fa, "tv_shell_user", lambda: None)
+    monkeypatch.setattr(fa, "flatpak_busy", lambda: False)
+    monkeypatch.setattr(fa, "switch_to", lambda seq, why: True)
+    assert fa.check("now") == {"result": "applied", "seq": m["seq"]}
