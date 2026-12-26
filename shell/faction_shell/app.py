@@ -38,12 +38,13 @@ def parse(argv):
 
 def _log_to_file():
     """The TV session sends the shell's stderr to tty1, where nobody can read it after a freeze. Keep a copy
-    in ~/.local/state/faction/shell.log (two 1 MB files), QML warnings included."""
+    in ~/.local/state/faction/shell.log (five 2 MB files, so a capture after a restart still finds the
+    earlier session), QML warnings included."""
     from logging.handlers import RotatingFileHandler
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "faction"
     try:
         state.mkdir(parents=True, exist_ok=True)
-        h = RotatingFileHandler(state / "shell.log", maxBytes=1 << 20, backupCount=1, encoding="utf-8")
+        h = RotatingFileHandler(state / "shell.log", maxBytes=2 << 20, backupCount=4, encoding="utf-8")
     except OSError:
         return
     h.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))

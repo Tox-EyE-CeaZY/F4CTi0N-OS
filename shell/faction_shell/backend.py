@@ -3370,9 +3370,13 @@ class Shell(QObject):
         self._android_direct, self._android_app = True, pkg
         if was_open:
             # Window first, so Android is awake (unfrozen) when the app is asked for.
+            log.info("android tile %s: Android is open, switching it to the app", pkg)
             self._via_gamescope(key, name, [WAYDROID_LAUNCH])
-            _start([ANDROID_APPS_TOOL, "launch", pkg])
+            # Output into the Android log, next to the launcher's, for captures.
+            _start(["sh", "-c", 'exec >>"$2" 2>&1; echo "=== $(date -Is) tile: $0 launch $1"; exec "$0" launch "$1"',
+                    ANDROID_APPS_TOOL, pkg, str(_XDG_STATE / "faction" / "waydroid.log")])
             return
+        log.info("android tile %s: starting Android with it", pkg)
         self._launch_builtin("waydroid", {"name": name}, [[WAYDROID_LAUNCH, "app", "launch", pkg]])
 
     def _launch_builtin(self, bid, item, cmds):
