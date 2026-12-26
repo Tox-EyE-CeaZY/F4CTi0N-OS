@@ -36,7 +36,7 @@ HIDDEN = {
     "com.android.launcher3", "org.lineageos.trebuchet", "com.android.documentsui",
     "com.android.contacts", "com.android.deskclock", "com.android.calculator2", "com.android.camera2",
     "com.android.email", "org.lineageos.aperture", "org.lineageos.recorder", "org.lineageos.etar",
-    "com.google.android.leanbacklauncher", "com.android.tv", "com.google.android.tungsten.setupwraith",
+    "com.google.android.leanbacklauncher", "com.google.android.tv.remote.service", "com.android.tv", "com.google.android.tungsten.setupwraith",
 }
 
 
