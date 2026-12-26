@@ -570,3 +570,12 @@ def test_held_actions_lists_what_a_remote_holds(store):
     assert core.held_actions() == ["right"]
     feed(core, onn, fakes.key("KEY_RIGHT", 0), 0.5)
     assert core.held_actions() == []
+
+
+def test_android_mode_sends_androids_own_back_and_passes_pads_through(store):
+    core, emitter, _ = mk(store)
+    pad = core.add_device(fakes.xbox())
+    assert core.set_mode("android")
+    assert not pad.grabbed                          # Android's games get the controller
+    core.inject_action("back")
+    assert emitter.keys_pressed() == ["KEY_BACK"]   # not KEY_ESC, which apps may swallow

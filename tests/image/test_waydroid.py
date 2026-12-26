@@ -325,3 +325,20 @@ def test_setup_tells_the_shell_what_android_shows(tmp_path):
     top = lib / "faction-android-top"
     assert _wait_for(lambda: top.exists() and top.read_text().strip() == "com.cbs.ott")
     assert oct(top.stat().st_mode & 0o777) == "0o644"
+
+
+def test_shipped_gpu_props_give_broadwell_the_intel_gralloc_only(tmp_path):
+    rules = FILES / "usr/share/faction/waydroid/gpu-props.conf"
+    for dev, flavor, want in (("0x162b", "tv", True), ("0x1616", "tv", True),
+                              ("0x162b", "tablet", False), ("0x9bc4", "tv", False)):
+        lib, drm = tmp_path / f"lib{dev}{flavor}", tmp_path / f"drm{dev}{flavor}"
+        lib.mkdir()
+        (drm / "renderD128/device").mkdir(parents=True)
+        (drm / "renderD128/device/vendor").write_text("0x8086\n")
+        (drm / "renderD128/device/device").write_text(dev + "\n")
+        (tmp_path / f"e{dev}{flavor}").mkdir()
+        env, _ = _setup_env(tmp_path / f"e{dev}{flavor}", lib)
+        env.update(FACTION_DRM_SYSFS=str(drm), FACTION_GPU_PROPS=str(rules))
+        assert subprocess.run(["bash", str(SETUP), flavor], env=env).returncode == 0
+        prop = (lib / "waydroid_base.prop").read_text()
+        assert ("ro.hardware.gralloc=minigbm_intel" in prop) is want, (dev, flavor)
