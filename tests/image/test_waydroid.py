@@ -86,7 +86,8 @@ def test_launch_stops_when_setup_fails(tmp_path):
 
 
 def _setup_env(tmp_path, lib):
-    init = f'[ "$1" = init ] && {{ echo x > "{lib}/waydroid.cfg"; echo ro.hardware.gralloc=default > "{lib}/waydroid_base.prop"; }}; ' \
+    init = f'[ "$1 $3" = "shell getprop" ] && {{ cat "{lib}/booted" 2>/dev/null; exit; }}; ' \
+           f'[ "$1" = init ] && {{ echo x > "{lib}/waydroid.cfg"; echo ro.hardware.gralloc=default > "{lib}/waydroid_base.prop"; }}; ' \
            f'[ "$1" = status ] && [ ! -s "{lib}/waydroid.cfg" ] && echo "WayDroid is not initialized"; exit 0'
     bindir, calls = _stubs(tmp_path, {"waydroid": init, "systemctl": "exit 0", "modprobe": "exit 0",
                                       "restorecon": "exit 0"})
@@ -162,8 +163,10 @@ def test_launch_keeps_each_flavors_data_apart(tmp_path):
 def _boot_env(tmp_path, ready: bool, cage="sleep 20"):
     lib = tmp_path / "lib"
     lib.mkdir(exist_ok=True)
-    (lib / "waydroid.log").write_text("old run: Android with user 0 is ready\n")   # must not count
-    wd = f'echo "[x] Android with user 0 is ready" >> "{lib}/waydroid.log"' if ready else ""
+    (lib / "waydroid.log").write_text("")      # Waydroid's root log never carries the ready line
+    (tmp_path / "state/faction").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "state/faction/waydroid.log").write_text("old run: Android with user 0 is ready\n")   # must not count
+    wd = 'echo "[x] Android with user 0 is ready"' if ready else ""   # show-full-ui's own output
     # `prop get` lies ("session is stopped") for the TV user, so it must not be used
     bindir, calls = _stubs(tmp_path, {"waydroid": f'[ "$1" = show-full-ui ] && {{ {wd or ":"}; }}; '
                                                   f'[ "$1" = prop ] && echo "session is stopped"; exit 0',
@@ -221,15 +224,14 @@ def test_setup_passes_connected_controllers_to_android_once_it_is_ready(tmp_path
     (bindir / "udevadm").write_text('#!/bin/bash\ncase "$*" in *event18*) echo ID_INPUT_JOYSTICK=1;; '
                                     '*) echo ID_INPUT_MOUSE=1;; esac\n')
     (bindir / "udevadm").chmod(0o755)
-    (lib / "waydroid.log").write_text("earlier session: Android with user 0 is ready\n")
+    (lib / "waydroid.log").write_text("earlier session: Android with user 0 is ready\n")   # not a signal
     env.update(FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     proc = subprocess.Popen(["bash", str(SETUP)], env=env)
     assert proc.wait(timeout=10) == 0           # setup itself doesn't wait for Android
     import time
     time.sleep(1.5)
-    assert (sysfs / "event18/uevent").read_text() == ""      # old "ready" lines don't count
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    assert (sysfs / "event18/uevent").read_text() == ""      # not booted yet: nothing replayed
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     for _ in range(30):
         if (sysfs / "event18/uevent").read_text():
             break
@@ -259,8 +261,7 @@ def test_setup_closes_android_when_its_display_service_never_comes_back(tmp_path
     (lib / "waydroid.log").write_text("")
     env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     assert _wait_for(lambda: (lib / "faction-display-lost").exists())
     assert _wait_for(lambda: calls.read_text().count("systemctl stop waydroid-container.service") >= 1)
 
@@ -317,8 +318,7 @@ def test_setup_tells_the_shell_what_android_shows(tmp_path):
     env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
     assert _wait_for(lambda: not (lib / "faction-android-top").exists(), 5)   # stale one gone at once
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     home = lib / "faction-android-home"
     assert _wait_for(lambda: home.exists() and home.read_text().strip())
     assert home.read_text().strip() == "com.google.android.apps.tv.launcherx"
