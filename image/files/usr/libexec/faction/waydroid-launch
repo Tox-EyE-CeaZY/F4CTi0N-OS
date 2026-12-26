@@ -16,6 +16,9 @@ echo "=== $(date -Is) waydroid-launch $*"
 # Failures go to the screen as a Faction toast (the shell owns org.freedesktop.Notifications),
 # not only to the log: launched from a tile, a silent exit looked like the press did nothing.
 notify() {
+  # Preloaded in the background (faction.preload) and not opened yet: nobody pressed anything, so
+  # no toast; the log still has it. The shell removes the marker when Android is opened.
+  [ -e "${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/android-preloaded" ] && { echo "(quiet, preloaded) $1: $2"; return 0; }
   gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
     --method org.freedesktop.Notifications.Notify "Android Apps" 0 "" "$1" "$2" "[]" "{}" 8000 \
     >/dev/null 2>&1 || true

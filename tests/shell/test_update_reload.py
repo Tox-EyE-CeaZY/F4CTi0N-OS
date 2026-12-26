@@ -6,11 +6,13 @@ import pytest
 pytest.importorskip("PySide6")
 
 
-def _me(front=None, pip=False, off=False, apps=()):
+def _me(front=None, pip=False, off=False, apps=(), hidden=()):
     from faction_shell.backend import Shell
     quit_ = []
     me = SimpleNamespace(_front_id=front, pip=SimpleNamespace(active=pip),
                          power_=SimpleNamespace(_off=off), _mock=False,
+                         providers=SimpleNamespace(hidden_apps=lambda: list(hidden),
+                                                   quit_app=lambda i: quit_.append(("hidden", i))),
                          _open_apps=lambda: list(apps), quitApp=quit_.append,
                          RELOAD_ASLEEP=None, RELOAD_CLOSE_S=Shell.RELOAD_CLOSE_S)
     return Shell, me, quit_
@@ -50,3 +52,15 @@ def test_resting_reload_closes_apps_and_stays_asleep(tmp_path, monkeypatch):
     assert not exits and timers and timers[0][0] == Shell.RELOAD_CLOSE_S
     timers[0][1]()
     assert exits == [75]
+
+
+def test_preloaded_android_never_blocks_but_is_closed_before_the_restart(monkeypatch):
+    from faction_shell import backend
+    Shell, me, quit_ = _me(hidden=["builtin:waydroid"])
+    assert Shell.reload_blocker(me) == ""           # not open: running_apps leaves it out
+    exits, timers = [], []
+    monkeypatch.setattr(backend.QCoreApplication, "exit", staticmethod(exits.append))
+    monkeypatch.setattr(backend.QTimer, "singleShot", staticmethod(lambda ms, fn: timers.append((ms, fn))))
+    Shell.reload(me)
+    assert quit_ == [("hidden", "builtin:waydroid")]
+    assert not exits and timers[0][0] == Shell.RELOAD_CLOSE_S

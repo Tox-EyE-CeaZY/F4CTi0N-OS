@@ -16,7 +16,8 @@ In-game (gamescope, full tier). Several apps can be open at once (ingame.Session
 running() -> the app on screen, else the most recent open one, else None ; running_apps() -> recents,
 most recent first, each with front: bool ; is_running(id) ; overlay_actions() -> [{id:"home",
 label:"Back to Faction"}, {id:"quit", ...}] ; back_to_home() ; resume(id=None) ; quit_game(id=None) ;
-tag_shell(x_window_id) once at shell start. Menus over the app: tag_overlay(x_window_id) once,
+tag_shell(x_window_id) once at shell start. preload(entry) starts one hidden (faction.preload),
+hidden_ids() lists those not opened yet. Menus over the app: tag_overlay(x_window_id) once,
 show_overlay(x_window_id, shown, focus=shown), in_front() -> True while an app is showing on top of the shell.
 Apps behind Faction are frozen after a few seconds and thawed when shown or quit (freeze.py; setting
 apps.freeze_on_home). The shell sets ingame.session().keep_running to keep music and PiP going.
@@ -56,6 +57,22 @@ def launch(entry: dict | str):
     _library.mark_played(g["id"])
     s.started(g, proc)
     return proc
+
+
+def preload(entry: dict):
+    """Start an app in the background without showing it (faction.preload): not in the recents and
+    not counted as open until resume()/launch() opens it; frozen once ready like any app behind Faction."""
+    s = _running.session()
+    if s.is_running(entry["id"]):
+        return None
+    proc = _launcher.launch(entry)
+    s.preload(entry, proc)
+    return proc
+
+
+def hidden_ids() -> list[str]:
+    """Preloaded apps that haven't been opened yet."""
+    return _running.session().hidden_ids()
 
 
 def running():

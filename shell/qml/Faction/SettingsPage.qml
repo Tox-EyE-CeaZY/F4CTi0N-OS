@@ -328,6 +328,14 @@ FocusScope {
                          detail: "Apps and games behind Faction stop using the processor and graphics, like on a console, and carry on where they were. Music, picture-in-picture and downloads keep going. Online games may disconnect."
                          checked: Settings.values["apps.freeze_on_home"] !== false
                          onClicked: Settings.set("apps.freeze_on_home", !checked) }
+            SettingRow { label: "Get Steam ready at start-up"; toggle: true
+                         detail: "Steam starts quietly in the background after Home is up, so games and Steam open without its loading and sign-in. Uses about half a gigabyte of memory."
+                         checked: Settings.values["steam.preload"] !== false
+                         onClicked: Settings.set("steam.preload", !checked) }
+            SettingRow { label: "Get Android ready at start-up"; toggle: true
+                         detail: "Android starts in the background and is paused on its home screen, so Android apps open straight away. Needs Pause apps on Home and at least 8 GB of memory; it's closed again if memory runs low."
+                         checked: Settings.values["android.preload"] === true
+                         onClicked: Settings.set("android.preload", !checked) }
         }
     }
 

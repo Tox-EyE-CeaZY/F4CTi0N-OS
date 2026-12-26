@@ -2774,6 +2774,11 @@ class Shell(QObject):
         self._prewarm_timer = QTimer(self)
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
         self._prewarm_timer.timeout.connect(self._prewarm)
+        self._home_up_at = None
+        self._preload_busy = False
+        self._preload_timer = QTimer(self)
+        self._preload_timer.setInterval(self.PRELOAD_EVERY_MS)
+        self._preload_timer.timeout.connect(self._preload)
         self._android_direct = False    # Android was opened from an app's own tile (launchAndroid)
         self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
@@ -3576,12 +3581,34 @@ class Shell(QObject):
             self._prewarm_pid = _start(["faction-prewarm"])
         self.providers.running_apps(go)
 
+    # --- preload: Steam (and Android) started in the background after Home is up (src/faction/preload.py) ---
+    PRELOAD_FIRST_MS = 30_000          # Home has settled; Steam starts at low priority
+    PRELOAD_ANDROID_MS = 180_000       # second look, when Android may boot (after Steam has settled)
+    PRELOAD_EVERY_MS = 10 * 60_000     # again later: Steam quit, Android dropped on low memory
+
+    def _preload(self):
+        if self._mock or self._preload_busy:
+            return
+        self._preload_busy = True
+        since = time.monotonic() - (self._home_up_at or time.monotonic())
+
+        def done(r):
+            self._preload_busy = False
+            if r:
+                log.info("preload: %s", ", ".join(f"{k} {v}" for k, v in r.items()))
+        self.providers.preload_tick(since, done)
+
     @Slot()
     def plymouthHandoff(self):
         """First frame is up: let plymouth go (keeps its last frame, we crossfade over it)."""
         if not self._prewarm_timer.isActive():
             QTimer.singleShot(self.PREWARM_FIRST_MS, self._prewarm)
             self._prewarm_timer.start()
+        if self._home_up_at is None:
+            self._home_up_at = time.monotonic()
+            QTimer.singleShot(self.PRELOAD_FIRST_MS, self._preload)
+            QTimer.singleShot(self.PRELOAD_ANDROID_MS, self._preload)
+            self._preload_timer.start()
         up = os.environ.get("FACTION_SHELL_UP")
         if up:   # tells faction-session-tv the compositor + shell came up (no cage fallback)
             try:
@@ -3812,6 +3839,12 @@ class Shell(QObject):
         for e in open_:
             if e.get("id"):
                 self.quitApp(e["id"])
+        # Preloaded, never opened (Android): the new shell can't take it over, so close it; it is
+        # preloaded again later.
+        hidden = self.providers.hidden_apps()
+        for app_id in hidden:
+            self.providers.quit_app(app_id)
+        open_ = open_ + [{"id": i} for i in hidden]
         if open_:
             log.info("closing %d open app(s) before restarting for an update", len(open_))
             QTimer.singleShot(self.RELOAD_CLOSE_S, lambda: QCoreApplication.exit(75))

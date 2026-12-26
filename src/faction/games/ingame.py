@@ -34,7 +34,7 @@ import zlib
 from pathlib import Path
 from typing import Callable
 
-from .freeze import Freezer
+from .freeze import Freezer, runtime_dir as freeze_runtime_dir
 
 log = logging.getLogger(__name__)
 
@@ -160,6 +160,7 @@ class App:
         self.main_seen = False               # a window big enough to be the app itself got tagged
         self.bg_since: float | None = None   # when it last went behind Faction or another app
         self.keep_reason = ""                # why it isn't frozen right now ("" = nothing said yet)
+        self.hidden = False                  # preloaded (faction.preload): never shown yet, not in recents
 
     @property
     def id(self) -> str:
@@ -441,6 +442,41 @@ class Session:
         if self._watch and self.available() and entry.get("source") != "steam" and not is_steam_client(entry):
             threading.Thread(target=self.watch_windows, args=(app,), daemon=True).start()
 
+    PRELOAD_MARKER = "android-preloaded"   # waydroid-launch stays quiet (no failure toasts) while it exists
+
+    def preload(self, entry: dict, proc) -> None:
+        """Started in the background (faction.preload): its windows get tagged but it isn't shown,
+        it isn't in the recents and it doesn't hold back updates until it is opened (resume). It
+        counts as behind Faction from the start, so it is frozen once it's ready."""
+        with self._lock:
+            snapshot = {w for w, _a, _b in self.windows()} if self.available() else set()
+            app = App(entry, proc, self._clock(), snapshot)
+            app.hidden = True
+            app.bg_since = self._clock()
+            self.apps[app.id] = app
+            if self._is_android(app):
+                self._marker(True)
+            self.set_focus(self._stack())
+        self._start_freezer()
+        if self._watch and self.available():
+            threading.Thread(target=self.watch_windows, args=(app,), daemon=True).start()
+
+    def hidden_ids(self) -> list[str]:
+        with self._lock:
+            self.prune()
+            return [i for i, a in self.apps.items() if a.hidden]
+
+    def _marker(self, on: bool) -> None:
+        f = freeze_runtime_dir() / self.PRELOAD_MARKER
+        try:
+            if on:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text("1\n")
+            else:
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     # Poll fast while an app is most likely to put up its window, then back off. Each poll is one
     # xwininfo plus one xprop per window not seen before, so the fast phase stays cheap.
     WATCH_SCHEDULE = ((3.0, 0.1), (10.0, 0.25), (90.0, 1.0))   # (until s after start, interval s)
@@ -506,7 +542,7 @@ class Session:
                 if self.tag_game_windows(app) and app.main_seen:
                     log.info("launch %s: window on screen %.0f s after start (late)", app.id,
                              self._clock() - app.started_at)
-                    if self.front is None:
+                    if self.front is None and not app.hidden:
                         self._show(app.id)
                     else:
                         self.set_focus(self._stack())
@@ -519,7 +555,8 @@ class Session:
         if self.front in self.apps:
             ids.append(self.apps[self.front].appid)
         ids.append(SHELL_APPID)
-        ids += [self.apps[i].appid for i in self.order if i != self.front and i in self.apps]
+        ids += [self.apps[i].appid for i in self.order if i != self.front and i in self.apps
+                and not self.apps[i].hidden]
         out = []
         for a in ids:
             if a not in out:
@@ -538,7 +575,13 @@ class Session:
         if self.front and self.front != app_id and self.front in self.apps:
             self.apps[self.front].bg_since = self._clock()
         if app_id and app_id in self.apps:
-            self._thaw(self.apps[app_id])
+            shown = self.apps[app_id]
+            if shown.hidden:
+                shown.hidden = False
+                log.info("%s: preloaded, now opened", app_id)
+                if self._is_android(shown):
+                    self._marker(False)
+            self._thaw(shown)
         self.front = app_id
         if app_id:
             if app_id in self.order:
@@ -600,6 +643,8 @@ class Session:
             procs = self._procs() if needs_procs else None
             gone = [i for i, a in list(self.apps.items()) if not self.alive(a, procs)]
             for i in gone:
+                if self.apps[i].hidden:
+                    self._marker(False)
                 if self.freezer.is_frozen(i):
                     self.freezer.thaw(i)         # Android: unfreeze the container it leaves behind
                 self.apps.pop(i, None)
@@ -628,7 +673,7 @@ class Session:
             self.prune()
             return [dict(self.apps[i].entry, front=(i == self.front),
                          **({"preview": self.apps[i].preview} if self.apps[i].preview else {}))
-                    for i in self.order if i in self.apps]
+                    for i in self.order if i in self.apps and not self.apps[i].hidden]
 
     def back_to_home(self) -> None:
         """'Back to Faction': show the shell on top; apps keep running (audio continues)."""
@@ -675,7 +720,7 @@ class Session:
         while ticks < max_ticks:
             with self._lock:
                 self.prune()
-                if self.front is not None or not self.apps:
+                if self.front is not None or all(a.hidden for a in self.apps.values()):
                     return ticks
                 layer = self.focus_list()
                 if layer and layer[0] != SHELL_APPID:
@@ -957,6 +1002,8 @@ class Session:
         elif app.windows:
             self._close_adopted(app)
         with self._lock:
+            if app.hidden:
+                self._marker(False)
             self.apps.pop(app.id, None)
             if app.id in self.order:
                 self.order.remove(app.id)
