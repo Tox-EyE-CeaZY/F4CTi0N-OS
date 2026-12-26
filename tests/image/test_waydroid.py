@@ -22,7 +22,8 @@ def _stubs(tmp_path, scripts: dict[str, str]):
 def _env(tmp_path, bindir, **extra):
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY")}
     env.update(PATH=f"{bindir}:/usr/bin:/bin", HOME=str(tmp_path), XDG_STATE_HOME=str(tmp_path / "state"),
-               FACTION_WAYDROID_CONF=str(tmp_path / "none.conf"), **extra)
+               FACTION_WAYDROID_CONF=str(tmp_path / "none.conf"), FACTION_WAYDROID_PADS_WAIT_S="0",
+               FACTION_INPUT_SYSFS=str(tmp_path / "no-sysfs"), **extra)
     return env
 
 
@@ -207,3 +208,31 @@ def test_setup_loads_the_selinux_module_once(tmp_path):
     calls.unlink()
     assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
     assert "semodule -i" not in calls.read_text()        # already loaded, same version
+
+
+def test_setup_passes_connected_controllers_to_android_once_it_is_ready(tmp_path):
+    lib, sysfs = tmp_path / "lib", tmp_path / "sys"
+    lib.mkdir()
+    for n in ("event3", "event18"):           # event3: a mouse, event18: the Xbox pad
+        (sysfs / n).mkdir(parents=True)
+        (sysfs / n / "uevent").write_text("")
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    (bindir / "udevadm").write_text('#!/bin/bash\ncase "$*" in *event18*) echo ID_INPUT_JOYSTICK=1;; '
+                                    '*) echo ID_INPUT_MOUSE=1;; esac\n')
+    (bindir / "udevadm").chmod(0o755)
+    (lib / "waydroid.log").write_text("earlier session: Android with user 0 is ready\n")
+    env.update(FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    proc = subprocess.Popen(["bash", str(SETUP)], env=env)
+    assert proc.wait(timeout=10) == 0           # setup itself doesn't wait for Android
+    import time
+    time.sleep(1.5)
+    assert (sysfs / "event18/uevent").read_text() == ""      # old "ready" lines don't count
+    with open(lib / "waydroid.log", "a") as f:
+        f.write("Android with user 0 is ready\n")
+    for _ in range(30):
+        if (sysfs / "event18/uevent").read_text():
+            break
+        time.sleep(0.2)
+    assert (sysfs / "event18/uevent").read_text().strip() == "add"
+    assert (sysfs / "event3/uevent").read_text() == ""       # mice and keyboards are left alone
