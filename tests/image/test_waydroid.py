@@ -561,3 +561,27 @@ def test_full_android_ui_is_shown_at_once(tmp_path):
     assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
     lines = (tmp_path / "state/faction/waydroid.log").read_text()
     assert lines.index("tagged cage window") < lines.index("android booted")
+
+
+def test_home_follows_a_launcher_changed_while_android_runs(tmp_path):
+    # Waydroid options > Google TV mode swaps the launcher without restarting Android.
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    launcher = lib / "launcher"
+    launcher.write_text("org.lineageos.catapult/.MainActivity\n")
+    shell = ('[ "$1" = shell ] && case "$*" in '
+             f'*resolve-activity*) cat "{launcher}";; '
+             '*events*) sleep 2; echo "x I wm_set_resumed_activity: '
+             '[0,com.google.android.apps.tv.launcherx/.home.HomeActivity,resumeTopActivity]"; sleep 2;; esac\n')
+    init = (bindir / "waydroid").read_text().replace("exit 0\n", shell + "exit 0\n")
+    (bindir / "waydroid").write_text(init)
+    (lib / "booted").write_text("1\n")
+    env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    home, top = lib / "faction-android-home", lib / "faction-android-top"
+    assert _wait_for(lambda: home.exists() and home.read_text().strip() == "org.lineageos.catapult")
+    launcher.write_text("com.google.android.apps.tv.launcherx/.home.HomeActivity\n")   # switched
+    assert _wait_for(lambda: top.exists() and "launcherx" in top.read_text())
+    assert home.read_text().strip() == "com.google.android.apps.tv.launcherx"
