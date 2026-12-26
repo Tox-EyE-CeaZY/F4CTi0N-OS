@@ -333,7 +333,7 @@ def test_android_app_list_is_refreshed_once_android_is_ready(tmp_path):
     tool = tmp_path / "android-apps"
     tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
     tool.chmod(0o755)
-    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1")
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1", FACTION_ANDROID_APPS_FIRST_S="0")
     assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
     lists = [l for l in calls.read_text().splitlines() if l == "android-apps list"]
     assert len(lists) >= 2                          # at ready, then again while Android runs
@@ -453,7 +453,7 @@ def test_android_app_list_skips_a_frozen_android(tmp_path):
     run = tmp_path / "run"
     (run / "faction").mkdir(parents=True)
     (run / "faction/android-frozen").write_text("")
-    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1", XDG_RUNTIME_DIR=str(run))
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1", FACTION_ANDROID_APPS_FIRST_S="0", XDG_RUNTIME_DIR=str(run))
     assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
     assert "android-apps" not in calls.read_text()
 
