@@ -473,7 +473,7 @@ def test_android_apps_launch_waits_for_a_thaw(tmp_path):
     assert time.monotonic() - t >= 0.4 and "launchApp com.cbs.ott" in calls.read_text()
 
 
-def test_controller_replay_is_off_unless_turned_on(tmp_path):
+def test_controller_replay_can_be_turned_off(tmp_path):
     import time
     lib, sysfs = tmp_path / "lib", tmp_path / "sys"
     lib.mkdir()
@@ -484,8 +484,40 @@ def test_controller_replay_is_off_unless_turned_on(tmp_path):
     (bindir / "udevadm").write_text('#!/bin/bash\necho ID_INPUT_JOYSTICK=1\n')
     (bindir / "udevadm").chmod(0o755)
     (lib / "booted").write_text("1\n")
-    env.update(FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="5", FACTION_WAYDROID_BOOT_STEP_S="1")
+    env.update(FACTION_ANDROID_PADS="0", FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="5",
+               FACTION_WAYDROID_BOOT_STEP_S="1")
     assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
     assert _wait_for(lambda: (lib / "faction-android-home").exists() or "getprop" in calls.read_text(), 5)
     time.sleep(1.5)
     assert (sysfs / "event18/uevent").read_text() == ""
+
+def test_launch_starts_waydroid_again_after_it_dies_on_a_signal(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "waydroid.log").write_text("")
+    n = tmp_path / "n"
+    # first run aborts (as the dbus-glib heap corruption did), the second one runs normally
+    wd = (f'[ "$1" = show-full-ui ] && {{ echo x >> "{n}"; [ "$(wc -l < "{n}")" = 1 ] && kill -ABRT $$; '
+          'echo "[x] Android with user 0 is ready"; }; exit 0')
+    bindir, calls = _stubs(tmp_path, {"waydroid": wd, "systemctl": "exit 0", "wlr-randr": "exit 0",
+                                      "cage": '[ "$1" = -- ] && shift; exec "$@"', "xwininfo": "exit 0",
+                                      "xprop": "exit 0", "gdbus": "exit 0"})
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1", FACTION_WAYDROID_LIB=str(lib),
+               FACTION_WAYDROID_BOOT_S="5", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=30).returncode == 0
+    assert n.read_text().count("x") == 2
+    assert "died on signal 6" in (tmp_path / "state/faction/waydroid.log").read_text()
+
+
+def test_launch_does_not_retry_a_normal_exit(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    n = tmp_path / "n"
+    bindir, calls = _stubs(tmp_path, {"waydroid": f'[ "$1" = show-full-ui ] && echo x >> "{n}"; exit 0',
+                                      "systemctl": "exit 0", "wlr-randr": "exit 0",
+                                      "cage": '[ "$1" = -- ] && shift; exec "$@"', "xwininfo": "exit 0",
+                                      "xprop": "exit 0", "gdbus": "exit 0"})
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1", FACTION_WAYDROID_LIB=str(lib),
+               FACTION_WAYDROID_BOOT_S="5", FACTION_WAYDROID_BOOT_STEP_S="1")
+    subprocess.run(["bash", str(LAUNCH)], env=env, timeout=30)
+    assert n.read_text().count("x") == 1

@@ -236,11 +236,11 @@ class Settings(QObject):
 BUILTINS = [
     {"id": "faction.browser", "name": "Browser", "icon": "chromium", "color": "#2a3140",
      "action": {"type": "builtin", "id": "browser"}},
-    {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
+    {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#ffffff",
      "action": {"type": "builtin", "id": "youtube"}},
     {"id": "faction.paramount", "name": "Paramount+", "icon": "play", "color": "#0064ff",
      "action": {"type": "builtin", "id": "paramount"}},
-    {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#14112b",
+    {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#ffd800",
      "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.store", "name": "Store", "icon": "store", "color": "#1d3b53",
      "action": {"type": "navigate", "page": "store"}},
@@ -3782,12 +3782,18 @@ class Shell(QObject):
 
         Restarting the shell loses track of open apps, so with an app open the update waits until
         the TV is resting (screen off after the idle timeout, which never happens during a game or
-        playback); the open apps are then closed first, like a console updating in rest mode."""
+        playback); the open apps are then closed first, like a console updating in rest mode.
+        Games are never closed: with a game open (even frozen behind Home) the update waits."""
         if self.pip.active:
             return "Picture-in-picture is on"
+        open_ = self._open_apps()
+        # Never close a game (it may be paused behind Home with unsaved progress): wait until it's
+        # closed. Anything not marked as an app counts as a game.
+        game = next((e for e in open_ if e.get("kind", "game") != "app"), None)
+        if game is not None:
+            return f"{game.get('title') or 'A game'} is open (installs after you close it)"
         if self.power_._off:
             return ""
-        open_ = self._open_apps()
         if self._front_id is not None or open_:
             title = next((e.get("title") for e in open_ if e.get("front")), None) or \
                 (open_[0].get("title") if open_ else None) or \
@@ -3808,7 +3814,8 @@ class Shell(QObject):
                 self.RELOAD_ASLEEP.write_text("1\n")
             except OSError:
                 pass
-        open_ = self._open_apps() if resting else []
+        # reload_blocker() said yes: no games are open, only apps, closed while the TV rests.
+        open_ = [e for e in self._open_apps() if e.get("kind") == "app"] if resting else []
         for e in open_:
             if e.get("id"):
                 self.quitApp(e["id"])

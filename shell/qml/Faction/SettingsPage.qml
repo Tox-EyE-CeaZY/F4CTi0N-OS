@@ -490,7 +490,7 @@ FocusScope {
             SettingRow { label: "Faction"; visible: !!Updates.status.app
                          value: (Updates.status.app && Updates.status.app.current) || "—"
                          detail: Updates.status.app && Updates.status.app.pending
-                                 ? "Update " + Updates.status.app.pending + " downloaded: installs when nothing is open or playing, or once the screen turns off"
+                                 ? "Update " + Updates.status.app.pending + " downloaded: installs when nothing is open or playing, or once the screen turns off (never closes a game)"
                                    + (Updates.status.app.waiting_on ? " · waiting: " + Updates.status.app.waiting_on : "")
                                  : "Up to date"
                          activeFocusOnTab: true }

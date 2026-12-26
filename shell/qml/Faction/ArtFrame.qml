@@ -10,6 +10,8 @@ Item {
     readonly property string edgeColor: (iconSource && typeof TileColor !== "undefined" && TileColor !== null)
                                         ? TileColor.edge(source) : ""
     readonly property color fillColor: edgeColor !== "" ? edgeColor : color
+    // Light tiles (white YouTube, yellow Pluto TV) need dark names and glyphs.
+    readonly property bool light: (0.299 * fillColor.r + 0.587 * fillColor.g + 0.114 * fillColor.b) > 0.6
     property string label: ""
     property string glyph: ""          // icon name for placeholder
     property real radius: Theme.radius
@@ -56,6 +58,7 @@ Item {
         Icon {
             visible: !f.hasImage && f.glyph !== ""
             name: f.glyph
+            dark: f.light && f.glyph !== "youtube"     // the YouTube logo keeps its own red and white
             size: Math.round(Math.min(f.width, f.height) * 0.5)
             x: (f.width - width) / 2
             y: Math.round(f.height * 0.42 - height / 2)
@@ -72,7 +75,7 @@ Item {
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
-                color: "white"; font.family: Theme.font; font.pixelSize: Math.max(26, Math.min(44, f.height * 0.16)); font.weight: Font.Bold
+                color: f.light ? "#111111" : "white"; font.family: Theme.font; font.pixelSize: Math.max(26, Math.min(44, f.height * 0.16)); font.weight: Font.Bold
             }
         }
         // A square picture (an app icon, e.g. Steam or Lutris) cropped to fill a poster or
@@ -88,7 +91,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
             text: f.label
-            color: "white"; font.family: Theme.font; font.pixelSize: Math.max(24, Math.min(36, f.height * 0.09)); font.weight: Font.Bold
+            color: f.light ? "#111111" : "white"; font.family: Theme.font; font.pixelSize: Math.max(24, Math.min(36, f.height * 0.09)); font.weight: Font.Bold
         }
         Image {
             id: img
