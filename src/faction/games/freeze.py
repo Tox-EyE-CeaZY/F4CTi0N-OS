@@ -39,7 +39,18 @@ ANDROID_MARKER = "android-frozen"   # waydroid-launch's boot watchdog pauses whi
 WAYDROID_DBUS = ["gdbus", "call", "--system", "--dest", "id.waydro.Container", "--object-path",
                  "/ContainerManager", "--timeout", "10", "--method"]
 
+ANDROID_APPS = os.environ.get("FACTION_ANDROID_APPS", "/usr/libexec/faction/android-apps")
+
 Runner = Callable[[list[str]], "subprocess.CompletedProcess"]
+
+
+def _spawn(argv: list[str]) -> None:
+    """Fire and forget (thawing must not wait on Android)."""
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        log.debug("%s: %s", argv[0], e)
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
@@ -55,8 +66,10 @@ def runtime_dir() -> Path:
 
 class Freezer:
     def __init__(self, run: Runner = _run, signal_fn: Callable[[int, int], None] = os.kill,
-                 proc_root: str = "/proc", state_dir: Path | None = None):
+                 proc_root: str = "/proc", state_dir: Path | None = None,
+                 spawn: Callable[[list[str]], None] = _spawn):
         self._run = run
+        self._spawn = spawn
         self._signal = signal_fn
         self._proc = proc_root
         self._dir = state_dir if state_dir is not None else runtime_dir()
@@ -167,6 +180,8 @@ class Freezer:
             if r.returncode != 0:
                 log.warning("Android didn't unfreeze: %s", (r.stderr or "").strip()[:200])
             self._mark_android(False)
+            if r.returncode == 0:
+                self._spawn([ANDROID_APPS, "refresh"])     # else the screen can stay black
         for unit in rec.get("units", []):
             self._run(["systemctl", "--user", "thaw", unit])
         for p, st in rec.get("pids", []):

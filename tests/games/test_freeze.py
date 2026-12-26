@@ -31,10 +31,11 @@ class Runs:
         return subprocess.CompletedProcess(argv, rc, out, "")
 
 
-def freezer(tmp_path, runs=None, sigs=None):
+def freezer(tmp_path, runs=None, sigs=None, spawned=None):
     sigs = sigs if sigs is not None else []
+    spawned = spawned if spawned is not None else []
     f = freeze.Freezer(run=runs or Runs(), signal_fn=lambda p, s: sigs.append((p, s)),
-                       proc_root=str(tmp_path / "proc"), state_dir=tmp_path / "rt")
+                       proc_root=str(tmp_path / "proc"), state_dir=tmp_path / "rt", spawn=spawned.append)
     return f, sigs
 
 
@@ -317,3 +318,12 @@ def test_opening_another_android_app_thaws_the_frozen_container_first():
     assert ingame.is_android_entry({"id": "android:com.netflix", "exec": ["/usr/libexec/faction/waydroid-launch", "app"]})
     s.thaw_android()
     assert not fz.frozen
+
+
+def test_thawed_android_is_made_to_draw_again(tmp_path):
+    spawned = []
+    f, _ = freezer(tmp_path, Runs(), spawned=spawned)
+    f.freeze("builtin:waydroid", set(), android=True)
+    assert spawned == []
+    f.thaw("builtin:waydroid")
+    assert spawned == [[freeze.ANDROID_APPS, "refresh"]]
