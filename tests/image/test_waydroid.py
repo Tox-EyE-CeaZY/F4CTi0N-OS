@@ -536,3 +536,28 @@ def test_one_app_starts_the_full_ui_then_opens_the_app_when_ready(tmp_path):
     assert cage and cage[0].endswith("show-full-ui")
     assert "android-apps launch com.cbs.ott" in log
     assert "opened com.cbs.ott" in (tmp_path / "state/faction/waydroid.log").read_text()
+
+
+def test_one_app_keeps_androids_window_hidden_until_the_app_is_open(tmp_path):
+    # Faction's "Opening Paramount+..." stays up through Android's boot screen: the cage window is
+    # only tagged for gamescope (via _NET_WM_PID) after the app was opened.
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    stub = tmp_path / "bin"
+    (stub / "xwininfo").write_text(f'#!/bin/bash\necho "xwininfo $*" >> "{calls}"\n{XWININFO}\n')
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5")
+    assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
+    log = [l for l in calls.read_text().splitlines() if l.startswith(("android-apps launch", "xprop"))]
+    assert log[0] == "android-apps launch com.cbs.ott" and log[1].startswith("xprop -id 0x400003")
+
+
+def test_full_android_ui_is_shown_at_once(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    stub = tmp_path / "bin"
+    (stub / "xwininfo").write_text(f'#!/bin/bash\n{XWININFO}\n')
+    env.update(FACTION_WAYDROID_TAG_TRIES="5", FACTION_ANDROID_APPS=str(tmp_path / "none"))
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
+    lines = (tmp_path / "state/faction/waydroid.log").read_text()
+    assert lines.index("tagged cage window") < lines.index("android booted")
