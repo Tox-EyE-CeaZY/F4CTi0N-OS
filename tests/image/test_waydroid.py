@@ -86,7 +86,8 @@ def test_launch_stops_when_setup_fails(tmp_path):
 
 
 def _setup_env(tmp_path, lib):
-    init = f'[ "$1" = init ] && {{ echo x > "{lib}/waydroid.cfg"; echo ro.hardware.gralloc=default > "{lib}/waydroid_base.prop"; }}; ' \
+    init = f'[ "$1 $3" = "shell getprop" ] && {{ cat "{lib}/booted" 2>/dev/null; exit; }}; ' \
+           f'[ "$1" = init ] && {{ echo x > "{lib}/waydroid.cfg"; echo ro.hardware.gralloc=default > "{lib}/waydroid_base.prop"; }}; ' \
            f'[ "$1" = status ] && [ ! -s "{lib}/waydroid.cfg" ] && echo "WayDroid is not initialized"; exit 0'
     bindir, calls = _stubs(tmp_path, {"waydroid": init, "systemctl": "exit 0", "modprobe": "exit 0",
                                       "restorecon": "exit 0"})
@@ -162,8 +163,10 @@ def test_launch_keeps_each_flavors_data_apart(tmp_path):
 def _boot_env(tmp_path, ready: bool, cage="sleep 20"):
     lib = tmp_path / "lib"
     lib.mkdir(exist_ok=True)
-    (lib / "waydroid.log").write_text("old run: Android with user 0 is ready\n")   # must not count
-    wd = f'echo "[x] Android with user 0 is ready" >> "{lib}/waydroid.log"' if ready else ""
+    (lib / "waydroid.log").write_text("")      # Waydroid's root log never carries the ready line
+    (tmp_path / "state/faction").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "state/faction/waydroid.log").write_text("old run: Android with user 0 is ready\n")   # must not count
+    wd = 'echo "[x] Android with user 0 is ready"' if ready else ""   # show-full-ui's own output
     # `prop get` lies ("session is stopped") for the TV user, so it must not be used
     bindir, calls = _stubs(tmp_path, {"waydroid": f'[ "$1" = show-full-ui ] && {{ {wd or ":"}; }}; '
                                                   f'[ "$1" = prop ] && echo "session is stopped"; exit 0',
@@ -221,15 +224,14 @@ def test_setup_passes_connected_controllers_to_android_once_it_is_ready(tmp_path
     (bindir / "udevadm").write_text('#!/bin/bash\ncase "$*" in *event18*) echo ID_INPUT_JOYSTICK=1;; '
                                     '*) echo ID_INPUT_MOUSE=1;; esac\n')
     (bindir / "udevadm").chmod(0o755)
-    (lib / "waydroid.log").write_text("earlier session: Android with user 0 is ready\n")
+    (lib / "waydroid.log").write_text("earlier session: Android with user 0 is ready\n")   # not a signal
     env.update(FACTION_INPUT_SYSFS=str(sysfs), FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     proc = subprocess.Popen(["bash", str(SETUP)], env=env)
     assert proc.wait(timeout=10) == 0           # setup itself doesn't wait for Android
     import time
     time.sleep(1.5)
-    assert (sysfs / "event18/uevent").read_text() == ""      # old "ready" lines don't count
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    assert (sysfs / "event18/uevent").read_text() == ""      # not booted yet: nothing replayed
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     for _ in range(30):
         if (sysfs / "event18/uevent").read_text():
             break
@@ -259,8 +261,7 @@ def test_setup_closes_android_when_its_display_service_never_comes_back(tmp_path
     (lib / "waydroid.log").write_text("")
     env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     assert _wait_for(lambda: (lib / "faction-display-lost").exists())
     assert _wait_for(lambda: calls.read_text().count("systemctl stop waydroid-container.service") >= 1)
 
@@ -317,11 +318,156 @@ def test_setup_tells_the_shell_what_android_shows(tmp_path):
     env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
     assert _wait_for(lambda: not (lib / "faction-android-top").exists(), 5)   # stale one gone at once
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     home = lib / "faction-android-home"
     assert _wait_for(lambda: home.exists() and home.read_text().strip())
     assert home.read_text().strip() == "com.google.android.apps.tv.launcherx"
     top = lib / "faction-android-top"
     assert _wait_for(lambda: top.exists() and top.read_text().strip() == "com.cbs.ott")
     assert oct(top.stat().st_mode & 0o777) == "0o644"
+
+
+def test_android_app_list_is_refreshed_once_android_is_ready(tmp_path):
+    # Faction's Apps page lists Android apps from a list only a running Android can give.
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
+    lists = [l for l in calls.read_text().splitlines() if l == "android-apps list"]
+    assert len(lists) >= 2                          # at ready, then again while Android runs
+
+
+def test_android_app_list_waits_for_android(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=False)
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    env["FACTION_ANDROID_APPS"] = str(tool)
+    subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20)
+    assert "android-apps" not in calls.read_text()
+
+
+ANDROID_APPS = FILES / "usr/libexec/faction/android-apps"
+FAKE_PLATFORM = '''
+import json, os
+CALLS = os.environ["FAKE_CALLS"]
+def _log(*a):
+    with open(CALLS, "a") as f:
+        f.write(" ".join(map(str, a)) + "\\n")
+class _Svc:
+    def getAppsInfo(self):
+        L, TV = "android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"
+        return [{"name": "Paramount+", "packageName": "com.cbs.ott", "categories": [TV]},
+                {"name": "Kodi", "packageName": "org.xbmc.kodi", "categories": [L, TV]},
+                {"name": "Settings", "packageName": "com.android.tv.settings", "categories": [TV]},
+                {"name": "TV home", "packageName": "com.example.home", "categories": [TV]},
+                {"name": "Service", "packageName": "com.example.svc", "categories": []}]
+    def setprop(self, k, v): _log("setprop", k, v)
+    def launchApp(self, p): _log("launchApp", p)
+    def settingsPutString(self, n, k, v): _log("settings", n, k, v)
+def get_service(args):
+    _log("binder", args.BINDER_DRIVER if hasattr(args, "BINDER_DRIVER") else args.config)
+    return _Svc()
+'''
+
+
+def _fake_waydroid(tmp_path):
+    tools = tmp_path / "wd/tools/interfaces"
+    tools.mkdir(parents=True)
+    (tmp_path / "wd/tools/__init__.py").write_text("")
+    (tools / "__init__.py").write_text("")
+    (tools / "IPlatform.py").write_text(FAKE_PLATFORM)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "faction-android-home").write_text("com.example.home\n")
+    calls = tmp_path / "calls"
+    env = dict(os.environ, FACTION_WAYDROID_TOOLS=str(tmp_path / "wd"), FACTION_WAYDROID_LIB=str(lib),
+               XDG_STATE_HOME=str(tmp_path / "state"), FAKE_CALLS=str(calls))
+    return env, calls
+
+
+def test_android_apps_lists_phone_and_tv_apps_without_androids_own_parts(tmp_path):
+    import json
+    env, calls = _fake_waydroid(tmp_path)
+    r = subprocess.run([str(ANDROID_APPS), "list"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = tmp_path / "state/faction/android-apps.json"
+    apps = json.loads(out.read_text())
+    assert apps == [{"package": "org.xbmc.kodi", "name": "Kodi", "tv": True},
+                    {"package": "com.cbs.ott", "name": "Paramount+", "tv": True}]
+    mtime = out.stat().st_mtime_ns
+    r = subprocess.run([str(ANDROID_APPS), "list"], env=env, capture_output=True, text=True)
+    assert "unchanged" in r.stdout and out.stat().st_mtime_ns == mtime    # no rewrite, no shell wake-up
+
+
+def test_android_apps_launch_opens_the_app_full_screen(tmp_path):
+    env, calls = _fake_waydroid(tmp_path)
+    assert subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env).returncode == 0
+    log = calls.read_text().splitlines()[1:]
+    assert log == ["setprop waydroid.active_apps com.cbs.ott", "launchApp com.cbs.ott",
+                   "settings 2 policy_control immersive.status=*"]
+    assert subprocess.run([str(ANDROID_APPS), "bogus"], env=env, capture_output=True).returncode == 2
+
+
+def test_shipped_gpu_props_give_broadwell_the_intel_gralloc_only(tmp_path):
+    rules = FILES / "usr/share/faction/waydroid/gpu-props.conf"
+    for dev, flavor, want in (("0x162b", "tv", True), ("0x1616", "tv", True),
+                              ("0x162b", "tablet", False), ("0x9bc4", "tv", False)):
+        lib, drm = tmp_path / f"lib{dev}{flavor}", tmp_path / f"drm{dev}{flavor}"
+        lib.mkdir()
+        (drm / "renderD128/device").mkdir(parents=True)
+        (drm / "renderD128/device/vendor").write_text("0x8086\n")
+        (drm / "renderD128/device/device").write_text(dev + "\n")
+        (tmp_path / f"e{dev}{flavor}").mkdir()
+        env, _ = _setup_env(tmp_path / f"e{dev}{flavor}", lib)
+        env.update(FACTION_DRM_SYSFS=str(drm), FACTION_GPU_PROPS=str(rules))
+        assert subprocess.run(["bash", str(SETUP), flavor], env=env).returncode == 0
+        prop = (lib / "waydroid_base.prop").read_text()
+        assert ("ro.hardware.gralloc=minigbm_intel" in prop) is want, (dev, flavor)
+
+
+def test_display_watch_also_knows_the_lazy_composer_failure(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    dead = ("E servicemanager: Could not find android.hardware.graphics.composer@2.1::IComposer/default "
+            "in the VINTF manifest. No alternative instances declared")
+    init = (bindir / "waydroid").read_text().replace(
+        "exit 0\n", f'[ "$1" = shell ] && {{ for i in 1 2 3 4 5 6; do echo "{dead}"; done; }}; exit 0\n')
+    (bindir / "waydroid").write_text(init)
+    (lib / "waydroid.log").write_text("")
+    env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
+    assert _wait_for(lambda: (lib / "faction-display-lost").exists())
+
+
+def test_android_app_list_skips_a_frozen_android(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    run = tmp_path / "run"
+    (run / "faction").mkdir(parents=True)
+    (run / "faction/android-frozen").write_text("")
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1", XDG_RUNTIME_DIR=str(run))
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
+    assert "android-apps" not in calls.read_text()
+
+
+def test_android_apps_launch_waits_for_a_thaw(tmp_path):
+    import threading
+    import time
+    env, calls = _fake_waydroid(tmp_path)
+    run = tmp_path / "run"
+    (run / "faction").mkdir(parents=True)
+    marker = run / "faction/android-frozen"
+    marker.write_text("")
+    env["XDG_RUNTIME_DIR"] = str(run)
+    threading.Timer(0.5, marker.unlink).start()
+    t = time.monotonic()
+    assert subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env).returncode == 0
+    assert time.monotonic() - t >= 0.4 and "launchApp com.cbs.ott" in calls.read_text()

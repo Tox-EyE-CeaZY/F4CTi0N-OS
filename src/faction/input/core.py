@@ -59,7 +59,9 @@ LEARN_TIMEOUT = 20.0
 STUCK_S = 20.0          # a button "held" this long with the device otherwise silent lost its release
 HOLD_LEARN_S = 0.8      # in learn mode, holding a button this long binds it as a long press
 HOLD_MS = 700           # the long-press time stored for such a binding
-PASSTHROUGH_MODES = ("gamepad", "passthrough")
+# "android": like "gamepad" (pads go straight to Android), but the remote's Back is Android's own
+# Back key (KEY_BACK). KEY_ESC only falls back to Back where the app doesn't take Escape itself.
+PASSTHROUGH_MODES = ("gamepad", "android", "passthrough")
 BROWSER_DIRECTIONS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
 BROWSER_POINTER_INTERVAL = 1 / 60
 # Edge scrolling in mouse mode (PlayStation browser style): keep pushing the cursor against a screen
@@ -472,7 +474,7 @@ class InputCore:
         if browser and self.mouse and action == "search":
             self.emitter.key("KEY_F11", value)
             return
-        if browser and action == "back":
+        if (browser or self.mode == "android") and action == "back":
             self.emitter.key("KEY_BACK", value)
             return
         self.emitter.action(action, value)

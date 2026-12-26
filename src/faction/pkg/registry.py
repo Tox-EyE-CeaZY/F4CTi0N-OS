@@ -65,5 +65,5 @@ def listing() -> list[dict[str, Any]]:
         out.append({k: e.get(k) for k in (
             "id", "name", "version", "type", "kind", "icon", "banner", "category",
             "description", "input", "update", "installed_at", "updated_at", "path",
-            "addon_kind", "customizations", "risk", "warnings", "official")})
+            "addon_kind", "customizations", "risk", "warnings", "official", "android_package")})
     return sorted(out, key=lambda e: (e.get("name") or e["id"]).lower())

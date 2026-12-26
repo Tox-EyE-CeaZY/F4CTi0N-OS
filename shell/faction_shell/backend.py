@@ -88,6 +88,72 @@ def android_in_app(home_file: Path = ANDROID_HOME_PKG, top_file: Path = ANDROID_
     except OSError:
         return False
     return bool(home and top) and top != home
+
+
+# Android apps as their own tiles in Apps (so Android's own home screen is never needed).
+# android-apps.json: written by /usr/libexec/faction/android-apps while Android runs (includes
+# TV-only apps). Waydroid's own desktop files: phone apps, kept current as apps come and go.
+ANDROID_APPS_TOOL = "/usr/libexec/faction/android-apps"
+_XDG_STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+_XDG_DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+ANDROID_APPS_FILE = _XDG_STATE / "faction" / "android-apps.json"
+ANDROID_DESKTOP_DIR = _XDG_DATA / "applications"
+ANDROID_ICONS_DIR = _XDG_DATA / "waydroid" / "data" / "icons"
+ANDROID_TILE = "android:"
+
+
+def _desktop_entry(f: Path) -> dict:
+    """[Desktop Entry] keys of a Waydroid desktop file (plain key=value lines)."""
+    out, group = {}, ""
+    try:
+        for line in f.read_text(errors="replace").splitlines():
+            line = line.strip()
+            if line.startswith("["):
+                group = line
+            elif group == "[Desktop Entry]" and "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                out.setdefault(k.strip(), v.strip())
+    except OSError:
+        pass
+    return out
+
+
+def android_apps(listing: Path = ANDROID_APPS_FILE, desktop_dir: Path = ANDROID_DESKTOP_DIR,
+                 icons: Path = ANDROID_ICONS_DIR, skip: frozenset | set = frozenset()) -> list[dict]:
+    """Apps tiles for this profile's Android apps, sorted by name. skip: packages that are already
+    tiles (installed as F4CTi0N packages)."""
+    found: dict[str, str] = {}
+    try:
+        for a in json.loads(listing.read_text()):
+            if isinstance(a, dict) and a.get("package"):
+                found[a["package"]] = a.get("name") or a["package"]
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        desktop = sorted(desktop_dir.glob("waydroid.*.desktop"))
+    except OSError:
+        desktop = []
+    for f in desktop:
+        pkg = f.name[len("waydroid."):-len(".desktop")]
+        e = _desktop_entry(f)
+        if pkg in found or e.get("NoDisplay", "").lower() == "true":
+            continue
+        if pkg.startswith(("com.android.", "org.lineageos.")):   # Android's own parts
+            continue
+        found[pkg] = e.get("Name") or pkg
+    out = []
+    for pkg, name in found.items():
+        if pkg in skip:
+            continue
+        icon = icons / f"{pkg}.png"
+        out.append({"id": ANDROID_TILE + pkg, "name": name,
+                    "icon": str(icon) if icon.is_file() else "android",
+                    "banner": "", "color": mock.color_for(pkg), "type": "android", "kind": "android",
+                    "version": "", "builtin": False, "android": True,
+                    "action": {"type": "android", "package": pkg}})
+    return sorted(out, key=lambda a: a["name"].lower())
+
+
 ANDROID_NAMES = {"tv": "Android TV", "tablet": "Tablet Android"}
 # Shown before the third-party Android TV image is ever downloaded (docs/ANDROID.md).
 ANDROID_TV_NOTICE = ("Android TV is built by an independent developer, not by F4CTi0N or Google, "
@@ -208,6 +274,10 @@ class Apps(QObject):
         self.retry_install = None              # set by Shell: Store.install(item)
         bus.factionSignal.connect(self._on_signal)
         bus.availabilityChanged.connect(self._availability)
+        self._android: list[dict] = []
+        self._android_watch = None
+        if tier == "full" and not getattr(bus, "mock_enabled", False):
+            self._watch_android()
         self._rebuild()
 
     unavailable = _prop(bool, "_unavailable", appsChanged)
@@ -332,6 +402,32 @@ class Apps(QObject):
                 self._rebuild()
         self.bus.call_json("Packages", "List", cb=done, default=[])
 
+    def _watch_android(self):
+        """Rebuild when this profile's Android app list changes (Android running, or apps
+        installed/removed in it). Directory watches: the list is replaced by rename."""
+        from PySide6.QtCore import QFileSystemWatcher
+        dirs = [ANDROID_APPS_FILE.parent, ANDROID_DESKTOP_DIR]
+        for d in dirs:
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+        self._android_watch = QFileSystemWatcher([str(d) for d in dirs if d.is_dir()], self)
+        self._android_timer = QTimer(self, singleShot=True, interval=1000)   # one rebuild per burst
+        self._android_timer.timeout.connect(self._android_changed)
+        self._android_watch.directoryChanged.connect(lambda _d: self._android_timer.start())
+
+    def _android_tiles(self) -> list[dict]:
+        if self.tier != "full" or self._android_watch is None or not android_initialized():
+            return []
+        skip = {a.get("android_package") for a in self._installed if a.get("android_package")}
+        return android_apps(skip=skip)
+
+    def _android_changed(self):
+        tiles = self._android_tiles()
+        if tiles != self._android:
+            self._rebuild()
+
     def _rebuild(self):
         apps = [dict(b, builtin=True) for b in BUILTINS if b.get("tier", self.tier) == self.tier]
         for a in self._installed:
@@ -339,6 +435,8 @@ class Apps(QObject):
                          "banner": a.get("banner", ""), "color": mock.color_for(a["id"]),
                          "type": a.get("type", ""), "kind": a.get("kind", ""), "version": a.get("version", ""), "builtin": False,
                          "action": {"type": "app", "id": a["id"]}})
+        self._android = self._android_tiles()
+        apps.extend(self._android)
         self._apps = apps
         self.appsChanged.emit()
         self.pinsChanged.emit()
@@ -2659,6 +2757,7 @@ class Shell(QObject):
         self._prewarm_timer = QTimer(self)
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
         self._prewarm_timer.timeout.connect(self._prewarm)
+        self._android_direct = False    # Android was opened from an app's own tile (launchAndroid)
         self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
         self._pad_timer = None
@@ -2872,7 +2971,7 @@ class Shell(QObject):
                 self.recentsClose.emit()
             elif self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
-            elif self._front_id == "builtin:waydroid" and android_in_app():
+            elif self._front_id == "builtin:waydroid" and not self._android_direct and android_in_app():
                 # The same press reached Android as its Home key: Android goes to its own home
                 # screen, and the next Home goes to Faction. If Android didn't move (frozen, or the
                 # key never got there), Faction's Home happens anyway.
@@ -2897,7 +2996,8 @@ class Shell(QObject):
     ANDROID_HOME_CHECK_MS = 1500
 
     def _android_home_check(self, seq):
-        if seq == self._home_seq and self._front_id == "builtin:waydroid" and android_in_app():
+        if seq == self._home_seq and self._front_id == "builtin:waydroid" and not self._android_direct \
+                and android_in_app():
             log.info("Android didn't go to its home screen after Home: going to Faction's")
             self._go_home()
 
@@ -3050,6 +3150,8 @@ class Shell(QObject):
             self.navigate.emit(action.get("page", "home"))
         elif t == "app":
             self.launchApp(action["id"], item.get("name", ""))
+        elif t == "android":
+            self.launchAndroid(action.get("package", ""), item.get("name", ""))
         elif t == "builtin":
             self._builtin(action.get("id"), item)
         elif t == "jellyfin":
@@ -3162,6 +3264,10 @@ class Shell(QObject):
         if builtin:
             self.launch({**builtin, **({"name": name} if name else {})})
             return
+        if app_id.startswith(ANDROID_TILE):     # an Android app tile (remote button, recents)
+            item = next((a for a in self.apps._apps if a.get("id") == app_id), {})
+            self.launchAndroid(app_id[len(ANDROID_TILE):], name or item.get("name", ""))
+            return
         if not name:    # remote button: show the app's name, not its id
             name = next((a.get("name") for a in self.apps._apps if a.get("id") == app_id), "") or ""
         if self._opening(f"app:{app_id}", name or app_id):
@@ -3198,9 +3304,34 @@ class Shell(QObject):
         name = item.get("name", bid)
         if cmds and self._opening(f"builtin:{bid}", name):
             return
-        if bid == "waydroid" and not self._android_ready(item, cmds):
-            return
+        if bid == "waydroid":
+            if not self._android_ready(item, cmds):
+                return
+            self._android_direct = False    # Android's own home screen: Home goes there first
         self._launch_builtin(bid, item, cmds)
+
+    @Slot(str, str)
+    def launchAndroid(self, pkg, name=""):
+        """Open one Android app from its own tile. Android runs as one window (builtin:waydroid):
+        not running yet, it starts with this app in front; already running (behind Faction), the
+        app is brought to the front inside it and the window is shown again. Home from here goes
+        straight back to Faction, never to Android's home screen."""
+        key, name = "builtin:waydroid", name or pkg
+        if not pkg:
+            return
+        if self._mock or not shutil.which("waydroid") or not android_initialized():
+            self.toast.emit("Not available", f"{name}: Android isn't set up", "warning")
+            return
+        was_open = self.providers.tracked(key)
+        if self._opening(key, name):
+            return
+        self._android_direct = True
+        if was_open:
+            # Window first, so Android is awake (unfrozen) when the app is asked for.
+            self._via_gamescope(key, name, [WAYDROID_LAUNCH])
+            _start([ANDROID_APPS_TOOL, "launch", pkg])
+            return
+        self._launch_builtin("waydroid", {"name": name}, [[WAYDROID_LAUNCH, "app", "launch", pkg]])
 
     def _launch_builtin(self, bid, item, cmds):
         name = item.get("name", bid)

@@ -1488,3 +1488,73 @@ def test_app_updates_glyph_store_tab_and_actions(qapp, tmp_path):
     u.toast.connect(lambda *a: toasts.append(a))
     u.check({"id": "com.spotify.Client", "name": "Spotify"})
     assert spin(qapp, until=lambda: any(t[0] == "Update available" for t in toasts), timeout=4000)
+
+
+def test_android_apps_become_tiles(tmp_path):
+    from faction_shell.backend import android_apps
+    listing = tmp_path / "android-apps.json"
+    listing.write_text(json.dumps([{"package": "com.cbs.ott", "name": "Paramount+", "tv": True},
+                                   {"package": "org.xbmc.kodi", "name": "Kodi", "tv": True}]))
+    desk = tmp_path / "applications"
+    desk.mkdir()
+    (desk / "waydroid.com.spotify.music.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Spotify\n\n[Desktop Action app-settings]\nName=App Settings\n")
+    (desk / "waydroid.org.xbmc.kodi.desktop").write_text("[Desktop Entry]\nName=Kodi (desktop)\n")
+    (desk / "waydroid.com.example.hidden.desktop").write_text("[Desktop Entry]\nName=Hidden\nNoDisplay=true\n")
+    (desk / "waydroid.com.android.vending.desktop").write_text("[Desktop Entry]\nName=Android part\n")
+    (desk / "waydroid.com.example.pkg.desktop").write_text("[Desktop Entry]\nName=Installed as package\n")
+    icons = tmp_path / "icons"
+    icons.mkdir()
+    (icons / "com.cbs.ott.png").write_bytes(b"png")
+    tiles = android_apps(listing, desk, icons, skip={"com.example.pkg"})
+    assert [t["name"] for t in tiles] == ["Kodi", "Paramount+", "Spotify"]
+    p = tiles[1]
+    assert p["id"] == "android:com.cbs.ott" and p["icon"] == str(icons / "com.cbs.ott.png")
+    assert p["action"] == {"type": "android", "package": "com.cbs.ott"} and not p["builtin"]
+    assert tiles[0]["icon"] == "android"                  # no icon yet: the Android glyph
+    assert android_apps(tmp_path / "none.json", tmp_path / "none", icons) == []
+
+
+def _android_shell(tmp_path, monkeypatch, tracked):
+    import faction_shell.backend as be
+    sh = make_shell(tmp_path)
+    sh.start()
+    sh._mock = False
+    started, shown = [], []
+    monkeypatch.setattr(be.shutil, "which", lambda c: "/usr/bin/" + c)
+    monkeypatch.setattr(be, "android_initialized", lambda *a: True)
+    monkeypatch.setattr(be, "_start", lambda argv: started.append(argv) or 4242)
+    monkeypatch.setattr(sh.providers, "tracked", lambda key: tracked and key == "builtin:waydroid")
+    monkeypatch.setattr(sh, "_via_gamescope", lambda key, name, argv: shown.append((key, argv)) or True)
+    return sh, started, shown
+
+
+def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=False)
+    sh.launch({"id": "android:com.cbs.ott", "name": "Paramount+",
+               "action": {"type": "android", "package": "com.cbs.ott"}})
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch", "app", "launch", "com.cbs.ott"])]
+    assert started == [] and sh._android_direct
+
+
+def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window back first
+    assert started == [["/usr/libexec/faction/android-apps", "launch", "com.cbs.ott"]]
+    assert sh._android_direct
+
+
+def test_home_from_an_android_tile_app_goes_straight_to_faction(qapp, tmp_path, monkeypatch):
+    import faction_shell.backend as be
+    sh = make_shell(tmp_path)
+    sh.start()
+    monkeypatch.setattr(be, "android_in_app", lambda: True)
+    sh._android_direct = True
+    sh._set_front("builtin:waydroid")
+    sh._home_at = -1e9
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert sh._front_id is None                       # no stop on Android's home screen
+    # The Android Apps tile (Android's own home screen) keeps the two-step Home
+    sh._builtin("waydroid", {"name": "Android Apps"})
+    assert not sh._android_direct
