@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -22,6 +23,8 @@ WAYDROID_TOOLS = os.environ.get("FACTION_WAYDROID_TOOLS", "/usr/lib/waydroid")
 WAYDROID_LIB = os.environ.get("FACTION_WAYDROID_LIB", "/var/lib/waydroid")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "faction"
 OUT = STATE / "android-apps.json"
+# Present while Faction keeps Android frozen (behind Home); removed on thaw.
+FROZEN = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "faction" / "android-frozen"
 
 LAUNCHERS = {"android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"}
 TV = "android.intent.category.LEANBACK_LAUNCHER"
@@ -90,6 +93,12 @@ def main(argv: list[str]) -> int:
         print(f"{len(apps)} Android apps" + ("" if changed else " (unchanged)"))
         return 0
     if len(argv) == 2 and argv[0] == "launch":
+        # The shell asks for the window first, which thaws a frozen Android, but that runs beside
+        # this: a frozen Android wouldn't answer, so wait (briefly) for the thaw.
+        for _ in range(100):
+            if not FROZEN.exists():
+                break
+            time.sleep(0.1)
         svc = _service()
         # As `waydroid app launch` does: the app gets the whole screen (no status bar).
         svc.setprop("waydroid.active_apps", argv[1])

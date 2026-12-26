@@ -108,8 +108,9 @@ mark_window() {   # cage pid
 apps_watch() {   # cage pid
   local tool=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
   [ -x "$tool" ] || return
+  local frozen=${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/android-frozen   # Faction froze Android (Home)
   while kill -0 "$1" 2>/dev/null; do
-    timeout 30 "$tool" list || echo "android app list failed"
+    [ -e "$frozen" ] || timeout 30 "$tool" list || echo "android app list failed"
     sleep "${FACTION_ANDROID_APPS_S:-120}"
   done
 }

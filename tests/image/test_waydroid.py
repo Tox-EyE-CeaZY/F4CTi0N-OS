@@ -409,3 +409,65 @@ def test_android_apps_launch_opens_the_app_full_screen(tmp_path):
     assert log == ["setprop waydroid.active_apps com.cbs.ott", "launchApp com.cbs.ott",
                    "settings 2 policy_control immersive.status=*"]
     assert subprocess.run([str(ANDROID_APPS), "bogus"], env=env, capture_output=True).returncode == 2
+
+
+def test_shipped_gpu_props_give_broadwell_the_intel_gralloc_only(tmp_path):
+    rules = FILES / "usr/share/faction/waydroid/gpu-props.conf"
+    for dev, flavor, want in (("0x162b", "tv", True), ("0x1616", "tv", True),
+                              ("0x162b", "tablet", False), ("0x9bc4", "tv", False)):
+        lib, drm = tmp_path / f"lib{dev}{flavor}", tmp_path / f"drm{dev}{flavor}"
+        lib.mkdir()
+        (drm / "renderD128/device").mkdir(parents=True)
+        (drm / "renderD128/device/vendor").write_text("0x8086\n")
+        (drm / "renderD128/device/device").write_text(dev + "\n")
+        (tmp_path / f"e{dev}{flavor}").mkdir()
+        env, _ = _setup_env(tmp_path / f"e{dev}{flavor}", lib)
+        env.update(FACTION_DRM_SYSFS=str(drm), FACTION_GPU_PROPS=str(rules))
+        assert subprocess.run(["bash", str(SETUP), flavor], env=env).returncode == 0
+        prop = (lib / "waydroid_base.prop").read_text()
+        assert ("ro.hardware.gralloc=minigbm_intel" in prop) is want, (dev, flavor)
+
+
+def test_display_watch_also_knows_the_lazy_composer_failure(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    dead = ("E servicemanager: Could not find android.hardware.graphics.composer@2.1::IComposer/default "
+            "in the VINTF manifest. No alternative instances declared")
+    init = (bindir / "waydroid").read_text().replace(
+        "exit 0\n", f'[ "$1" = shell ] && {{ for i in 1 2 3 4 5 6; do echo "{dead}"; done; }}; exit 0\n')
+    (bindir / "waydroid").write_text(init)
+    (lib / "waydroid.log").write_text("")
+    env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
+    assert _wait_for(lambda: (lib / "faction-display-lost").exists())
+
+
+def test_android_app_list_skips_a_frozen_android(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    run = tmp_path / "run"
+    (run / "faction").mkdir(parents=True)
+    (run / "faction/android-frozen").write_text("")
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1", XDG_RUNTIME_DIR=str(run))
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
+    assert "android-apps" not in calls.read_text()
+
+
+def test_android_apps_launch_waits_for_a_thaw(tmp_path):
+    import threading
+    import time
+    env, calls = _fake_waydroid(tmp_path)
+    run = tmp_path / "run"
+    (run / "faction").mkdir(parents=True)
+    marker = run / "faction/android-frozen"
+    marker.write_text("")
+    env["XDG_RUNTIME_DIR"] = str(run)
+    threading.Timer(0.5, marker.unlink).start()
+    t = time.monotonic()
+    assert subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env).returncode == 0
+    assert time.monotonic() - t >= 0.4 and "launchApp com.cbs.ott" in calls.read_text()

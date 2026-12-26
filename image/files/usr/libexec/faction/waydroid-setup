@@ -185,7 +185,9 @@ pads_to_android() {
     echo add > "$ev/uevent" && echo "controller ${ev##*/} passed to Android"
   done
 }
-DISPLAY_DEAD='Waited one second for android\.hardware\.graphics\.composer'
+# SurfaceFlinger waiting for the composer, or servicemanager failing to start it again (seen after
+# the composer's hwc_wayland_thread aborted during a YouTube sign-in).
+DISPLAY_DEAD='Waited one second for android\.hardware\.graphics\.composer|Could not find android\.hardware\.graphics\.composer[^ ]*IComposer/default'
 display_watch() {
   # 5 in a row (about 5 s) so a slow start of the composer isn't taken for a dead one.
   if waydroid shell -- logcat -T 1 -b main,system 2>/dev/null | grep -m 5 -E "$DISPLAY_DEAD" >/dev/null; then
