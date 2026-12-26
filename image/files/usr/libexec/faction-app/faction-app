@@ -571,12 +571,10 @@ def apply_bundle(seq: int, wait_idle: bool) -> str:
             break
         time.sleep(20)
     if busy:
-        first = st["next"] != seq     # retries while busy must not toast again
         st["next"] = seq
         save_state(st)
         log(f"Faction is busy; bundle {seq} applies at next restart")
-        if first:
-            notify(user, "Faction update ready", "It installs the next time Faction restarts.")
+        notify(user, "Faction update ready", "It installs the next time Faction restarts.")
         return "next-boot"
     st["trying"], st["next"] = seq, None
     save_state(st)               # if we die from here on, the next boot falls back
