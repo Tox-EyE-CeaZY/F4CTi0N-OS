@@ -75,6 +75,19 @@ def android_initialized(cfg: Path = WAYDROID_CFG) -> bool:
 
 
 WAYDROID_FLAVOR = Path("/var/lib/waydroid/faction-flavor")
+# Written by waydroid-setup while Android runs: its launcher package, and the app it shows now.
+ANDROID_HOME_PKG = Path("/var/lib/waydroid/faction-android-home")
+ANDROID_TOP_PKG = Path("/var/lib/waydroid/faction-android-top")
+
+
+def android_in_app(home_file: Path = ANDROID_HOME_PKG, top_file: Path = ANDROID_TOP_PKG) -> bool:
+    """Android shows one of its apps, not its home screen. False when unknown, so Home never
+    gets stuck inside Android."""
+    try:
+        home, top = home_file.read_text().strip(), top_file.read_text().strip()
+    except OSError:
+        return False
+    return bool(home and top) and top != home
 ANDROID_NAMES = {"tv": "Android TV", "tablet": "Tablet Android"}
 # Shown before the third-party Android TV image is ever downloaded (docs/ANDROID.md).
 ANDROID_TV_NOTICE = ("Android TV is built by an independent developer, not by F4CTi0N or Google, "
@@ -2858,14 +2871,14 @@ class Shell(QObject):
                 self.recentsClose.emit()
             elif self._overlay_shown:
                 self.appOverlayClose.emit()     # Home with a menu open over the app: back to the app
-            else:
-                if self._front_id == self._pip_app and not self._greeter:
-                    self._pip_at = time.monotonic()
-                    self.pip.start()            # YouTube video keeps playing in a corner of Home
-                self._set_front(None)
+            elif self._front_id == "builtin:waydroid" and android_in_app():
+                # The same press reached Android as its Home key: Android goes to its own home
+                # screen, and the next Home goes to Faction. If Android didn't move (frozen, or the
+                # key never got there), Faction's Home happens anyway.
                 seq = self._home_seq
-                self.providers.game_overlay(lambda acts, over: self._guide(acts, over, seq),
-                                            over_ok=self.appOverlayReady)
+                QTimer.singleShot(self.ANDROID_HOME_CHECK_MS, lambda: self._android_home_check(seq))
+            else:
+                self._go_home()
         if member == "Button":
             self.button.emit(args[0], args[1])
         elif member == "Action":
@@ -2879,6 +2892,22 @@ class Shell(QObject):
                 if not (self.player.kind != "video" and self.pip.remote(a)):
                     self.player.remote(a)
             self.remoteAction.emit(a, args[1])
+
+    ANDROID_HOME_CHECK_MS = 1500
+
+    def _android_home_check(self, seq):
+        if seq == self._home_seq and self._front_id == "builtin:waydroid" and android_in_app():
+            log.info("Android didn't go to its home screen after Home: going to Faction's")
+            self._go_home()
+
+    def _go_home(self):
+        if self._front_id == self._pip_app and not self._greeter:
+            self._pip_at = time.monotonic()
+            self.pip.start()            # YouTube video keeps playing in a corner of Home
+        self._set_front(None)
+        seq = self._home_seq
+        self.providers.game_overlay(lambda acts, over: self._guide(acts, over, seq),
+                                    over_ok=self.appOverlayReady)
 
     def _media_keys_ours(self) -> bool:
         """Remote play/pause drives our player when our video is up (its mpv ignores the key) or

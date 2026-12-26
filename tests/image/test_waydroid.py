@@ -298,3 +298,30 @@ def test_gpu_props_apply_per_gpu_and_are_undone(tmp_path):
     (drm / "renderD128/device/vendor").write_text("0x1002\n")       # another GPU: nothing of ours left
     assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
     assert "x.y" not in (lib / "waydroid_base.prop").read_text()
+
+
+def test_setup_tells_the_shell_what_android_shows(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    (lib / "faction-android-top").write_text("com.stale.app\n")       # from an earlier session
+    shell = ('[ "$1" = shell ] && case "$*" in '
+             '*resolve-activity*) echo "priority=0 preferredOrder=0"; '
+             'echo "com.google.android.apps.tv.launcherx/.home.HomeActivity";; '
+             '*events*) sleep 1; echo "12-26 05:00:00.1  612  640 I wm_set_resumed_activity: '
+             '[0,com.cbs.ott/com.cbs.app.Main,resumeTopActivity]"; sleep 1;; esac\n')
+    init = (bindir / "waydroid").read_text().replace("exit 0\n", shell + "exit 0\n")
+    (bindir / "waydroid").write_text(init)
+    (lib / "waydroid.log").write_text("")
+    env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    assert _wait_for(lambda: not (lib / "faction-android-top").exists(), 5)   # stale one gone at once
+    with open(lib / "waydroid.log", "a") as f:
+        f.write("Android with user 0 is ready\n")
+    home = lib / "faction-android-home"
+    assert _wait_for(lambda: home.exists() and home.read_text().strip())
+    assert home.read_text().strip() == "com.google.android.apps.tv.launcherx"
+    top = lib / "faction-android-top"
+    assert _wait_for(lambda: top.exists() and top.read_text().strip() == "com.cbs.ott")
+    assert oct(top.stat().st_mode & 0o777) == "0o644"

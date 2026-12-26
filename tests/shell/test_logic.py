@@ -1427,6 +1427,43 @@ def test_android_flavor(tmp_path):
     assert android_flavor(cfg, mark) == "tablet"
 
 
+def test_android_in_app(tmp_path):
+    from faction_shell.backend import android_in_app
+    home, top = tmp_path / "home", tmp_path / "top"
+    assert not android_in_app(home, top)              # Android not running / unknown: Faction's Home
+    home.write_text("com.google.android.apps.tv.launcherx\n")
+    top.write_text("com.google.android.apps.tv.launcherx\n")
+    assert not android_in_app(home, top)              # on Android's home screen
+    top.write_text("com.cbs.ott\n")
+    assert android_in_app(home, top)
+
+
+def test_home_inside_an_android_app_goes_to_androids_home(qapp, tmp_path, monkeypatch):
+    import faction_shell.backend as be
+    sh = make_shell(tmp_path)
+    sh.start()
+    in_app = [True]
+    monkeypatch.setattr(be, "android_in_app", lambda: in_app[0])
+    monkeypatch.setattr(sh, "ANDROID_HOME_CHECK_MS", 50)
+    sh._set_front("builtin:waydroid")
+    sh._home_at = -1e9
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    in_app[0] = False                                 # Android went to its home screen
+    spin(qapp, ms=200)
+    assert sh._front_id == "builtin:waydroid"         # Faction stayed out of the way
+    sh._home_at = -1e9
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])   # Home on Android's home: Faction
+    spin(qapp)
+    assert sh._front_id is None
+    # Android stuck in an app (key lost, or frozen): Faction's Home happens after the check
+    sh._set_front("builtin:waydroid")
+    in_app[0] = True
+    sh._home_at = -1e9
+    sh.bus.factionSignal.emit("Input", "Action", ["home", "r"])
+    assert sh._front_id == "builtin:waydroid"
+    assert spin(qapp, until=lambda: sh._front_id is None)
+
+
 def test_app_updates_glyph_store_tab_and_actions(qapp, tmp_path):
     sh = make_shell(tmp_path)
     sh.start()

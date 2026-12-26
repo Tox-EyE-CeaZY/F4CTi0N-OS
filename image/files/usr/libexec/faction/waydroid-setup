@@ -158,6 +158,12 @@ systemctl start waydroid-container.service || { echo "waydroid-container failed 
 #    SurfaceFlinger but the composer never re-registers: SurfaceFlinger logs "Waited one second for
 #    ...IComposer" forever and the TV keeps showing one frozen frame. Then stop the container (the
 #    window closes) and leave a mark for waydroid-launch to explain on screen.
+#  - Home. The TV's Home key reaches Android as its own Home, so inside an Android app Faction lets
+#    Android go to its home screen, and only a Home press on Android's home screen goes to Faction.
+#    For that the shell needs to know what Android shows: Android's launcher package goes to
+#    faction-android-home, and every resumed app (the wm_set_resumed_activity event) to
+#    faction-android-top. Both are world-readable and removed before each start, so a stale one
+#    from an earlier session never keeps Home inside Android.
 wait_ready() {
   local wlog="$LIB/waydroid.log" t=0 from
   local limit=${FACTION_WAYDROID_PADS_WAIT_S:-600} step=${FACTION_WAYDROID_BOOT_STEP_S:-2}
@@ -185,6 +191,27 @@ display_watch() {
     systemctl stop waydroid-container.service
   fi
 }
-android_watch() { wait_ready || return; pads_to_android; display_watch; }
+put_world() {   # atomic, world-readable: the shell (TV user) reads it any time
+  printf '%s\n' "$2" > "$LIB/$1.tmp" && chmod 644 "$LIB/$1.tmp" && mv -f "$LIB/$1.tmp" "$LIB/$1"
+}
+top_watch() {
+  local home pkg
+  home=$(waydroid shell -- cmd package resolve-activity --brief \
+           -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null |
+         tr -d '\r' | grep -E '^[A-Za-z0-9_.]+/' | tail -n 1 | cut -d/ -f1)
+  [ -n "$home" ] || return 0
+  put_world faction-android-home "$home"
+  put_world faction-android-top "$home"     # Android opens on its home screen
+  waydroid shell -- logcat -T 1 -b events 2>/dev/null |
+    sed -nu 's/.*wm_set_resumed_activity[^[]*\[[0-9]*,\([^/,]*\)\/.*/\1/p' |
+    while read -r pkg; do put_world faction-android-top "$pkg"; done
+}
+android_watch() {
+  rm -f "$LIB/faction-android-home" "$LIB/faction-android-top"
+  wait_ready || return
+  pads_to_android
+  top_watch &
+  display_watch
+}
 [ -z "$want" ] && android_watch &
 exit 0
