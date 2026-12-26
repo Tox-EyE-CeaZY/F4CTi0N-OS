@@ -155,3 +155,95 @@ def test_mouse_mode_presses_are_not_verified(qapp, rig):
     r.on_bus_signal("Input", "Action", ["select", "dev"])
     spin(qapp, 700)
     assert got(win) == []
+
+
+def test_real_key_arriving_after_our_delivery_is_dropped(qapp, rig):
+    """The MacBook under load: the key came after 400 ms, we had already delivered it -> it ran twice."""
+    from PySide6.QtCore import Qt
+    _r, win, state = rig
+    state["focus"] = win
+    r, _b = _rescue_for(qapp, win, int(win.winId()), int(win.winId()), state)
+    qapp.removeEventFilter(_r)
+    qapp.installEventFilter(r)
+    try:
+        r.on_remote_action("left")
+        spin(qapp, 600, until=lambda: got(win) == [int(Qt.Key_Left)])
+        press(qapp, win, Qt.Key_Left)                   # the real key, late
+        spin(qapp, 100)
+        assert got(win) == [int(Qt.Key_Left)]
+        spin(qapp, 1100)
+        press(qapp, win, Qt.Key_Left)                   # a new press later goes through
+        spin(qapp, 100)
+        assert got(win) == [int(Qt.Key_Left), int(Qt.Key_Left)]
+    finally:
+        qapp.removeEventFilter(r)
+        qapp.installEventFilter(_r)
+
+
+def test_nothing_is_delivered_while_an_app_is_in_front(qapp, rig):
+    """2026-12-26: the Equalizer was on screen, the check misread where keys went, and Home got
+    the presses (and was pulled over the app)."""
+    _r, win, state = rig
+    state["focus"] = win
+    r, _b = _rescue_for(qapp, win, int(win.winId()), int(win.winId()), state)
+    lost = []
+    r._on_lost = lambda: lost.append(1)
+    r._app_in_front = lambda: True
+    assert r.on_remote_action("right") is False
+    spin(qapp, 700)
+    assert got(win) == [] and lost == []
+
+
+
+class _Ev:
+    def __init__(self, key, repeat):
+        self._k, self._r = key, repeat
+
+    def key(self):
+        return self._k
+
+    def isAutoRepeat(self):
+        return self._r
+
+
+def _stuck_rig(qapp, held):
+    from faction_shell.focusfix import KeyFocusRescue
+    r = KeyFocusRescue(qapp, focus_window=lambda: None)
+    now = [100.0]
+    r.clock = lambda: now[0]
+    asked = []
+    r._held = lambda cb: (asked.append(1), cb(held))
+    return r, now, asked
+
+
+def _hold(r, now, key, seconds, step=0.04):
+    from PySide6.QtCore import QEvent
+    dropped = []
+    t_end = now[0] + seconds
+    while now[0] < t_end:
+        now[0] += step
+        dropped.append(r._stuck_filter(QEvent.KeyPress, _Ev(key, True)))
+    return dropped
+
+
+def test_repeating_key_nobody_holds_is_ignored_until_its_release(qapp):
+    """2026-12-26: Xwayland kept Right down and repeated it until the shell restarted."""
+    from PySide6.QtCore import QEvent, Qt
+    r, now, asked = _stuck_rig(qapp, [])
+    right = int(Qt.Key_Right)
+    assert r._stuck_filter(QEvent.KeyPress, _Ev(right, False)) is False   # the press itself
+    d = _hold(r, now, right, 0.9)
+    assert not any(d) and asked == []                                   # a normal short hold
+    d = _hold(r, now, right, 1.0)
+    assert asked == [1] and d[-1] is True                                # asked once, then ignored
+    assert r._stuck_filter(QEvent.KeyPress, _Ev(int(Qt.Key_Up), False)) is False   # other keys work
+    assert r._stuck_filter(QEvent.KeyRelease, _Ev(right, False)) is False
+    assert _hold(r, now, right, 0.2) == [False] * 5                      # the release cleared it
+
+
+def test_repeating_key_a_remote_really_holds_keeps_repeating(qapp):
+    from PySide6.QtCore import QEvent, Qt
+    r, now, asked = _stuck_rig(qapp, ["right"])
+    right = int(Qt.Key_Right)
+    r._stuck_filter(QEvent.KeyPress, _Ev(right, False))
+    assert not any(_hold(r, now, right, 3.0)) and asked == [1]

@@ -559,3 +559,14 @@ def test_edge_scroll_only_in_mouse_mode(store):
         t[0] = i * 0.015
         core.inject_pointer(0, 80)
     assert not _wheels(em)
+
+
+def test_held_actions_lists_what_a_remote_holds(store):
+    """The shell asks this when a key keeps repeating, to spot a release the display server lost."""
+    core, em, sigs = mk(store)
+    onn = core.add_device(fakes.onn(), FakeHandle())
+    assert core.held_actions() == []
+    feed(core, onn, fakes.key("KEY_RIGHT", 1), 0.0)
+    assert core.held_actions() == ["right"]
+    feed(core, onn, fakes.key("KEY_RIGHT", 0), 0.5)
+    assert core.held_actions() == []

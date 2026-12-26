@@ -4,6 +4,7 @@ User-facing notes shown in "What's new" after an update. Add lines under **Unrel
 `- new: …`, `- improved: …`, `- fixed: …`. CI stamps them with the build version.
 
 ## Unreleased
+- fixed: The highlight could run off to one side by itself and then refuse to move until a restart. A button's release got lost, so the TV kept acting as if it was held. F4CTi0N now checks with the remote and ignores a button that isn't really held. It also no longer answers button presses for an app that's on screen (that is how Home got pulled in front of the Equalizer).
 - fixed: Installing an add-on that needs your OK (like the Equalizer, or any customization) no longer fails with a security message. The install screen now shows what the add-on can do, and choosing Install confirms it.
 - new: Volume leveling keeps every app, show and ad at about the same loudness, so you stop reaching for the volume when an ad starts or a quiet movie gets quiet. It is on by default; Settings › Display & Sound › Volume leveling switches between On, Night mode (also tames explosions) and Off.
 - new: Equalizer add-on in the Store: ten bands for all sound on the TV, with presets like Bass boost, Clear dialog and Small speakers.

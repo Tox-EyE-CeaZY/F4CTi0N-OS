@@ -294,6 +294,9 @@ class InputCore:
         if wheel[0] or wheel[1]:   # wheel up is positive: pushing down scrolls down
             self.emitter.rel(0, 0, wheel=-wheel[1], hwheel=wheel[0])
 
+    def held_actions(self) -> list[str]:
+        return sorted({a for dev in self.devices.values() for a in dev.held})
+
     def toggle_mouse(self, source: str = "api") -> None:
         self.set_mouse(not self.mouse, source)
 

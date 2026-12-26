@@ -270,6 +270,12 @@ class Providers(QObject):
             return False
         self.run(work, cb, pool=_launch_pool)
 
+    def front_known(self) -> bool:
+        """Cheap, for the UI thread: the game session shows an app (no liveness check, no lock)."""
+        g = _module("faction.games.ingame")
+        s = getattr(g, "_session", None) if g is not None else None
+        return bool(s is not None and getattr(s, "front", None) is not None)
+
     # --- recents (double-tap Home): what is open, switch to it, quit it ---
     def tracked(self, key: str) -> bool:
         """Cheap, for the UI thread: an app with this launch key is open (no liveness check)."""
