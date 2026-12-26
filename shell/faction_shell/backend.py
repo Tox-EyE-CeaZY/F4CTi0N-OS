@@ -126,10 +126,13 @@ def android_apps(listing: Path = ANDROID_APPS_FILE, desktop_dir: Path = ANDROID_
     """Apps tiles for this profile's Android apps, sorted by name. skip: packages that are already
     tiles (installed as F4CTi0N packages)."""
     found: dict[str, str] = {}
+    banners: dict[str, str] = {}     # Android TV's own wide tile for the app (from its APK)
     try:
         for a in json.loads(listing.read_text()):
             if isinstance(a, dict) and a.get("package"):
                 found[a["package"]] = a.get("name") or a["package"]
+                if isinstance(a.get("banner"), str) and a["banner"].startswith("/"):
+                    banners[a["package"]] = a["banner"]
     except (OSError, ValueError, TypeError):
         pass
     try:
@@ -149,9 +152,10 @@ def android_apps(listing: Path = ANDROID_APPS_FILE, desktop_dir: Path = ANDROID_
         if pkg in skip:
             continue
         icon = icons / f"{pkg}.png"
+        banner = banners.get(pkg, "")
         out.append({"id": ANDROID_TILE + pkg, "name": name,
                     "icon": str(icon) if icon.is_file() else "android",
-                    "banner": "", "color": mock.color_for(pkg), "type": "android", "kind": "android",
+                    "banner": banner if banner and Path(banner).is_file() else "", "color": mock.color_for(pkg), "type": "android", "kind": "android",
                     "version": "", "builtin": False, "android": True,
                     "action": {"type": "android", "package": pkg}})
     return sorted(out, key=lambda a: a["name"].lower())
@@ -3366,9 +3370,13 @@ class Shell(QObject):
         self._android_direct, self._android_app = True, pkg
         if was_open:
             # Window first, so Android is awake (unfrozen) when the app is asked for.
+            log.info("android tile %s: Android is open, switching it to the app", pkg)
             self._via_gamescope(key, name, [WAYDROID_LAUNCH])
-            _start([ANDROID_APPS_TOOL, "launch", pkg])
+            # Output into the Android log, next to the launcher's, for captures.
+            _start(["sh", "-c", 'exec >>"$2" 2>&1; echo "=== $(date -Is) tile: $0 launch $1"; exec "$0" launch "$1"',
+                    ANDROID_APPS_TOOL, pkg, str(_XDG_STATE / "faction" / "waydroid.log")])
             return
+        log.info("android tile %s: starting Android with it", pkg)
         self._launch_builtin("waydroid", {"name": name}, [[WAYDROID_LAUNCH, "app", "launch", pkg]])
 
     def _launch_builtin(self, bid, item, cmds):

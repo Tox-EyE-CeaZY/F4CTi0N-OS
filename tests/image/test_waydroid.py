@@ -547,7 +547,8 @@ def test_one_app_keeps_androids_window_hidden_until_the_app_is_open(tmp_path):
     tool = tmp_path / "android-apps"
     tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
     tool.chmod(0o755)
-    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5")
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5",
+               FACTION_ANDROID_HIDE_BOOT="1")
     assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
     log = [l for l in calls.read_text().splitlines() if l.startswith(("android-apps launch", "xprop"))]
     assert log[0] == "android-apps launch com.cbs.ott" and log[1].startswith("xprop -id 0x400003")
@@ -585,3 +586,112 @@ def test_home_follows_a_launcher_changed_while_android_runs(tmp_path):
     launcher.write_text("com.google.android.apps.tv.launcherx/.home.HomeActivity\n")   # switched
     assert _wait_for(lambda: top.exists() and "launcherx" in top.read_text())
     assert home.read_text().strip() == "com.google.android.apps.tv.launcherx"
+
+
+# ---- TV banners read from installed APKs (android-apps)
+import struct
+import zipfile
+
+
+def _pool(strings):
+    data, offs = b"", []
+    for s in strings:
+        e = s.encode()
+        offs.append(len(data))
+        data += bytes([len(s), len(e)]) + e + b"\0"
+    data += b"\0" * (-len(data) % 4)
+    hdr = 28
+    start = hdr + 4 * len(strings)
+    body = b"".join(struct.pack("<I", o) for o in offs) + data
+    return struct.pack("<HHIIIIII", 1, hdr, hdr + len(body), len(strings), 0, 0x100, start, 0) + body
+
+
+def _axml(package, banner_on="application", banner=0x7F010000):
+    strings = ["banner", "package", "manifest", "application", package]
+    pool = _pool(strings)
+    resmap = struct.pack("<HHI", 0x0180, 8, 12) + struct.pack("<I", 0x010103F2)
+
+    def elem(name, attrs):
+        body = struct.pack("<iIHHHHHH", -1, name, 20, 20, len(attrs), 0, 0, 0)
+        for aname, raw, dtype, data in attrs:
+            body += struct.pack("<iIiHBBI", -1, aname, raw, 8, 0, dtype, data)
+        return struct.pack("<HHIIi", 0x0102, 16, 16 + len(body), 1, -1) + body
+    chunks = pool + resmap + elem(2, [(1, 4, 0x03, 4)])
+    chunks += elem(3, [(0, -1, 0x01, banner)] if banner_on == "application" else [])
+    return struct.pack("<HHI", 3, 8, 8 + len(chunks)) + chunks
+
+
+def _arsc(files):
+    """files: [(density, path)] for resource 0x7f010000."""
+    pool = _pool([p for _, p in files])
+    pkg_body = b""
+    for i, (dens, _) in enumerate(files):
+        cfg = struct.pack("<IHHHHBBH", 64, 0, 0, 0, 0, 0, 0, dens).ljust(64, b"\0")
+        entry = struct.pack("<HHI", 8, 0, 0) + struct.pack("<HBBI", 8, 0, 0x03, i)
+        hdr = 20 + len(cfg)
+        body = struct.pack("<I", 0) + entry
+        pkg_body += struct.pack("<HHIBBHII", 0x0201, hdr, hdr + len(body), 1, 0, 0, 1, hdr + 4) + cfg + body
+    pkg_hdr = struct.pack("<HHII", 0x0200, 288, 288 + len(pkg_body), 0x7F) + b"\0" * 256 + b"\0" * 20
+    pkg = pkg_hdr + pkg_body
+    return struct.pack("<HHII", 2, 12, 12 + len(pool) + len(pkg), 1) + pool + pkg
+
+
+def _apk(path, package, files, banner=True, pictures=()):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", _axml(package, "application" if banner else "none"))
+        z.writestr("resources.arsc", _arsc(files))
+        for name, data in pictures:
+            z.writestr(name, data)
+
+
+def _helper():
+    from importlib.machinery import SourceFileLoader
+    import types
+    loader = SourceFileLoader("android_apps_helper", str(ANDROID_APPS))
+    mod = types.ModuleType(loader.name)
+    loader.exec_module(mod)
+    return mod
+
+
+def test_banner_comes_from_the_sharpest_bitmap_in_the_installed_apk(tmp_path):
+    m = _helper()
+    data = tmp_path / "data"
+    files = [(160, "res/a.png"), (320, "res/b.png"), (0xFFFF, "res/c.xml")]
+    base = data / "app/~~x1/com.cbs.ott-y2/base.apk"
+    _apk(base, "com.cbs.ott", files, pictures=[("res/a.png", b"mdpi")])
+    # Play installs keep density bitmaps in split APKs next to base.apk
+    with zipfile.ZipFile(base.parent / "split_config.xhdpi.apk", "w") as z:
+        z.writestr("res/b.png", b"xhdpi")
+    _apk(data / "app/~~x3/com.phone.app-z/base.apk", "com.phone.app", files, banner=False)
+    out = tmp_path / "banners"
+    (out).mkdir()
+    (out / "com.gone.app.png").write_bytes(b"old")
+    apps = [{"package": "com.cbs.ott", "name": "Paramount+"}, {"package": "com.phone.app", "name": "Phone"},
+            {"package": "com.not.found", "name": "Elsewhere"}]
+    assert m.save_banners(apps, data, out) == 1
+    assert apps[0]["banner"] == str(out / "com.cbs.ott.png") and (out / "com.cbs.ott.png").read_bytes() == b"xhdpi"
+    assert "banner" not in apps[1] and "banner" not in apps[2]
+    assert not (out / "com.gone.app.png").exists()          # uninstalled: its banner goes
+    assert (out / "com.phone.app.none").exists()            # no banner: not parsed again
+    assert m.save_banners([dict(a) for a in apps], data, out) == 0
+
+
+def test_banner_from_xml_only_is_skipped(tmp_path):
+    m = _helper()
+    apk = tmp_path / "base.apk"
+    _apk(apk, "com.vector.app", [(0xFFFF, "res/v.xml")])
+    assert m.manifest_info(zipfile.ZipFile(apk).read("AndroidManifest.xml")) == ("com.vector.app", 0x7F010000)
+    assert m.apk_banner([apk]) == ("", b"")
+
+
+def test_one_app_shows_androids_window_at_once_by_default(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    (tmp_path / "bin/xwininfo").write_text(f'#!/bin/bash\n{XWININFO}\n')
+    tool = tmp_path / "android-apps"
+    tool.write_text("#!/bin/bash\n")
+    tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5")
+    assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
+    lines = (tmp_path / "state/faction/waydroid.log").read_text()
+    assert lines.index("tagged cage window") < lines.index("android booted")
