@@ -22,15 +22,23 @@ def test_nothing_open_can_reload():
 
 
 def test_open_app_waits_until_the_screen_is_off():
-    Shell, me, _ = _me(front="builtin:android", apps=[{"id": "builtin:android", "title": "Android", "front": True}])
+    Shell, me, _ = _me(front="builtin:android", apps=[{"id": "builtin:android", "title": "Android", "kind": "app", "front": True}])
     assert Shell.reload_blocker(me).startswith("Android is open")
     me.power_._off = True
     assert Shell.reload_blocker(me) == ""
 
 
 def test_app_behind_home_also_waits():
-    Shell, me, _ = _me(apps=[{"id": "steam:1", "title": "Celeste"}])
-    assert Shell.reload_blocker(me).startswith("Celeste is open")
+    Shell, me, _ = _me(apps=[{"id": "builtin:browser", "title": "Browser", "kind": "app"}])
+    assert Shell.reload_blocker(me).startswith("Browser is open")
+
+
+def test_frozen_game_is_never_closed_even_when_resting():
+    Shell, me, _ = _me(off=True, apps=[{"id": "steam:1", "title": "Celeste", "kind": "game"},
+                                       {"id": "builtin:browser", "title": "Browser", "kind": "app"}])
+    assert Shell.reload_blocker(me) == "Celeste is open (installs after you close it)"
+    me._open_apps = lambda: [{"id": "x", "title": "Old entry"}]       # no kind: treated as a game
+    assert Shell.reload_blocker(me).startswith("Old entry is open")
 
 
 def test_picture_in_picture_always_blocks():
@@ -40,7 +48,7 @@ def test_picture_in_picture_always_blocks():
 
 def test_resting_reload_closes_apps_and_stays_asleep(tmp_path, monkeypatch):
     from faction_shell import backend
-    Shell, me, quit_ = _me(off=True, apps=[{"id": "builtin:android", "title": "Android"}])
+    Shell, me, quit_ = _me(off=True, apps=[{"id": "builtin:android", "title": "Android", "kind": "app"}])
     me.RELOAD_ASLEEP = tmp_path / "faction" / "reload-asleep"
     exits, timers = [], []
     monkeypatch.setattr(backend.QCoreApplication, "exit", staticmethod(exits.append))
