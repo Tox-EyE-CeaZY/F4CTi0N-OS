@@ -53,6 +53,12 @@ if [ -f /etc/bluetooth/main.conf ]; then
     sed -i -E '0,/^\[General\]/s//[General]\nFastConnectable = true/' /etc/bluetooth/main.conf
   grep -qE '^AutoEnable = true' /etc/bluetooth/main.conf ||
     sed -i -E '0,/^\[Policy\]/s//[Policy]\nAutoEnable = true/' /etc/bluetooth/main.conf
+  # Xbox Series pads (045e:0b13, BLE) answer pairing with NoInputNoOutput and no MITM, and BlueZ's
+  # default rejects that bond (AuthenticationRejected; seen on the MacBook 2026-12-25). "always"
+  # accepts the controller's Just Works bond, so pads pair from the TV with no PIN or prompt.
+  sed -i -E 's/^[#[:space:]]*JustWorksRepairing[[:space:]]*=.*/JustWorksRepairing = always/' /etc/bluetooth/main.conf
+  grep -qE '^JustWorksRepairing = always' /etc/bluetooth/main.conf ||
+    sed -i -E '0,/^\[General\]/s//[General]\nJustWorksRepairing = always/' /etc/bluetooth/main.conf
 fi
 
 # Silent boot
