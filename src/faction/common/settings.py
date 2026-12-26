@@ -7,6 +7,7 @@ DEFAULTS: dict[str, Any] = {
     "device_name": "F4CTi0N OS",
     "ui.sounds": True,
     "ui.reduce_motion": False,
+    "apps.freeze_on_home": True,        # freeze apps/games behind Faction (games/freeze.py)
     "sound.leveling": "normal",         # system-wide volume leveling: normal | night | off
     "pairing.rssi_threshold": -60,
     "pairing.auto": True,

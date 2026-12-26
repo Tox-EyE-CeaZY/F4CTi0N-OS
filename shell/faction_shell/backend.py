@@ -2778,6 +2778,7 @@ class Shell(QObject):
         self.pip = Pip(parent=self)
         self.pip.expandRequested.connect(self.switchToApp)
         self._pip_app = PIP_APP
+        self._hook_freezing()
         self._front_id = None                     # app on screen at the last pad-routing poll
         self._pip_at = -1e9
         self.volume = Volume(mock=use_mock, parent=self)
@@ -3523,6 +3524,28 @@ class Shell(QObject):
     # --- prewarm: recently used apps' files into the page cache while idle (src/faction/prewarm.py) ---
     PREWARM_FIRST_MS = 90_000          # after the first frame, once boot work has settled
     PREWARM_EVERY_MS = 45 * 60_000     # again later: big videos and games push the cache out
+
+    def _hook_freezing(self):
+        """Apps behind Faction are frozen (faction.games.ingame); tell it which must keep running."""
+        try:
+            from faction.games import ingame
+        except Exception:
+            return
+        ingame.session().keep_running = self._keep_running
+
+    def _keep_running(self, entry: dict, pids: set) -> str:
+        """Called from the freezer's thread. Music, picture-in-picture: don't freeze."""
+        pip = getattr(self, "pip", None)
+        if pip is not None and entry.get("id") == self._pip_app and (pip._active or pip._starting):
+            return "picture-in-picture"
+        mp = getattr(getattr(self, "player", None), "_mpris", None)
+        if mp is not None and mp.playing_pids() & set(pids):
+            return "playing"
+        if "kodi" in str(entry.get("id", "")).lower():
+            from . import kodi
+            if kodi.playing():
+                return "playing"
+        return ""
 
     def _prewarm(self):
         """Only when nothing runs in front and no game is open; faction-prewarm itself also stops on
