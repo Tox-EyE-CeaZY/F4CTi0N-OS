@@ -119,7 +119,7 @@ def main(argv=None) -> int:
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
         "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_, "Clock": shell.clock,
         "Jellyfin": shell.jellyfin, "Sfx": sfx, "Player": shell.player, "Volume": shell.volume, "LiveTV": shell.livetv, "Store": shell.store, "AppUpdates": shell.app_updates,
-        "Pip": shell.pip, "TileColor": tilecolor,
+        "Pip": shell.pip, "TileColor": tilecolor, "Notifs": shell.notifications,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))
