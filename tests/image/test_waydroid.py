@@ -325,3 +325,37 @@ def test_setup_tells_the_shell_what_android_shows(tmp_path):
     top = lib / "faction-android-top"
     assert _wait_for(lambda: top.exists() and top.read_text().strip() == "com.cbs.ott")
     assert oct(top.stat().st_mode & 0o777) == "0o644"
+
+
+def test_shipped_gpu_props_give_broadwell_the_intel_gralloc_only(tmp_path):
+    rules = FILES / "usr/share/faction/waydroid/gpu-props.conf"
+    for dev, flavor, want in (("0x162b", "tv", True), ("0x1616", "tv", True),
+                              ("0x162b", "tablet", False), ("0x9bc4", "tv", False)):
+        lib, drm = tmp_path / f"lib{dev}{flavor}", tmp_path / f"drm{dev}{flavor}"
+        lib.mkdir()
+        (drm / "renderD128/device").mkdir(parents=True)
+        (drm / "renderD128/device/vendor").write_text("0x8086\n")
+        (drm / "renderD128/device/device").write_text(dev + "\n")
+        (tmp_path / f"e{dev}{flavor}").mkdir()
+        env, _ = _setup_env(tmp_path / f"e{dev}{flavor}", lib)
+        env.update(FACTION_DRM_SYSFS=str(drm), FACTION_GPU_PROPS=str(rules))
+        assert subprocess.run(["bash", str(SETUP), flavor], env=env).returncode == 0
+        prop = (lib / "waydroid_base.prop").read_text()
+        assert ("ro.hardware.gralloc=minigbm_intel" in prop) is want, (dev, flavor)
+
+
+def test_display_watch_also_knows_the_lazy_composer_failure(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    dead = ("E servicemanager: Could not find android.hardware.graphics.composer@2.1::IComposer/default "
+            "in the VINTF manifest. No alternative instances declared")
+    init = (bindir / "waydroid").read_text().replace(
+        "exit 0\n", f'[ "$1" = shell ] && {{ for i in 1 2 3 4 5 6; do echo "{dead}"; done; }}; exit 0\n')
+    (bindir / "waydroid").write_text(init)
+    (lib / "waydroid.log").write_text("")
+    env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
+    assert _wait_for(lambda: (lib / "faction-display-lost").exists())
