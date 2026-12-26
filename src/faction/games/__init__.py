@@ -50,6 +50,8 @@ def launch(entry: dict | str):
     # Nothing else is closed: other apps, Steam and its games keep running behind (recents).
     if s.is_running(g["id"]) and s.resume(g["id"]):
         return s.apps[g["id"]].proc if g["id"] in s.apps else None
+    if s.available() and _running.is_android_entry(g):
+        s.thaw_android()
     proc = _launcher.launch(g)
     _library.mark_played(g["id"])
     s.started(g, proc)

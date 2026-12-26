@@ -306,3 +306,14 @@ def test_a_closed_app_drops_its_frozen_record():
     s.apps["local:celeste"].windows.clear()
     s.prune()
     assert not fz.frozen and "local:celeste" not in s.apps
+
+
+def test_opening_another_android_app_thaws_the_frozen_container_first():
+    t = [0.0]
+    s, fz = make(t)
+    opened(s, {"id": "builtin:waydroid", "title": "Android", "kind": "app"}, 300)
+    fz.frozen["builtin:waydroid"] = (set(), True)
+    s.front = None
+    assert ingame.is_android_entry({"id": "android:com.netflix", "exec": ["/usr/libexec/faction/waydroid-launch", "app"]})
+    s.thaw_android()
+    assert not fz.frozen

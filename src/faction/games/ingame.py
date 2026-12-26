@@ -83,6 +83,11 @@ def _freeze_setting() -> bool:
     return _freeze_cache[1]
 
 
+def is_android_entry(entry: dict) -> bool:
+    return entry.get("id") in ("builtin:waydroid", "builtin:android") or entry.get("type") == "android" \
+        or "waydroid" in " ".join(map(str, entry.get("exec") or []))
+
+
 def is_steam_client(entry: dict | None) -> bool:
     return bool(entry) and entry.get("id") == STEAM_BIGPICTURE_ID
 
@@ -702,8 +707,18 @@ class Session:
         except OSError:
             return []
 
+    def thaw_android(self) -> None:
+        """Before anything new opens in Android (an Android app's own tile): a frozen container
+        would leave its launch hanging on binder."""
+        with self._lock:
+            for app in list(self.apps.values()):
+                if self.freezer.is_frozen(app.id) and self._is_android(app):
+                    self._thaw(app)
+                    return
+            self.freezer.unfreeze_android()
+
     def _is_android(self, app: App) -> bool:
-        if app.id in ("builtin:waydroid", "builtin:android") or app.entry.get("type") == "android":
+        if is_android_entry(app.entry):
             return True
         if not app.proc_alive():
             return False
