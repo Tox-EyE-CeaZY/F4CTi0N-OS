@@ -1559,3 +1559,25 @@ def test_home_from_an_android_tile_app_goes_straight_to_faction(qapp, tmp_path, 
     # The Android Apps tile (Android's own home screen) keeps the two-step Home
     sh._builtin("waydroid", {"name": "Android Apps"})
     assert not sh._android_direct
+
+
+def test_android_tile_app_shows_as_itself_in_open_apps(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=False)
+    tile = {"id": "android:com.cbs.ott", "name": "Paramount+", "icon": "/icons/com.cbs.ott.png", "color": "#0064ff",
+            "action": {"type": "android", "package": "com.cbs.ott"}}
+    sh.apps._apps.append(tile)
+    sh.launch(tile)
+    r = sh._recent_item({"id": "builtin:waydroid", "title": "Android Apps", "kind": "app"})
+    assert r["title"] == "Paramount+" and r["image"] == "/icons/com.cbs.ott.png"
+    sh._builtin("waydroid", {"name": "Android Apps"})      # Android's own home screen: Android Apps again
+    r = sh._recent_item({"id": "builtin:waydroid", "title": "Android Apps", "kind": "app"})
+    assert r["title"] == "Android Apps" and r["icon"] == "android"
+
+
+def test_opening_screen_shows_the_apps_own_picture(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=False)
+    sh.launch({"id": "android:com.cbs.ott", "name": "Paramount+", "icon": "/icons/com.cbs.ott.png",
+               "action": {"type": "android", "package": "com.cbs.ott"}})
+    assert sh.launchIcon == "/icons/com.cbs.ott.png"
+    sh.launch({"id": "faction.store", "name": "Store", "icon": "store", "action": {"type": "navigate", "page": "store"}})
+    assert sh.launchIcon == ""                            # a glyph name isn't a picture

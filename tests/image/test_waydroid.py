@@ -521,3 +521,18 @@ def test_launch_does_not_retry_a_normal_exit(tmp_path):
                FACTION_WAYDROID_BOOT_S="5", FACTION_WAYDROID_BOOT_STEP_S="1")
     subprocess.run(["bash", str(LAUNCH)], env=env, timeout=30)
     assert n.read_text().count("x") == 1
+
+
+def test_one_app_starts_the_full_ui_then_opens_the_app_when_ready(tmp_path):
+    # A cold `waydroid app launch` left the TV black (no show-full-ui display refresh).
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5")
+    assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
+    log = calls.read_text().splitlines()
+    cage = [l for l in log if l.startswith("cage ")]
+    assert cage and cage[0].endswith("show-full-ui")
+    assert "android-apps launch com.cbs.ott" in log
+    assert "opened com.cbs.ott" in (tmp_path / "state/faction/waydroid.log").read_text()

@@ -44,6 +44,15 @@ Item {
     Column {
         anchors.centerIn: parent
         spacing: 28
+        Image {     // the app's own picture (an Android app's icon), when it has one
+            visible: status === Image.Ready
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 160; height: 160
+            source: Shell.launchIcon ? (Shell.launchIcon.indexOf("file://") === 0 ? Shell.launchIcon : "file://" + Shell.launchIcon) : ""
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            sourceSize: Qt.size(320, 320)
+        }
         Item {
             width: 96; height: 96
             anchors.horizontalCenter: parent.horizontalCenter
