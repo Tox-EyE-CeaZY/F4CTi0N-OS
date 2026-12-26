@@ -149,8 +149,12 @@ launched_at=$(date +%s)
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
   # cage picks its X11 backend from $DISPLAY; size its one output to the TV.
   log_at=$(wc -l < "$state/waydroid.log" 2>/dev/null || echo 0)
-  env -u WAYLAND_DISPLAY cage -- bash -c \
-    'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; exec waydroid "$@"' _ "$size" "$@" &
+  # Waydroid's client can die on a signal right after Android is ready (seen: glibc "unaligned
+  # tcache chunk" abort in dbus-glib during its notification-manager step). Start it once more
+  # inside the same cage, so the window and Android's display connection stay up.
+  env -u WAYLAND_DISPLAY cage -- bash -c 'wlr-randr --output X11-1 --custom-mode "$1" || true; shift; '\
+'waydroid "$@"; rc=$?; if [ "$rc" -gt 128 ]; then echo "waydroid $1 died on signal $((rc - 128)): '\
+'starting it once more"; waydroid "$@"; rc=$?; fi; exit "$rc"' _ "$size" "$@" &
   cage_pid=$!
   mark_window "$cage_pid"
   boot_watch "$cage_pid" "$log_at" &
