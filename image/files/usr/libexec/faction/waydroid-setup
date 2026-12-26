@@ -114,3 +114,26 @@ if [ -r "$POLICY" ] && command -v semodule >/dev/null && selinuxenabled 2>/dev/n
 fi
 
 systemctl start waydroid-container.service || { echo "waydroid-container failed to start" >&2; exit 6; }
+
+# Controllers. Android only gets input devices whose "add" uevent it sees while its session runs
+# (persist.waydroid.uevent): a pad that was already connected when Android opened never showed up.
+# Once Android is ready, replay "add" for game controllers only (a replayed mouse or keyboard
+# would double the input it already gets through the window). Runs on in this service's cgroup;
+# stopping the service ends it. Later hotplugs reach Android on their own.
+pads_to_android() {
+  local wlog="$LIB/waydroid.log" sys=${FACTION_INPUT_SYSFS:-/sys/class/input} t=0 from ev
+  local limit=${FACTION_WAYDROID_PADS_WAIT_S:-600} step=${FACTION_WAYDROID_BOOT_STEP_S:-2}
+  from=$(wc -l < "$wlog" 2>/dev/null || echo 0)
+  until tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; do
+    [ "$t" -ge "$limit" ] && return
+    sleep "$step"; t=$((t + step))
+  done
+  for ev in "$sys"/event*; do
+    [ -e "$ev/uevent" ] || continue
+    udevadm info -q property -p "$ev" 2>/dev/null | grep -qx 'ID_INPUT_JOYSTICK=1' || continue
+    echo add > "$ev/uevent" && echo "controller ${ev##*/} passed to Android"
+  done
+}
+[ -z "$want" ] && pads_to_android &
+exit 0
+
