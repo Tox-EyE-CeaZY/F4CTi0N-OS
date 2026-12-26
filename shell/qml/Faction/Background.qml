@@ -7,7 +7,11 @@ Item {
     id: bg
     property color accent: Theme.accent
     property color tintArt: "transparent"      // hero art color bleeds in
-    property bool animate: Theme.ambient && visible && !Shell.appInFront
+    // A picture wallpaper (Settings > Display & Sound) replaces the animated backdrop. It is a
+    // still, so nothing here redraws while it shows.
+    readonly property string wallpaper: Settings.values["ui.wallpaper"] || ""
+    readonly property bool hasPicture: wallpaper !== "" && pic.status === Image.Ready
+    property bool animate: Theme.ambient && visible && !Shell.appInFront && !hasPicture
     // Ambient motion is stepped at a low rate: it is slow anyway, and running it at vsync kept a
     // full CPU core busy on old hardware (2015 MacBook: ~1.25 cores with the TV idle).
     property int fps: 12
@@ -19,10 +23,33 @@ Item {
 
     Rectangle {
         anchors.fill: parent
+        visible: !bg.hasPicture
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.bg1 }
             GradientStop { position: 0.55; color: Theme.bg0 }
             GradientStop { position: 1.0; color: "#03040a" }
+        }
+    }
+
+    // Picture wallpaper: decoded once at stage size (never the full photo), cropped to fill,
+    // darkened so text stays readable on bright pictures.
+    Image {
+        id: pic
+        anchors.fill: parent
+        source: bg.wallpaper
+        asynchronous: true; cache: false; smooth: true
+        sourceSize: Qt.size(1920, 1080)
+        fillMode: Image.PreserveAspectCrop
+        opacity: bg.hasPicture ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.slow } }
+    }
+    Rectangle {
+        anchors.fill: parent; visible: bg.hasPicture
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(0.02, 0.03, 0.07, 0.45) }
+            GradientStop { position: 0.6; color: Qt.rgba(0.02, 0.03, 0.07, 0.55) }
+            GradientStop { position: 1.0; color: Qt.rgba(0.02, 0.03, 0.07, 0.8) }
         }
     }
 
@@ -33,6 +60,7 @@ Item {
         property real drift: 120
         property int period: 26000
         width: r * 2; height: r * 2
+        visible: !bg.hasPicture
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeWidth: -1
@@ -67,6 +95,7 @@ Item {
         id: wave
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 140 }
         height: 220
+        visible: !bg.hasPicture
         readonly property real phase: (bg.t % 14000) / 14000 * Math.PI * 2
         opacity: 0.55
         Repeater {
