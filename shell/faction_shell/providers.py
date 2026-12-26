@@ -250,13 +250,33 @@ class Providers(QObject):
             except Exception:
                 flat = False
             base = ["flatpak", "run", "com.valvesoftware.Steam"] if flat else ["steam"]
-            entry = dict(self.STEAM_ENTRY, exec=base + ["-gamepadui"] + ([url] if url.startswith("steam://") else []))
+            page = url if url.startswith("steam://") else ""
+            if not page:
+                ing = _module("faction.games.ingame")
+                # Already running without Big Picture (preloaded with -silent, or left by a game): a
+                # second `steam -gamepadui` only hands its arguments over, so ask for Big Picture by URL.
+                if ing is not None and ing.steam_client_pids(ing._proc_cmdlines()):
+                    page = "steam://open/bigpicture"
+            entry = dict(self.STEAM_ENTRY, exec=base + ["-gamepadui"] + ([page] if page else []))
             try:
                 g.launch(entry)
             except Exception as e:
                 return str(e)
             return None
         self.run(work, lambda e: cb(e if isinstance(e, str) else None))
+
+    def preload_tick(self, since_home_s, cb=lambda _r: None):
+        """Steam/Android in the background (src/faction/preload.py). cb({"steam": ..., "android": ...})."""
+        def work():
+            pre = _module("faction.preload")
+            return pre.tick(since_home_s) if pre is not None else {}
+        self.run(work, lambda r: cb(r or {}))
+
+    def hidden_apps(self) -> list[str]:
+        """Cheap, for the UI thread: preloaded apps not opened yet (no liveness check, no lock)."""
+        g = _module("faction.games.ingame")
+        s = getattr(g, "_session", None) if g is not None else None
+        return [i for i, a in list(getattr(s, "apps", {}).items()) if getattr(a, "hidden", False)]
 
     def focus_shell(self, cb=lambda _r: None):
         """Raise the shell above a running game/Steam (game keeps running). cb(True) if an app was

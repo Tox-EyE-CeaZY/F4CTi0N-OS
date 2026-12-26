@@ -8,6 +8,8 @@ DEFAULTS: dict[str, Any] = {
     "ui.sounds": True,
     "ui.reduce_motion": False,
     "apps.freeze_on_home": True,        # freeze apps/games behind Faction (games/freeze.py)
+    "steam.preload": True,              # start Steam hidden after Home is up (preload.py)
+    "android.preload": False,           # boot Android hidden and freeze it (preload.py); on once stable
     "sound.leveling": "normal",         # system-wide volume leveling: normal | night | off
     "pairing.rssi_threshold": -60,
     "pairing.auto": True,
