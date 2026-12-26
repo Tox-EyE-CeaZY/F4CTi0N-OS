@@ -3721,7 +3721,17 @@ class Shell(QObject):
             QCoreApplication.exit(75)
 
     # ---- org.faction.Shell D-Bus handler ----
+    UPDATE_TOAST_QUIET_S = 6 * 3600
+
     def notify(self, title, body, icon):
+        # The updaters retry while Faction is busy and each retry says the same thing: show an
+        # identical update toast once, not on every retry.
+        if icon == "update":
+            seen = self.__dict__.setdefault("_update_toasts", {})
+            now = time.monotonic()
+            if now - seen.get((title, body), -1e9) < self.UPDATE_TOAST_QUIET_S:
+                return
+            seen[(title, body)] = now
         self.toast.emit(title, body, icon)
 
     def show_osk(self, context):

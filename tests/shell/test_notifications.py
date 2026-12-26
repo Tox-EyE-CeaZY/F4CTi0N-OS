@@ -117,3 +117,17 @@ def test_not_claimed_outside_tv_session(qapp, private_bus, monkeypatch):
 
     assert loop.run_until_complete(run()) is False
     loop.close()
+
+
+def test_repeated_update_toast_shows_once():
+    from types import SimpleNamespace
+    from faction_shell.backend import Shell as Backend
+    got = []
+    me = SimpleNamespace(toast=SimpleNamespace(emit=lambda *a: got.append(a)),
+                         UPDATE_TOAST_QUIET_S=Backend.UPDATE_TOAST_QUIET_S)
+    for _ in range(3):
+        Backend.notify(me, "Faction update ready", "It installs the next time Faction restarts.", "update")
+    Backend.notify(me, "Faction updated", "Now on app version 9.", "update")
+    for _ in range(2):                       # other toasts are never dropped
+        Backend.notify(me, "Hi", "same", "bell")
+    assert [a[0] for a in got] == ["Faction update ready", "Faction updated", "Hi", "Hi"]
