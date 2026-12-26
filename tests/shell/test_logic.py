@@ -1493,7 +1493,9 @@ def test_app_updates_glyph_store_tab_and_actions(qapp, tmp_path):
 def test_android_apps_become_tiles(tmp_path):
     from faction_shell.backend import android_apps
     listing = tmp_path / "android-apps.json"
-    listing.write_text(json.dumps([{"package": "com.cbs.ott", "name": "Paramount+", "tv": True},
+    banner = tmp_path / "com.cbs.ott.png"
+    banner.write_bytes(b"png")
+    listing.write_text(json.dumps([{"package": "com.cbs.ott", "name": "Paramount+", "tv": True, "banner": str(banner)},
                                    {"package": "org.xbmc.kodi", "name": "Kodi", "tv": True}]))
     desk = tmp_path / "applications"
     desk.mkdir()
@@ -1513,6 +1515,7 @@ def test_android_apps_become_tiles(tmp_path):
     assert p["id"] == "android:com.cbs.ott" and p["icon"] == str(icons / "com.cbs.ott.png")
     assert p["action"] == {"type": "android", "package": "com.cbs.ott"} and not p["builtin"]
     assert tiles[0]["icon"] == "android"                  # no icon yet: the Android glyph
+    assert p["banner"] == str(banner) and tiles[0]["banner"] == ""   # Android TV's own tile, when the app has one
     assert android_apps(tmp_path / "none.json", tmp_path / "none", icons) == []
 
 

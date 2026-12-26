@@ -86,11 +86,242 @@ def write(apps: list[dict], out: Path = OUT) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- TV banners
+# Android TV draws each app as its own wide tile: the app's banner (android:banner, 320x180 at
+# xhdpi), which carries its colors and usually its name. Read it straight from the installed APK:
+# binary AndroidManifest.xml -> banner resource id -> resources.arsc -> file path in the APK (or in a
+# density split APK next to it). Vector/XML banners can't be drawn here: those apps keep the icon.
+BANNERS = STATE / "android-banners"
+DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "waydroid" / "data"
+ATTR_BANNER = 0x010103F2          # android.R.attr.banner
+PICTURE = (".png", ".webp", ".jpg", ".jpeg")
+
+
+def _u16(b, o):
+    return int.from_bytes(b[o:o + 2], "little")
+
+
+def _u32(b, o):
+    return int.from_bytes(b[o:o + 4], "little")
+
+
+class _Strings:
+    """A ResStringPool chunk at offset o, decoded one string at a time (resources.arsc pools hold
+    tens of thousands of strings; one or two are needed)."""
+
+    def __init__(self, b: bytes, o: int):
+        self.b, self.o = b, o
+        self.count, flags, self.start = _u32(b, o + 8), _u32(b, o + 16), _u32(b, o + 20)
+        self.utf8, self.index = bool(flags & 0x100), o + _u16(b, o + 2)
+
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, i: int) -> str:
+        b = self.b
+        if not 0 <= i < self.count:
+            raise IndexError(i)
+        p = self.o + self.start + _u32(b, self.index + 4 * i)
+        if self.utf8:
+            p += 2 if b[p] & 0x80 else 1                       # length in UTF-16 units
+            n = b[p]
+            if n & 0x80:
+                n, p = ((n & 0x7F) << 8) | b[p + 1], p + 2
+            else:
+                p += 1
+            return b[p:p + n].decode("utf-8", "replace")
+        n = _u16(b, p)
+        if n & 0x8000:
+            n, p = ((n & 0x7FFF) << 16) | _u16(b, p + 2), p + 4
+        else:
+            p += 2
+        return b[p:p + 2 * n].decode("utf-16-le", "replace")
+
+
+def manifest_info(axml: bytes) -> tuple[str, int]:
+    """(package, banner resource id or 0) from a binary AndroidManifest.xml. The banner of the
+    <application> wins; else the first activity's (TV apps may put it on the leanback activity)."""
+    pkg, app_banner, act_banner = "", 0, 0
+    strings: _Strings | list = []
+    resmap: list[int] = []
+    o = _u16(axml, 2)
+    while o + 8 <= len(axml):
+        typ, size = _u16(axml, o), _u32(axml, o + 4)
+        if size < 8:
+            break
+        if typ == 0x0001:
+            strings = _Strings(axml, o)
+        elif typ == 0x0180:
+            resmap = [_u32(axml, o + 8 + 4 * i) for i in range((size - 8) // 4)]
+        elif typ == 0x0102:
+            name = strings[_u32(axml, o + 20)] if _u32(axml, o + 20) < len(strings) else ""
+            start, asize, count = _u16(axml, o + 24), _u16(axml, o + 26), _u16(axml, o + 28)
+            for i in range(count):
+                a = o + 16 + start + i * (asize or 20)
+                ni = _u32(axml, a + 4)
+                aname = strings[ni] if ni < len(strings) else ""
+                rid = resmap[ni] if ni < len(resmap) else 0
+                dtype, data = axml[a + 15], _u32(axml, a + 16)
+                if name == "manifest" and aname == "package":
+                    raw = _u32(axml, a + 8)
+                    pkg = strings[raw] if raw < len(strings) else pkg
+                elif (rid == ATTR_BANNER or aname == "banner") and dtype == 0x01 and data:
+                    if name == "application":
+                        app_banner = app_banner or data
+                    elif name in ("activity", "activity-alias"):
+                        act_banner = act_banner or data
+        o += size
+    return pkg, app_banner or act_banner
+
+
+def resource_files(arsc: bytes, rid: int, _depth: int = 0) -> list[tuple[int, bool, str]]:
+    """[(density, default language, path)] for resource rid in resources.arsc."""
+    out: list[tuple[int, bool, str]] = []
+    want_pkg, want_type, want_entry = rid >> 24, (rid >> 16) & 0xFF, rid & 0xFFFF
+    values: _Strings | list = []
+    o = _u16(arsc, 2)
+    refs = []
+    while o + 8 <= len(arsc):
+        typ, size = _u16(arsc, o), _u32(arsc, o + 4)
+        if size < 8:
+            break
+        if typ == 0x0001:
+            values = _Strings(arsc, o)
+        elif typ == 0x0200 and _u32(arsc, o + 8) == want_pkg:
+            p, end = o + _u16(arsc, o + 2), o + size
+            while p + 8 <= end:
+                ctyp, csize = _u16(arsc, p), _u32(arsc, p + 4)
+                if csize < 8:
+                    break
+                if ctyp == 0x0201 and arsc[p + 8] == want_type:
+                    flags, count, entries = arsc[p + 9], _u32(arsc, p + 12), _u32(arsc, p + 16)
+                    cfg = p + 20
+                    lang = _u16(arsc, cfg + 8)
+                    density = _u16(arsc, cfg + 14) if _u32(arsc, cfg) >= 16 else 0
+                    hdr = _u16(arsc, p + 2)
+                    off = None
+                    if flags & 0x01:                       # sparse: (index, offset/4) pairs
+                        for i in range(count):
+                            if _u16(arsc, p + hdr + 4 * i) == want_entry:
+                                off = _u16(arsc, p + hdr + 4 * i + 2) * 4
+                                break
+                    elif want_entry < count:
+                        if flags & 0x02:                   # 16-bit offsets / 4
+                            v = _u16(arsc, p + hdr + 2 * want_entry)
+                            off = None if v == 0xFFFF else v * 4
+                        else:
+                            v = _u32(arsc, p + hdr + 4 * want_entry)
+                            off = None if v == 0xFFFFFFFF else v
+                    if off is not None:
+                        e = p + entries + off
+                        eflags = _u16(arsc, e + 2)
+                        if eflags & 0x0008:                # compact entry
+                            dtype, data = eflags >> 8, _u32(arsc, e + 4)
+                        elif eflags & 0x0001:              # map (style/array): no file
+                            dtype, data = 0, 0
+                        else:
+                            v = e + _u16(arsc, e)
+                            dtype, data = arsc[v + 3], _u32(arsc, v + 4)
+                        if dtype == 0x03 and data < len(values):
+                            out.append((density, lang == 0, values[data]))
+                        elif dtype == 0x01 and data and _depth < 3:
+                            refs.append(data)
+                p += csize
+        o += size
+    for r in refs:
+        out += resource_files(arsc, r, _depth + 1)
+    return out
+
+
+def best_picture(files: list[tuple[int, bool, str]]) -> str:
+    """The sharpest bitmap, preferring the default language. anydpi (0xFFFF) is always XML."""
+    pics = [f for f in files if f[2].lower().endswith(PICTURE) and f[0] != 0xFFFF]
+    if not pics:
+        return ""
+    def rank(f):
+        dens = 640 if f[0] == 0xFFFE else f[0] or 160   # nodpi: treat as sharp
+        return (f[1], dens)
+    return max(pics, key=rank)[2]
+
+
+def apk_banner(apks: list[Path]) -> tuple[str, bytes]:
+    """(file name, bytes) of the banner of the app made of these APKs (base first), or ("", b"")."""
+    import zipfile  # noqa: PLC0415
+    try:
+        with zipfile.ZipFile(apks[0]) as z:
+            _, rid = manifest_info(z.read("AndroidManifest.xml"))
+            if not rid:
+                return "", b""
+            path = best_picture(resource_files(z.read("resources.arsc"), rid))
+    except (OSError, KeyError, zipfile.BadZipFile, IndexError, ValueError):
+        return "", b""
+    if not path:
+        return "", b""
+    for apk in apks:                    # the density split APKs hold the bitmaps on Play installs
+        try:
+            with zipfile.ZipFile(apk) as z:
+                return Path(path).name, z.read(path)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            continue
+    return "", b""
+
+
+def installed_apks(data: Path = DATA) -> dict[str, list[Path]]:
+    """package -> its APKs (base.apk first) under Android's /data/app (Play installs, updates)."""
+    out: dict[str, list[Path]] = {}
+    for base in sorted(data.glob("app/*/base.apk")) + sorted(data.glob("app/*/*/base.apk")):
+        pkg = base.parent.name.split("-", 1)[0]
+        out[pkg] = [base] + sorted(base.parent.glob("split_*.apk"))
+    return out
+
+
+def save_banners(apps: list[dict], data: Path = DATA, out: Path = BANNERS) -> int:
+    """Write <package>.<ext> banners for the listed apps whose APK changed since; drop banners of
+    apps that are gone. Sets apps[i]["banner"] to the file (or leaves it out)."""
+    apks = installed_apks(data)
+    out.mkdir(parents=True, exist_ok=True)
+    keep, made = set(), 0
+    for a in apps:
+        pkg = a["package"]
+        old = next(iter(sorted(out.glob(f"{glob_escape(pkg)}.*"))), None)   # banner, or <pkg>.none
+        files = apks.get(pkg)
+        if files:
+            try:
+                fresh = old is not None and old.stat().st_mtime >= max(f.stat().st_mtime for f in files)
+            except OSError:
+                fresh = False
+            if not fresh:
+                name, picture = apk_banner(files)
+                if old is not None:
+                    old.unlink(missing_ok=True)
+                old = out / (f"{pkg}{Path(name).suffix.lower()}" if picture else f"{pkg}.none")
+                old.write_bytes(picture)
+                made += bool(picture)
+        if old is not None and old.exists():
+            keep.add(old.name)
+            if old.suffix != ".none":
+                a["banner"] = str(old)
+    for f in out.iterdir():
+        if f.name not in keep:
+            f.unlink(missing_ok=True)
+    return made
+
+
+def glob_escape(s: str) -> str:
+    return s.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["list"]:
         apps = pick(_service().getAppsInfo(), _home())
+        try:
+            made = save_banners(apps)
+        except OSError as e:
+            made = 0
+            print(f"banners: {e}", file=sys.stderr)
         changed = write(apps)
-        print(f"{len(apps)} Android apps" + ("" if changed else " (unchanged)"))
+        banners = sum(1 for a in apps if a.get("banner"))
+        print(f"{len(apps)} Android apps, {banners} with TV banners ({made} new)" + ("" if changed else " (unchanged)"))
         return 0
     if len(argv) == 2 and argv[0] == "launch":
         # The shell asks for the window first, which thaws a frozen Android, but that runs beside

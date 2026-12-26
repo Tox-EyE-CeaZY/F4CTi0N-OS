@@ -40,3 +40,8 @@ opened this way goes straight back to Faction; the Android Apps tile keeps Andro
 - Android's own parts (settings, launcher, Google services) are left out. Apps installed as
   F4CTi0N packages keep their package tile only.
 - `android-apps launch <package>` opens an app in a running Android.
+- Tiles use each app's Android TV banner (its own wide tile, `android:banner`) when it has one.
+  `android-apps list` reads it from the installed APK (manifest, then resources.arsc, then the bitmap in
+  base.apk or a density split APK) into `~/.local/state/faction/android-banners/`. Apps without a
+  bitmap banner (phone apps, vector banners) keep their icon. Apps preinstalled in the Android image
+  (not updated through Play) aren't under /data/app, so they keep their icon too.
