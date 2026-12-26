@@ -197,6 +197,13 @@ display_watch() {
     systemctl stop waydroid-container.service
   fi
 }
+# Android's media level stays at max: its sound already goes through Faction's PipeWire volume, so
+# any level of Android's own would lower it a second time (50% of 50%) and be off from what Faction
+# shows. Faction's level is then the only control. Done once ready and on every activity that comes
+# to the front (entering Android, coming back from Home).
+pin_volume() {
+  timeout 10 waydroid shell -- cmd media_session volume --stream 3 --set 15 >/dev/null 2>&1
+}
 put_world() {   # atomic, world-readable: the shell (TV user) reads it any time
   printf '%s\n' "$2" > "$LIB/$1.tmp" && chmod 644 "$LIB/$1.tmp" && mv -f "$LIB/$1.tmp" "$LIB/$1"
 }
@@ -210,7 +217,7 @@ top_watch() {
   put_world faction-android-top "$home"     # Android opens on its home screen
   waydroid shell -- logcat -T 1 -b events 2>/dev/null |
     sed -nu 's/.*wm_set_resumed_activity[^[]*\[[0-9]*,\([^/,]*\)\/.*/\1/p' |
-    while read -r pkg; do put_world faction-android-top "$pkg"; done
+    while read -r pkg; do put_world faction-android-top "$pkg"; pin_volume & done
 }
 # Each step after ready can be turned off in /etc/faction/waydroid.conf (1 = on, 0 = off).
 FACTION_ANDROID_PADS=${FACTION_ANDROID_PADS:-1}
@@ -219,9 +226,7 @@ FACTION_ANDROID_DISPLAY_WATCH=${FACTION_ANDROID_DISPLAY_WATCH:-1}
 android_watch() {
   rm -f "$LIB/faction-android-home" "$LIB/faction-android-top"
   wait_ready || return
-  # Android's own media level stays at max: the TV's volume is Faction's (PipeWire) alone, so a
-  # level Android lowered earlier (or a keyboard's volume key it still sees) never stacks on top.
-  timeout 10 waydroid shell -- cmd media_session volume --stream 3 --set 15 >/dev/null 2>&1
+  pin_volume
   [ "$FACTION_ANDROID_PADS" = 1 ] && pads_to_android
   [ "$FACTION_ANDROID_TOP" = 1 ] && top_watch &
   [ "$FACTION_ANDROID_DISPLAY_WATCH" = 1 ] && display_watch
