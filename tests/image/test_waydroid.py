@@ -411,6 +411,17 @@ def test_android_apps_launch_opens_the_app_full_screen(tmp_path):
     assert subprocess.run([str(ANDROID_APPS), "bogus"], env=env, capture_output=True).returncode == 2
 
 
+def test_android_apps_refresh_redraws_like_waydroid_show_full_ui(tmp_path):
+    env, calls = _fake_waydroid(tmp_path)
+    (tmp_path / "wd/tools/interfaces/IStatusBarService.py").write_text(
+        FAKE_PLATFORM.split("class _Svc")[0]
+        + "class _Bar:\n    def expand(self): _log('expand')\n    def collapse(self): _log('collapse')\n"
+        + "def get_service(args):\n    return _Bar()\n")
+    r = subprocess.run([str(ANDROID_APPS), "refresh"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert calls.read_text().splitlines() == ["expand", "collapse"]
+
+
 def test_shipped_gpu_props_give_broadwell_the_intel_gralloc_only(tmp_path):
     rules = FILES / "usr/share/faction/waydroid/gpu-props.conf"
     for dev, flavor, want in (("0x162b", "tv", True), ("0x1616", "tv", True),

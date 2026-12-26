@@ -3,6 +3,7 @@
 
   android-apps list            write ~/.local/state/faction/android-apps.json (Android must be running)
   android-apps launch <pkg>    bring <pkg> to the front of the running Android
+  android-apps refresh         make Android draw again (after Faction thaws it)
 
 Talks to Waydroid's own platform service over binder, as Waydroid's session does for its desktop
 files. That works as the TV user, unlike `waydroid app list`, which first asks the container
@@ -351,6 +352,12 @@ def main(argv: list[str]) -> int:
         svc.setprop("waydroid.active_apps", argv[1])
         svc.launchApp(argv[1])
         svc.settingsPutString(2, "policy_control", "immersive.status=*")
+        _refresh_display()
+        return 0
+    if argv[:1] == ["refresh"]:
+        # After Faction thaws Android (games/freeze.py): it has nothing new to draw, so the screen
+        # could stay black.
+        sys.path.insert(0, WAYDROID_TOOLS)
         _refresh_display()
         return 0
     print(__doc__, file=sys.stderr)
