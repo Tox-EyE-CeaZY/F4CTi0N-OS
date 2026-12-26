@@ -357,6 +357,5 @@ def test_display_watch_also_knows_the_lazy_composer_failure(tmp_path):
     (lib / "waydroid.log").write_text("")
     env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
     assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
-    with open(lib / "waydroid.log", "a") as f:
-        f.write("Android with user 0 is ready\n")
+    (lib / "booted").write_text("1\n")                     # Android: sys.boot_completed=1
     assert _wait_for(lambda: (lib / "faction-display-lost").exists())
