@@ -233,11 +233,11 @@ class Settings(QObject):
 BUILTINS = [
     {"id": "faction.browser", "name": "Browser", "icon": "chromium", "color": "#2a3140",
      "action": {"type": "builtin", "id": "browser"}},
-    {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#0f0f0f",
+    {"id": "faction.youtube", "name": "YouTube", "icon": "youtube", "color": "#ffffff",
      "action": {"type": "builtin", "id": "youtube"}},
     {"id": "faction.paramount", "name": "Paramount+", "icon": "play", "color": "#0064ff",
      "action": {"type": "builtin", "id": "paramount"}},
-    {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#14112b",
+    {"id": "faction.pluto", "name": "Pluto TV", "icon": "livetv", "color": "#ffd800",
      "action": {"type": "navigate", "page": "livetv"}},
     {"id": "faction.store", "name": "Store", "icon": "store", "color": "#1d3b53",
      "action": {"type": "navigate", "page": "store"}},
