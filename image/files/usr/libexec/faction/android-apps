@@ -71,6 +71,15 @@ def _service():
     return svc
 
 
+def full_ui(svc) -> None:
+    """Keep Waydroid's composer in full-UI mode: Android's whole screen in our one cage window.
+    Never set waydroid.active_apps to a package (as `waydroid app launch` does): that switches the
+    composer to one Wayland window per app (hwcomposer select_mode), our cage window gets nothing,
+    and the TV stays black. "Waydroid" + policy_control null* is what show-full-ui sets."""
+    svc.setprop("waydroid.active_apps", "Waydroid")
+    svc.settingsPutString(2, "policy_control", "null*")
+
+
 def _refresh_display():
     """Waydroid's own show-full-ui "refresh display contents" hack: a just-thawed Android can keep a
     black window until something redraws. Best effort."""
@@ -348,16 +357,17 @@ def main(argv: list[str]) -> int:
                 break
             time.sleep(0.1)
         svc = _service()
-        # As `waydroid app launch` does: the app gets the whole screen (no status bar).
-        svc.setprop("waydroid.active_apps", argv[1])
+        full_ui(svc)
         svc.launchApp(argv[1])
-        svc.settingsPutString(2, "policy_control", "immersive.status=*")
         _refresh_display()
         return 0
     if argv[:1] == ["refresh"]:
         # After Faction thaws Android (games/freeze.py): it has nothing new to draw, so the screen
-        # could stay black.
-        sys.path.insert(0, WAYDROID_TOOLS)
+        # could stay black. Also puts back full-UI mode if anything switched it away.
+        try:
+            full_ui(_service())
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            print(f"full UI: {e}", file=sys.stderr)
         _refresh_display()
         return 0
     print(__doc__, file=sys.stderr)

@@ -447,8 +447,10 @@ def fullscreen(package: str):
                                      cache={}, details_to_stdout=False)
         svc = IPlatform.get_service(args)
         if svc is not None:
-            svc.setprop("waydroid.active_apps", package)
-            svc.settingsPutString(2, "policy_control", "immersive.status=*")
+            # Full-UI mode, never the package: a package name makes Waydroid's composer draw the
+            # app in its own window, and our single cage window goes black (see android-apps).
+            svc.setprop("waydroid.active_apps", "Waydroid")
+            svc.settingsPutString(2, "policy_control", "null*")
     except Exception as e:  # noqa: BLE001 - cosmetic; the entry is already opening
         print(f"full screen: {e}", file=sys.stderr)
 
