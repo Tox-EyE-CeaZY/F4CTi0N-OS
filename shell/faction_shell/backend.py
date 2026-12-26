@@ -126,10 +126,13 @@ def android_apps(listing: Path = ANDROID_APPS_FILE, desktop_dir: Path = ANDROID_
     """Apps tiles for this profile's Android apps, sorted by name. skip: packages that are already
     tiles (installed as F4CTi0N packages)."""
     found: dict[str, str] = {}
+    banners: dict[str, str] = {}     # Android TV's own wide tile for the app (from its APK)
     try:
         for a in json.loads(listing.read_text()):
             if isinstance(a, dict) and a.get("package"):
                 found[a["package"]] = a.get("name") or a["package"]
+                if isinstance(a.get("banner"), str) and a["banner"].startswith("/"):
+                    banners[a["package"]] = a["banner"]
     except (OSError, ValueError, TypeError):
         pass
     try:
@@ -149,9 +152,10 @@ def android_apps(listing: Path = ANDROID_APPS_FILE, desktop_dir: Path = ANDROID_
         if pkg in skip:
             continue
         icon = icons / f"{pkg}.png"
+        banner = banners.get(pkg, "")
         out.append({"id": ANDROID_TILE + pkg, "name": name,
                     "icon": str(icon) if icon.is_file() else "android",
-                    "banner": "", "color": mock.color_for(pkg), "type": "android", "kind": "android",
+                    "banner": banner if banner and Path(banner).is_file() else "", "color": mock.color_for(pkg), "type": "android", "kind": "android",
                     "version": "", "builtin": False, "android": True,
                     "action": {"type": "android", "package": pkg}})
     return sorted(out, key=lambda a: a["name"].lower())
