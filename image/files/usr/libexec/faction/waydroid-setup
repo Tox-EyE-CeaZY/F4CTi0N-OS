@@ -90,6 +90,39 @@ flavor_vars "$(current)"
 setprop() {   # key value: replace or append in waydroid_base.prop
   if grep -q "^$1=" "$PROP"; then sed -i "s|^$1=.*|$1=$2|" "$PROP"; else echo "$1=$2" >> "$PROP"; fi
 }
+delprop() { sed -i "/^$1=/d" "$PROP"; }
+gpu_id() {   # vendor:device of the render node Waydroid uses (drm_device in waydroid.cfg, else the first)
+  local node sys=${FACTION_DRM_SYSFS:-/sys/class/drm}
+  node=$(sed -n 's/^drm_device *= *//p' "$LIB/waydroid.cfg" 2>/dev/null)
+  node=${node##*/}
+  [ -n "$node" ] || node=$(cd "$sys" 2>/dev/null && ls -d renderD* 2>/dev/null | sort | head -n1)
+  [ -r "$sys/$node/device/vendor" ] || return
+  printf '%s:%s\n' "$(sed 's/^0x//' "$sys/$node/device/vendor")" "$(sed 's/^0x//' "$sys/$node/device/device")"
+}
+# Per-GPU props (/usr/share/faction/waydroid/gpu-props.conf), e.g. a video decoder that crashes on
+# one GPU family. Remembers what it set, so a rule that goes away is undone.
+gpu_props() {
+  local rules=${FACTION_GPU_PROPS:-/usr/share/faction/waydroid/gpu-props.conf} done="$LIB/faction-gpu-props"
+  local id fl glob kv want="" k
+  id=$(gpu_id)
+  if [ -n "$id" ] && [ -r "$rules" ]; then
+    while read -r fl glob want; do
+      case "$fl" in ''|\#*) want=""; continue ;; esac
+      # shellcheck disable=SC2254
+      case "$(current)" in $fl) ;; *) want=""; continue ;; esac
+      # shellcheck disable=SC2254
+      case "$id" in $glob) break ;; esac
+      want=""
+    done < "$rules"
+  fi
+  for kv in $(cat "$done" 2>/dev/null); do
+    k=${kv%%=*}
+    case " $want " in *" $k="*) ;; *) delprop "$k"; echo "GPU $id: removed $k" ;; esac
+  done
+  for kv in $want; do setprop "${kv%%=*}" "${kv#*=}"; done
+  [ -n "$want" ] && echo "GPU $id: $want"
+  echo "$want" > "$done"
+}
 if [ -w "$PROP" ]; then
   setprop persist.waydroid.udev true        # controllers and remotes reach Android as input devices
   setprop persist.waydroid.uevent true
@@ -100,6 +133,7 @@ if [ -w "$PROP" ]; then
     # (WayDroid-ATV's documented workaround.)
     setprop atv.setup.bt_remote_pairing false
   fi
+  gpu_props
 fi
 
 # SELinux policy Android needs (see the .cil). Loaded once per policy version; ~20 s the first time.
@@ -115,25 +149,42 @@ fi
 
 systemctl start waydroid-container.service || { echo "waydroid-container failed to start" >&2; exit 6; }
 
-# Controllers. Android only gets input devices whose "add" uevent it sees while its session runs
-# (persist.waydroid.uevent): a pad that was already connected when Android opened never showed up.
-# Once Android is ready, replay "add" for game controllers only (a replayed mouse or keyboard
-# would double the input it already gets through the window). Runs on in this service's cgroup;
-# stopping the service ends it. Later hotplugs reach Android on their own.
-pads_to_android() {
-  local wlog="$LIB/waydroid.log" sys=${FACTION_INPUT_SYSFS:-/sys/class/input} t=0 from ev
+# Runs on in this service's cgroup after setup (stopping the service ends it), once Android is ready:
+#  - Controllers. Android only gets input devices whose "add" uevent it sees while its session runs
+#    (persist.waydroid.uevent): a pad already connected when Android opened never showed up. Replay
+#    "add" for game controllers only (a replayed mouse or keyboard would double the input it already
+#    gets through the window). Later hotplugs reach Android on their own.
+#  - Dead display. When Android's composer HAL aborts (seen during a Paramount+ ad), Android restarts
+#    SurfaceFlinger but the composer never re-registers: SurfaceFlinger logs "Waited one second for
+#    ...IComposer" forever and the TV keeps showing one frozen frame. Then stop the container (the
+#    window closes) and leave a mark for waydroid-launch to explain on screen.
+wait_ready() {
+  local wlog="$LIB/waydroid.log" t=0 from
   local limit=${FACTION_WAYDROID_PADS_WAIT_S:-600} step=${FACTION_WAYDROID_BOOT_STEP_S:-2}
   from=$(wc -l < "$wlog" 2>/dev/null || echo 0)
   until tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; do
-    [ "$t" -ge "$limit" ] && return
+    [ "$t" -ge "$limit" ] && return 1
     sleep "$step"; t=$((t + step))
   done
+}
+pads_to_android() {
+  local sys=${FACTION_INPUT_SYSFS:-/sys/class/input} ev
   for ev in "$sys"/event*; do
     [ -e "$ev/uevent" ] || continue
     udevadm info -q property -p "$ev" 2>/dev/null | grep -qx 'ID_INPUT_JOYSTICK=1' || continue
     echo add > "$ev/uevent" && echo "controller ${ev##*/} passed to Android"
   done
 }
-[ -z "$want" ] && pads_to_android &
+DISPLAY_DEAD='Waited one second for android\.hardware\.graphics\.composer'
+display_watch() {
+  # 5 in a row (about 5 s) so a slow start of the composer isn't taken for a dead one.
+  if waydroid shell -- logcat -T 1 -b main,system 2>/dev/null | grep -m 5 -E "$DISPLAY_DEAD" >/dev/null; then
+    echo "Android's display service died and didn't come back: closing Android"
+    date +%s > "$LIB/faction-display-lost"
+    chmod 644 "$LIB/faction-display-lost"
+    systemctl stop waydroid-container.service
+  fi
+}
+android_watch() { wait_ready || return; pads_to_android; display_watch; }
+[ -z "$want" ] && android_watch &
 exit 0
-

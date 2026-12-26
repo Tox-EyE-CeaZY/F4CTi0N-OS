@@ -125,6 +125,7 @@ boot_watch() {   # cage pid, log line count at launch
 }
 
 started=$SECONDS
+launched_at=$(date +%s)
 if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
   # cage picks its X11 backend from $DISPLAY; size its one output to the TV.
   log_at=$(wc -l < "${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/waydroid.log" 2>/dev/null || echo 0)
@@ -144,7 +145,11 @@ else
 fi
 rc=$?
 echo "exit $rc"
-if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ $((SECONDS - started)) -lt 20 ]; then  # not a quit (signal)
+lost="${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/faction-display-lost"
+if [ -s "$lost" ] && [ "$(cat "$lost")" -ge "$launched_at" ] 2>/dev/null; then
+  echo "android display died; closed by faction-waydroid"
+  notify "Android stopped responding" "Its picture froze, so it was closed. Open Android Apps to start it again."
+elif [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ $((SECONDS - started)) -lt 20 ]; then  # not a quit (signal)
   notify "Android didn't open" "It closed while starting. Details: ~/.local/state/faction/waydroid.log"
 fi
 exit "$rc"

@@ -236,3 +236,65 @@ def test_setup_passes_connected_controllers_to_android_once_it_is_ready(tmp_path
         time.sleep(0.2)
     assert (sysfs / "event18/uevent").read_text().strip() == "add"
     assert (sysfs / "event3/uevent").read_text() == ""       # mice and keyboards are left alone
+
+
+def _wait_for(pred, secs=10):
+    import time
+    for _ in range(int(secs / 0.2)):
+        if pred():
+            return True
+        time.sleep(0.2)
+    return pred()
+
+
+def test_setup_closes_android_when_its_display_service_never_comes_back(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    dead = "W ServiceManagement: Waited one second for android.hardware.graphics.composer@2.1::IComposer/default"
+    init = (bindir / "waydroid").read_text().replace(
+        "exit 0\n", f'[ "$1" = shell ] && {{ for i in 1 2 3 4 5 6; do echo "{dead}"; done; }}; exit 0\n')
+    (bindir / "waydroid").write_text(init)
+    (lib / "waydroid.log").write_text("")
+    env.update(FACTION_WAYDROID_PADS_WAIT_S="10", FACTION_WAYDROID_BOOT_STEP_S="1")
+    assert subprocess.Popen(["bash", str(SETUP)], env=env).wait(timeout=10) == 0
+    with open(lib / "waydroid.log", "a") as f:
+        f.write("Android with user 0 is ready\n")
+    assert _wait_for(lambda: (lib / "faction-display-lost").exists())
+    assert _wait_for(lambda: calls.read_text().count("systemctl stop waydroid-container.service") >= 1)
+
+
+def test_launch_explains_a_display_crash(tmp_path):
+    import time
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    bindir, calls = _stubs(tmp_path, {"waydroid": "exit 0", "systemctl": "exit 0", "xwininfo": "exit 0",
+                                      "xprop": "exit 0", "gdbus": "exit 0",
+                                      "cage": f'sleep 1; date +%s > "{lib}/faction-display-lost"; exit 1'})
+    env = _env(tmp_path, bindir, DISPLAY=":0", FACTION_WAYDROID_TAG_TRIES="1", FACTION_WAYDROID_LIB=str(lib))
+    (lib / "faction-display-lost").write_text(str(int(time.time()) - 3600))   # an old crash: not this one
+    subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20)
+    assert "Android stopped responding" in calls.read_text()
+
+
+def test_gpu_props_apply_per_gpu_and_are_undone(tmp_path):
+    lib, drm = tmp_path / "lib", tmp_path / "drm"
+    lib.mkdir()
+    (drm / "renderD128/device").mkdir(parents=True)
+    (drm / "renderD128/device/vendor").write_text("0x8086\n")
+    (drm / "renderD128/device/device").write_text("0x162b\n")      # Broadwell Iris 6100
+    rules = tmp_path / "gpu-props.conf"
+    rules.write_text("# comment\ntablet 8086:16* never.this=1\ntv 8086:16* media.sf.hwaccel=0 x.y=2\n* 10de:* nv=1\n")
+    env, calls = _setup_env(tmp_path, lib)
+    env.update(FACTION_DRM_SYSFS=str(drm), FACTION_GPU_PROPS=str(rules))
+    assert subprocess.run(["bash", str(SETUP), "tv"], env=env).returncode == 0
+    prop = (lib / "waydroid_base.prop").read_text()
+    assert "media.sf.hwaccel=0" in prop and "x.y=2" in prop and "never.this" not in prop and "nv=1" not in prop
+    rules.write_text("tv 8086:16* x.y=3\n")                         # rule changed: hwaccel goes away
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    prop = (lib / "waydroid_base.prop").read_text()
+    assert "media.sf.hwaccel" not in prop and "x.y=3" in prop
+    (drm / "renderD128/device/vendor").write_text("0x1002\n")       # another GPU: nothing of ours left
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    assert "x.y" not in (lib / "waydroid_base.prop").read_text()
