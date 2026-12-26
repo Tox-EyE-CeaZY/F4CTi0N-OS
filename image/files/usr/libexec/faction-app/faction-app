@@ -811,13 +811,23 @@ def check(apply: str) -> dict:
         if why := valid_manifest(m):
             return {"result": "error", "message": f"bad app manifest: {why}"}
         seq = m["seq"]
-        current = max([s for s in (st["good"], st["trying"], st["next"]) if s is not None] +
+        # A downloaded update waiting to install ("next") is not current: it counts as pending,
+        # so a check applies it (when idle) instead of calling the system up to date.
+        current = max([s for s in (st["good"], st["trying"]) if s is not None] +
                       [int(img.get("seq") or 0)])
-        if seq <= current or seq in st["bad"]:
-            return {"result": "up-to-date", "seq": current}
-        if m["fingerprint"] != img["fingerprint"]:
-            return {"result": "needs-os", "seq": seq,
-                    "message": "the newest Faction needs an OS update first"}
+        pending = st["next"] if st["next"] is not None and not fits(st["next"], img, st) else None
+        newer = seq > max(current, pending or 0) and seq not in st["bad"]
+        if newer and m["fingerprint"] != img["fingerprint"]:
+            if pending is None:
+                return {"result": "needs-os", "seq": seq,
+                        "message": "the newest Faction needs an OS update first"}
+            newer = False        # can't take the newest; still install the one already here
+        if not newer:
+            if pending is None:
+                return {"result": "up-to-date", "seq": current}
+            if apply == "never":
+                return {"result": "next-boot", "seq": pending}
+            return {"result": apply_bundle(pending, wait_idle=(apply == "idle")), "seq": pending}
         try:
             install(m)
         except Exception as e:
