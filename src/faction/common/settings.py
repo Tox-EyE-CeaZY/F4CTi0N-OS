@@ -7,6 +7,7 @@ DEFAULTS: dict[str, Any] = {
     "device_name": "F4CTi0N OS",
     "ui.sounds": True,
     "ui.reduce_motion": False,
+    "ui.wallpaper": "",                 # file:// URL of a picture behind the UI; "" = animated default
     "apps.freeze_on_home": True,        # freeze apps/games behind Faction (games/freeze.py)
     "steam.preload": True,              # start Steam hidden after Home is up (preload.py)
     "android.preload": False,           # boot Android hidden and freeze it (preload.py); on once stable

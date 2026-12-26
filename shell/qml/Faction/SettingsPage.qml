@@ -284,6 +284,45 @@ FocusScope {
             Heading { text: "Display & Sound" }
             SettingRow { label: "Reduce motion"; detail: "Fewer animations, no ambient background"; toggle: true
                          checked: !!Settings.values["ui.reduce_motion"]; onClicked: Settings.set("ui.reduce_motion", !checked) }
+            // Wallpaper: a picture from this profile's Downloads / Pictures behind everything, or the
+            // default animated backdrop. The setting lives in the profile's own settings file.
+            SettingRow { label: "Wallpaper"; icon: "palette"
+                         value: Settings.values["ui.wallpaper"] ? "Picture" : "Default"
+                         detail: "A picture from your Downloads or Pictures"
+                         activeFocusOnTab: false }
+            ListView {
+                id: wallList
+                width: parent.width; height: 190
+                orientation: ListView.Horizontal; spacing: 18; clip: true
+                activeFocusOnTab: true; keyNavigationEnabled: true
+                leftMargin: 6; rightMargin: 6
+                highlightMoveDuration: Theme.fast
+                property var choices: [""].concat(Profiles.pictures())
+                model: choices
+                currentIndex: Math.max(0, choices.indexOf(Settings.values["ui.wallpaper"] || ""))
+                delegate: FocusScope {
+                    id: wCell
+                    required property string modelData
+                    required property int index
+                    width: 280; height: 170; y: 10
+                    readonly property bool chosen: (Settings.values["ui.wallpaper"] || "") === modelData
+                    scale: activeFocus ? 1.06 : 1
+                    Behavior on scale { NumberAnimation { duration: Theme.fast } }
+                    Rectangle {
+                        anchors.fill: parent; radius: 18; color: "#10142a"; clip: true
+                        border.width: wCell.activeFocus ? 5 : (wCell.chosen ? 3 : 0); border.color: "white"
+                        Image {
+                            anchors.fill: parent; visible: wCell.modelData !== ""
+                            source: wCell.modelData; asynchronous: true; cache: false
+                            sourceSize: Qt.size(320, 180); fillMode: Image.PreserveAspectCrop
+                        }
+                        Text { visible: wCell.modelData === ""; anchors.centerIn: parent; text: "Default"
+                               color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.body }
+                    }
+                    Keys.onPressed: (e) => { if (Theme.isSelect(e.key)) { e.accepted = true; if (!e.isAutoRepeat) Settings.set("ui.wallpaper", wCell.modelData) } }
+                    MouseArea { anchors.fill: parent; onClicked: Settings.set("ui.wallpaper", wCell.modelData) }
+                }
+            }
             SettingRow { label: "Navigation sounds"; toggle: true; checked: Settings.values["ui.sounds"] !== false
                          onClicked: Settings.set("ui.sounds", !checked) }
             SettingRow {
