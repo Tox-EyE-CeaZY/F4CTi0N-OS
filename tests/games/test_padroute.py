@@ -6,6 +6,8 @@ def test_wanted():
     assert wanted("steam:620", False) == "gamepad"      # game showing: the pad goes to it, ungrabbed
     assert wanted("steam:620", True) == "dpad"          # menu over the game takes the pad back
     assert wanted(None, True) == "dpad"
+    assert wanted("builtin:waydroid", False) == "android"   # Android: pads through, Back = Android Back
+    assert wanted("builtin:waydroid", True) == "dpad"
 
 
 def test_router_sends_only_changes():

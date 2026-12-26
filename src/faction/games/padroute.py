@@ -19,6 +19,7 @@ POINTER_APPS = frozenset({"builtin:pluto-web", "builtin:paramount"})
 # Menu toggles the pointer, Back = browser Back. Chrome may run without the TV overlay
 # (its policy install is unverified), so the pointer is how the remote clicks there.
 BROWSER_APPS = frozenset({"builtin:browser", "builtin:paramount"})
+ANDROID = "builtin:waydroid"      # inputd's "android" mode: pads pass through, Back is Android's Back
 
 
 def wanted(front_id: str | None, overlay_shown: bool) -> str:
@@ -26,6 +27,8 @@ def wanted(front_id: str | None, overlay_shown: bool) -> str:
         return UI
     if front_id in BROWSER_APPS:
         return "browser"
+    if front_id == ANDROID:
+        return "android"
     return APP
 
 
