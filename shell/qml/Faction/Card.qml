@@ -91,7 +91,7 @@ FocusScope {
             visible: frame.glyph !== "" && !frame.hasImage
             anchors { bottom: parent.bottom; bottomMargin: 16; horizontalCenter: parent.horizontalCenter }
             text: (c.item && (c.item.name || c.item.title)) || ""
-            color: "white"; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold
+            color: frame.light ? "#111111" : "white"; font.family: Theme.font; font.pixelSize: Theme.small; font.weight: Font.DemiBold
         }
         Rectangle {
             visible: c.indeterminateProgress || (c.item && c.item.progress > 0)
