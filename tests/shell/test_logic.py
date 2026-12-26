@@ -1545,7 +1545,8 @@ def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, mon
     sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
     sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
     assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window back first
-    assert started == [["/usr/libexec/faction/android-apps", "launch", "com.cbs.ott"]]
+    assert len(started) == 1 and started[0][0] == "sh"
+    assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
     assert sh._android_direct
 
 
