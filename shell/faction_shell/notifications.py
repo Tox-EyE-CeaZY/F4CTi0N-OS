@@ -36,7 +36,12 @@ def wanted(env=None) -> bool:
     force = env.get("FACTION_NOTIFICATIONS", "")
     if force in ("0", "1"):
         return force == "1"
-    return env.get("XDG_CURRENT_DESKTOP", "").split(":")[0] == "F4CTi0N"
+    desktop = env.get("XDG_CURRENT_DESKTOP", "").split(":")[0]
+    # gamescope sets XDG_CURRENT_DESKTOP=gamescope for what it runs, the shell included, so the
+    # TV session is also known by FACTION_TIER (exported by faction-session-tv). Unserved, the name
+    # was left to a D-Bus activation that never comes up: every caller hung 25 s, and Waydroid's
+    # client crashed at the end of that wait.
+    return desktop == "F4CTi0N" or (desktop == "gamescope" and bool(env.get("FACTION_TIER")))
 
 
 def clean(text: str) -> str:

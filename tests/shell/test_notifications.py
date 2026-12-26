@@ -15,6 +15,8 @@ def test_wanted_only_in_tv_session():
     assert not n.wanted({"XDG_CURRENT_DESKTOP": "KDE"})
     assert not n.wanted({"XDG_CURRENT_DESKTOP": "GNOME"})
     assert not n.wanted({})
+    assert n.wanted({"XDG_CURRENT_DESKTOP": "gamescope", "FACTION_TIER": "full"})   # TV shell under gamescope
+    assert not n.wanted({"XDG_CURRENT_DESKTOP": "gamescope"})                     # someone else's gamescope
     assert n.wanted({"XDG_CURRENT_DESKTOP": "KDE", "FACTION_NOTIFICATIONS": "1"})
     assert not n.wanted({"XDG_CURRENT_DESKTOP": "F4CTi0N", "FACTION_NOTIFICATIONS": "0"})
 
