@@ -738,3 +738,15 @@ def test_one_app_shows_androids_window_at_once_by_default(tmp_path):
     assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
     lines = (tmp_path / "state/faction/waydroid.log").read_text()
     assert lines.index("tagged cage window") < lines.index("android booted")
+
+
+def test_android_recs_control_requests_are_narrow(tmp_path):
+    from importlib.machinery import SourceFileLoader
+    import types
+    loader = SourceFileLoader("android_recs_helper", str(FILES / "usr/libexec/faction/android-recs"))
+    m = types.ModuleType(loader.name)
+    loader.exec_module(m)
+    assert m.control("home")[-1] == "android.intent.category.HOME"
+    assert m.control("stop:com.cbs.ott") == ["am", "force-stop", "com.cbs.ott"]
+    for bad in ("stop:android", "stop:com.android.systemui", "stop:x; reboot", "stop:", "stop:com..x", "reboot"):
+        assert m.control(bad) is None, bad

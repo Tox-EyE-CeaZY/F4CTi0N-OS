@@ -11,6 +11,8 @@ never has to wake a paused Android.
                                copy current while Android runs and serve open requests
   android-recs dump            root: one refresh now
   android-recs open <id> [pkg] TV user: open one entry (Android must be running and awake)
+  android-recs home            TV user: show Android's home screen
+  android-recs stop <pkg>      TV user: close one Android app (Faction's open-apps list)
 
 Files ($LIB = /var/lib/waydroid, dir faction-recs is root's, mode 0755):
   faction-recs/<uid>.json      the copy, root:<the profile's group> 0640
@@ -340,7 +342,29 @@ def serve(uid: int, stop: threading.Event):
                 open_entry(line.strip(), uid)
 
 
+PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+# Never closed from Faction's open-apps list: Android itself.
+UNSTOPPABLE = {"android", "com.android.systemui", "com.google.android.gms", "com.android.phone"}
+
+
+def control(request: str) -> list[str] | None:
+    """`am` arguments for a control request from the profile: "home" (Android's home screen) or
+    "stop:<package>" (close one app, from Faction's open-apps list). None if it isn't one."""
+    if request == "home":
+        return ["am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"]
+    if request.startswith("stop:"):
+        pkg = request[5:]
+        if PACKAGE.fullmatch(pkg) and pkg not in UNSTOPPABLE and len(pkg) <= 200:
+            return ["am", "force-stop", pkg]
+    return None
+
+
 def open_entry(entry: str, uid: int) -> bool:
+    ctl = control(entry)
+    if ctl:
+        ok = android(ctl, timeout=15) is not None
+        print(f"{entry}: {'done' if ok else 'failed'}", flush=True)
+        return ok
     if not re.fullmatch(r"android:[wp]\d{1,12}", entry):
         return False
     try:
@@ -415,7 +439,7 @@ def watch():
 
 
 # ------------------------------------------------------------------ TV user side
-def request_open(entry: str, package: str = "", wait_s: float = 15.0) -> int:
+def request_open(entry: str, package: str = "", wait_s: float = 15.0, fullscreen_after: bool = True) -> int:
     """Hand an entry id to root's opener. The FIFO has no reader until Android is ready."""
     fifo = RECS / f"open-{os.getuid()}"
     end = time.monotonic() + wait_s
@@ -432,7 +456,8 @@ def request_open(entry: str, package: str = "", wait_s: float = 15.0) -> int:
         os.write(fd, (entry + "\n").encode())
     finally:
         os.close(fd)
-    fullscreen(package)
+    if fullscreen_after:
+        fullscreen(package)
     return 0
 
 
@@ -461,6 +486,12 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["dump"]:
         print(refresh(session()))
         return 0
+    if len(argv) == 1 and argv[0] == "home" or len(argv) == 2 and argv[0] == "stop":
+        req = "home" if argv[0] == "home" else f"stop:{argv[1]}"
+        if control(req) is None:
+            print("not a package Faction may close", file=sys.stderr)
+            return 2
+        return request_open(req, "", fullscreen_after=False)
     if len(argv) in (2, 3) and argv[0] == "open":
         if not re.fullmatch(r"android:[wp]\d{1,12}", argv[1]):
             print("not an Android entry id", file=sys.stderr)
