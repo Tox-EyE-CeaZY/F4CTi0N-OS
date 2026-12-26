@@ -9,13 +9,33 @@ on:
     branches: [main]
     paths: ["src/**", "shell/**", "sdk/**", "browser/**", "image/**"]
   workflow_dispatch:
+  # Catch-up: if a run on main failed and nothing was pushed since, publish the newest main.
+  schedule:
+    - cron: "17 * * * *"
 
 concurrency:
   group: app-bundle
   cancel-in-progress: true
 
 jobs:
+  # Scheduled runs only go ahead when the published bundle is older than main.
+  gate:
+    runs-on: ubuntu-24.04
+    outputs: { go: "${{ steps.g.outputs.go }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: g
+        run: |
+          if [ "${{ github.event_name }}" != schedule ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          want=$(git rev-list --count HEAD)
+          have=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/faction-app/manifest.json" | jq -r .seq || echo 0)
+          echo "main seq $want, published ${have:-0}"
+          [ "${have:-0}" -lt "$want" ] && echo "go=true" >> "$GITHUB_OUTPUT" || echo "go=false" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +47,8 @@ jobs:
         env: { QT_QPA_PLATFORM: offscreen }
 
   bundle:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -81,3 +103,29 @@ jobs:
             | grep -E '^faction-app-[0-9]+\.tar\.gz$' | sort -t- -k3 -n | head -n -5 \
             | while read -r old; do gh release delete-asset "$TAG" "$old" -R "$REPO" -y; done
           jq . dist/manifest.json
+
+  # A failed publish must not go unnoticed: keep one open issue while main's app update is failing,
+  # close it once a run publishes again.
+  report:
+    needs: [gate, test, bundle, publish]
+    if: always() && github.ref == 'refs/heads/main' && needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    permissions: { issues: write }
+    env:
+      GH_TOKEN: "${{ github.token }}"
+      REPO: "${{ github.repository }}"
+      TITLE: "Faction app update is not publishing"
+      RUN: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+    steps:
+      - run: |
+          num=$(gh issue list -R "$REPO" --state open --search "\"$TITLE\" in:title" --json number,title \
+                -q ".[] | select(.title == env.TITLE) | .number" | head -n1)
+          if [ "${{ needs.publish.result }}" = success ]; then
+            [ -n "$num" ] && gh issue close "$num" -R "$REPO" -c "Published again by $RUN"
+            exit 0
+          fi
+          # Cancelled = superseded by a newer push, which reports for itself.
+          case "${{ needs.test.result }} ${{ needs.bundle.result }} ${{ needs.publish.result }}" in *cancelled*) exit 0;; esac
+          msg="Run for ${GITHUB_SHA::7} failed (test: ${{ needs.test.result }}, bundle: ${{ needs.bundle.result }}, publish: ${{ needs.publish.result }}): $RUN"
+          if [ -n "$num" ]; then gh issue comment "$num" -R "$REPO" -b "$msg"
+          else gh issue create -R "$REPO" -t "$TITLE" -b "TVs keep the last published Faction update until this is fixed. An hourly run retries. $msg"; fi

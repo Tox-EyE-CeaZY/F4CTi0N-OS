@@ -640,10 +640,17 @@ def test_menus_without_overlay_window_raise_shell(qapp, tmp_path):
 
 
 def _fake_games(entry, calls):
+    import sys
     import types
+
+    def back_to_home():
+        # Count only calls made by game_overlay: _module is patched for the whole process, so a
+        # shell left over from an earlier test on this worker can call focus_shell() meanwhile.
+        if sys._getframe(1).f_code.co_qualname.startswith("Providers.game_overlay."):
+            calls.append("home")
     return types.SimpleNamespace(
         running=lambda: entry,
-        back_to_home=lambda: calls.append("home"),
+        back_to_home=back_to_home,
         overlay_actions=lambda: [{"id": "home", "label": "Back to Faction"}, {"id": "quit", "label": "Quit"}])
 
 
