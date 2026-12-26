@@ -1545,7 +1545,8 @@ def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, mon
     sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
     sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
     assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window back first
-    assert started == [["/usr/libexec/faction/android-apps", "launch", "com.cbs.ott"]]
+    assert len(started) == 1 and started[0][0] == "sh"
+    assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
     assert sh._android_direct
 
 
@@ -1611,3 +1612,18 @@ def test_android_recs_on_home():
     assert merge_continue([], cont)[0]["id"] == "android.continue"
     assert merge_continue(jf, []) is jf
     assert channels(data, names)[0] == {"key": "com.vod:Row 0", "title": "Row 0", "app": "Vod"}
+
+
+def test_android_entry_from_home_opens_that_entry(qapp, tmp_path, monkeypatch):
+    item = {"id": "android:w12", "title": "Stream", "action": {"type": "androidrec", "id": "android:w12",
+            "package": "tv.twitch.android.app", "openable": True, "app": "Twitch"}}
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=False)
+    sh.launch(item)
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch", "app", "open",
+                                           "tv.twitch.android.app", "android:w12"])]
+    sh, started, shown = _android_shell(tmp_path / "b", monkeypatch, tracked=True)
+    sh.launch(item)
+    assert started[0][3:6] == ["/usr/libexec/faction/android-recs", "android:w12", "tv.twitch.android.app"]
+    sh, started, shown = _android_shell(tmp_path / "c", monkeypatch, tracked=False)
+    sh.launch(dict(item, action=dict(item["action"], openable=False)))     # no link: just the app
+    assert shown[0][1][-2:] == ["launch", "tv.twitch.android.app"]

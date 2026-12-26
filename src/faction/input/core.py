@@ -62,6 +62,9 @@ HOLD_MS = 700           # the long-press time stored for such a binding
 # "android": like "gamepad" (pads go straight to Android), but the remote's Back is Android's own
 # Back key (KEY_BACK). KEY_ESC only falls back to Back where the app doesn't take Escape itself.
 PASSTHROUGH_MODES = ("gamepad", "android", "passthrough")
+# Volume is the shell's (PipeWire, one step per press, its own bar). In android mode the key is not
+# sent on, or Android also moves its own level and draws its own bar: a doubled step and two bars.
+ANDROID_SHELL_ACTIONS = ("vol_up", "vol_down", "mute")
 BROWSER_DIRECTIONS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
 BROWSER_POINTER_INTERVAL = 1 / 60
 # Edge scrolling in mouse mode (PlayStation browser style): keep pushing the cursor against a screen
@@ -474,6 +477,8 @@ class InputCore:
         if browser and self.mouse and action == "search":
             self.emitter.key("KEY_F11", value)
             return
+        if self.mode == "android" and action in ANDROID_SHELL_ACTIONS:
+            return                      # the shell sets the system volume; Android must not step it too
         if (browser or self.mode == "android") and action == "back":
             self.emitter.key("KEY_BACK", value)
             return

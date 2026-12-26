@@ -547,7 +547,8 @@ def test_one_app_keeps_androids_window_hidden_until_the_app_is_open(tmp_path):
     tool = tmp_path / "android-apps"
     tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
     tool.chmod(0o755)
-    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5")
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5",
+               FACTION_ANDROID_HIDE_BOOT="1")
     assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
     log = [l for l in calls.read_text().splitlines() if l.startswith(("android-apps launch", "xprop"))]
     assert log[0] == "android-apps launch com.cbs.ott" and log[1].startswith("xprop -id 0x400003")
@@ -686,3 +687,15 @@ def test_an_entry_that_cant_be_opened_falls_back_to_its_app(tmp_path):
                FACTION_ANDROID_RECS_TOOL=str(tmp_path / "android-recs"))
     subprocess.run(["bash", str(LAUNCH), "app", "open", "com.cbs.ott", "android:p3"], env=env, timeout=20)
     assert "android-apps launch com.cbs.ott" in calls.read_text().splitlines()
+
+
+def test_one_app_shows_androids_window_at_once_by_default(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    (tmp_path / "bin/xwininfo").write_text(f'#!/bin/bash\n{XWININFO}\n')
+    tool = tmp_path / "android-apps"
+    tool.write_text("#!/bin/bash\n")
+    tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5")
+    assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
+    lines = (tmp_path / "state/faction/waydroid.log").read_text()
+    assert lines.index("tagged cage window") < lines.index("android booted")

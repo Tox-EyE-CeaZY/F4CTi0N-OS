@@ -3404,9 +3404,18 @@ class Shell(QObject):
         self._android_direct, self._android_app = True, pkg
         if was_open:
             # Window first, so Android is awake (unfrozen) when the app is asked for.
+            log.info("android tile %s: Android is open, switching it to the app", pkg)
             self._via_gamescope(key, name, [WAYDROID_LAUNCH])
-            _start([ANDROID_RECS_TOOL, "open", entry, pkg] if entry else [ANDROID_APPS_TOOL, "launch", pkg])
+            # Output into the Android log, next to the launcher's, for captures.
+            logf = str(_XDG_STATE / "faction" / "waydroid.log")
+            if entry:    # one Watch Next / app-row entry (android-recs)
+                _start(["sh", "-c", 'exec >>"$3" 2>&1; echo "=== $(date -Is) home: $0 open $1"; exec "$0" open "$1" "$2"',
+                        ANDROID_RECS_TOOL, entry, pkg, logf])
+            else:
+                _start(["sh", "-c", 'exec >>"$2" 2>&1; echo "=== $(date -Is) tile: $0 launch $1"; exec "$0" launch "$1"',
+                        ANDROID_APPS_TOOL, pkg, logf])
             return
+        log.info("android tile %s: starting Android with it", pkg)
         argv = [WAYDROID_LAUNCH, "app", "open", pkg, entry] if entry else [WAYDROID_LAUNCH, "app", "launch", pkg]
         self._launch_builtin("waydroid", {"name": name}, [argv])
 
