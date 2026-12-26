@@ -169,6 +169,20 @@ def test_busy_shell_defers_to_next_boot(fa, built, monkeypatch):
     assert fa.load_state()["next"] == m["seq"]
 
 
+def test_busy_retries_notify_once(fa, built, monkeypatch):
+    _, m, out = built
+    image(fa, m["seq"] - 1, m["fingerprint"])
+    serve(fa, monkeypatch, out, m)
+    sent = []
+    monkeypatch.setattr(fa, "notify", lambda *a: sent.append(a))
+    monkeypatch.setattr(fa, "tv_shell_user", lambda: "tv")
+    monkeypatch.setattr(fa, "shell_can_reload", lambda u: False)
+    monkeypatch.setattr(fa, "flatpak_busy", lambda: False)
+    for _ in range(3):
+        assert fa.check("now")["result"] == "next-boot"
+    assert len(sent) == 1
+
+
 def test_other_image_or_newer_image_refuses(fa, built, monkeypatch):
     _, m, out = built
     serve(fa, monkeypatch, out, m)
