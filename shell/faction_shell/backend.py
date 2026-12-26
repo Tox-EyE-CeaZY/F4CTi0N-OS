@@ -2775,6 +2775,7 @@ class Shell(QObject):
         self._prewarm_timer.setInterval(self.PREWARM_EVERY_MS)
         self._prewarm_timer.timeout.connect(self._prewarm)
         self._android_direct = False    # Android was opened from an app's own tile (launchAndroid)
+        self._android_app = ""          # ... and which app (package)
         self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
         self._pad_timer = None
@@ -3322,9 +3323,9 @@ class Shell(QObject):
         if cmds and self._opening(f"builtin:{bid}", name):
             return
         if bid == "waydroid":
+            self._android_direct = False    # Android's own home screen: Home goes there first
             if not self._android_ready(item, cmds):
                 return
-            self._android_direct = False    # Android's own home screen: Home goes there first
         self._launch_builtin(bid, item, cmds)
 
     @Slot(str, str)
@@ -3342,7 +3343,7 @@ class Shell(QObject):
         was_open = self.providers.tracked(key)
         if self._opening(key, name):
             return
-        self._android_direct = True
+        self._android_direct, self._android_app = True, pkg
         if was_open:
             # Window first, so Android is awake (unfrozen) when the app is asked for.
             self._via_gamescope(key, name, [WAYDROID_LAUNCH])
@@ -3656,7 +3657,12 @@ class Shell(QObject):
     def _recent_item(self, e):
         app = None
         key = e.get("id", "")
-        if key.startswith("builtin:"):
+        if key == "builtin:waydroid" and self._android_direct and self._android_app:
+            # Opened from an Android app's own tile: show that app (Paramount+), not "Android Apps"
+            app = next((a for a in self.apps._apps if a.get("id") == ANDROID_TILE + self._android_app), None)
+            if app:
+                e = dict(e, title=app["name"])
+        if app is None and key.startswith("builtin:"):
             app = next((a for a in self.apps._apps if (a.get("action") or {}).get("id") == key[8:]), None)
         elif key.startswith("app:"):
             app = next((a for a in self.apps._apps if a.get("id") == key[4:]), None)

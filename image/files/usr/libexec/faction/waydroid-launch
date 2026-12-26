@@ -7,6 +7,14 @@
 # focuses like any app. Log: ~/.local/state/faction/waydroid.log
 set -u
 (($# == 0)) && set -- show-full-ui
+# One app: start the full UI and open the app once Android is ready. A cold `waydroid app launch`
+# starts the session without show-full-ui's display refresh, and the TV stayed black.
+launch_pkg=""
+if [ "${1:-}" = app ] && [ "${2:-}" = launch ] && [ -n "${3:-}" ]; then
+  launch_pkg=$3
+  set -- show-full-ui
+fi
+ANDROID_APPS=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/faction
 mkdir -p "$state"
@@ -106,7 +114,7 @@ mark_window() {   # cage pid
 # can give (android-apps). Refresh it once Android is ready and every few minutes while it runs, so
 # apps installed meanwhile show up. A frozen Android doesn't answer: the timeout covers that.
 apps_watch() {   # cage pid
-  local tool=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
+  local tool=$ANDROID_APPS
   [ -x "$tool" ] || return
   local frozen=${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/android-frozen   # Faction froze Android (Home)
   # Not in Waydroid's own busy first seconds after ready (its session starts services then).
@@ -130,6 +138,9 @@ boot_watch() {   # cage pid, log line count at launch
     [ "$(wc -l < "$wlog")" -lt "$from" ] && from=0     # log rotated
     if tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; then
       echo "android booted after ${t}s"
+      if [ -n "$launch_pkg" ]; then
+        timeout 30 "$ANDROID_APPS" launch "$launch_pkg" && echo "opened $launch_pkg" || echo "couldn't open $launch_pkg"
+      fi
       apps_watch "$1"
       return
     fi
@@ -167,7 +178,11 @@ if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ]; the
   wait "$watch_pid" 2>/dev/null
   (exit "$rc")
 else
-  waydroid "$@"      # already on a Wayland desktop (Desktop mode)
+  if [ -n "$launch_pkg" ]; then   # already on a Wayland desktop (Desktop mode)
+    waydroid app launch "$launch_pkg"
+  else
+    waydroid "$@"
+  fi
 fi
 rc=$?
 echo "exit $rc"
