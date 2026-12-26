@@ -94,6 +94,7 @@ def android_in_app(home_file: Path = ANDROID_HOME_PKG, top_file: Path = ANDROID_
 # android-apps.json: written by /usr/libexec/faction/android-apps while Android runs (includes
 # TV-only apps). Waydroid's own desktop files: phone apps, kept current as apps come and go.
 ANDROID_APPS_TOOL = "/usr/libexec/faction/android-apps"
+ANDROID_RECS_TOOL = "/usr/libexec/faction/android-recs"     # Watch Next / app rows (androidrecs.py)
 _XDG_STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 _XDG_DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 ANDROID_APPS_FILE = _XDG_STATE / "faction" / "android-apps.json"
@@ -2842,6 +2843,11 @@ class Shell(QObject):
         self._search_status = ""
         self._search_id = 0
         self._home: list = []
+        from .androidrecs import AndroidRecs
+        self.android_recs = AndroidRecs(enabled=tier == "full" and not use_mock and not greeter, parent=self)
+        self.android_recs.changed.connect(self._build_home)
+        self.android_recs.changed.connect(self.androidRowsChanged)
+        self.settings.valuesChanged.connect(self._build_home)
         self.apps.pinsChanged.connect(self._build_home)
         self.apps.appsChanged.connect(self._build_home)
         self.media.itemsChanged.connect(self._build_home)
@@ -3162,12 +3168,17 @@ class Shell(QObject):
         cont = [r for r in self._jf_rows if "continue" in r.get("id", "").lower()
                 or r.get("title", "").lower().startswith("continue")]
         rest = [r for r in self._jf_rows if r not in cont]
-        rows += cont
+        # Android's Watch Next joins Continue Watching; its apps' own rows follow the live rows.
+        from .androidrecs import home_parts, merge_continue
+        a_cont, a_watchlist, a_rows = home_parts(self.android_recs._data, self._android_names(),
+                                                 self.settings._values)
+        rows += merge_continue(cont, a_cont)
         pinned = self.apps.pinned_items()
         if pinned:
             rows.append({"id": "apps", "title": "Your apps", "style": "app", "items": pinned})
         rows += [dict(r, items=[dict(i, color=i.get("color") or mock.color_for(i.get("subtitle", "")))
                                 for i in r.get("items", [])]) for r in self._live_rows]
+        rows += a_rows + a_watchlist
         if self._games:
             rows.append({"id": "games", "title": "Games", "style": "poster", "items": self._games[:20]})
         rows += rest
@@ -3182,6 +3193,23 @@ class Shell(QObject):
         self._home = rows
         self.homeChanged.emit()
 
+    def _android_names(self) -> dict[str, str]:
+        return {a["action"]["package"]: a.get("name", "") for a in self.apps._apps
+                if (a.get("action") or {}).get("type") == "android" and a["action"].get("package")}
+
+    androidRowsChanged = Signal()
+
+    @Property("QVariantList", notify=androidRowsChanged)
+    def androidRows(self):
+        """Every app row Android has (Settings > Apps > Android on Home)."""
+        from .androidrecs import channels
+        return channels(self.android_recs._data, self._android_names())
+
+    @Slot(str, bool)
+    def setAndroidRowShown(self, key, shown):
+        hidden = [k for k in (self.settings._values.get("android.hidden_rows") or []) if k != key]
+        self.settings.set("android.hidden_rows", hidden if shown else hidden + [key])
+
     @Slot("QVariantMap")
     def launch(self, item):
         self._set_launch_icon(item)
@@ -3193,6 +3221,10 @@ class Shell(QObject):
             self.launchApp(action["id"], item.get("name", ""))
         elif t == "android":
             self.launchAndroid(action.get("package", ""), item.get("name", ""))
+        elif t == "androidrec":
+            # Watch Next / an app's row: open that very entry; with no link, just its app.
+            self.launchAndroid(action.get("package", ""), action.get("app") or item.get("title", ""),
+                               action.get("id", "") if action.get("openable") else "")
         elif t == "builtin":
             self._builtin(action.get("id"), item)
         elif t == "jellyfin":
@@ -3353,8 +3385,10 @@ class Shell(QObject):
         self._launch_builtin(bid, item, cmds)
 
     @Slot(str, str)
-    def launchAndroid(self, pkg, name=""):
-        """Open one Android app from its own tile. Android runs as one window (builtin:waydroid):
+    @Slot(str, str, str)
+    def launchAndroid(self, pkg, name="", entry=""):
+        """Open one Android app from its own tile (entry: one Watch Next / app-row entry of it, from
+        Home, opened instead of the app's start screen). Android runs as one window (builtin:waydroid):
         not running yet, it starts with this app in front; already running (behind Faction), the
         app is brought to the front inside it and the window is shown again. Home from here goes
         straight back to Faction, never to Android's home screen."""
@@ -3371,9 +3405,10 @@ class Shell(QObject):
         if was_open:
             # Window first, so Android is awake (unfrozen) when the app is asked for.
             self._via_gamescope(key, name, [WAYDROID_LAUNCH])
-            _start([ANDROID_APPS_TOOL, "launch", pkg])
+            _start([ANDROID_RECS_TOOL, "open", entry, pkg] if entry else [ANDROID_APPS_TOOL, "launch", pkg])
             return
-        self._launch_builtin("waydroid", {"name": name}, [[WAYDROID_LAUNCH, "app", "launch", pkg]])
+        argv = [WAYDROID_LAUNCH, "app", "open", pkg, entry] if entry else [WAYDROID_LAUNCH, "app", "launch", pkg]
+        self._launch_builtin("waydroid", {"name": name}, [argv])
 
     def _launch_builtin(self, bid, item, cmds):
         name = item.get("name", bid)

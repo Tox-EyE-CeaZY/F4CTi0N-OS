@@ -19,7 +19,8 @@ FocusScope {
     readonly property var appSettings: [
         {id: "browser", label: "Browser", icon: "chromium", panel: browserPanel},
         {id: "jellyfin", label: "Jellyfin", icon: "jellyfin", panel: jellyfinPanel},
-        {id: "youtube", label: "YouTube", icon: "youtube", panel: youtubePanel}
+        {id: "youtube", label: "YouTube", icon: "youtube", panel: youtubePanel},
+        {id: "android", label: "Android on Home", icon: "android", panel: androidPanel}
     ]
     property var selectedApp: null
     onCatChanged: selectedApp = null
@@ -336,6 +337,38 @@ FocusScope {
                          detail: "Android starts in the background and is paused on its home screen, so Android apps open straight away. Needs Pause apps on Home and at least 8 GB of memory; it's closed again if memory runs low."
                          checked: Settings.values["android.preload"] === true
                          onClicked: Settings.set("android.preload", !checked) }
+        }
+    }
+
+    Component {
+        id: androidPanel
+        Panel {
+            Heading { text: "Android on Home" }
+            SettingRow { label: "Show Android picks on Home"; toggle: true
+                         detail: "What your Android apps suggest: things you're watching, and each app's own rows. Updated while Android runs, so it can be a few minutes behind."
+                         checked: Settings.values["android.home_rows"] !== false
+                         onClicked: Settings.set("android.home_rows", !checked) }
+            SettingRow { label: "Add Watch Next to Continue Watching"; toggle: true
+                         visible: Settings.values["android.home_rows"] !== false
+                         detail: "Shows and videos you started in Android apps, beside the ones from Jellyfin."
+                         checked: Settings.values["android.watch_next"] !== false
+                         onClicked: Settings.set("android.watch_next", !checked) }
+            Heading { text: "App rows"; visible: Settings.values["android.home_rows"] !== false }
+            SettingRow { visible: Settings.values["android.home_rows"] !== false && Shell.androidRows.length === 0
+                         label: "No app rows yet"; activeFocusOnTab: false
+                         detail: "Open Android apps once. Their rows show up here after Android has run for a few minutes." }
+            Repeater {
+                model: Settings.values["android.home_rows"] !== false ? Shell.androidRows : []
+                delegate: SettingRow {
+                    required property var modelData
+                    label: modelData.title; detail: modelData.app; toggle: true
+                    checked: (Settings.values["android.hidden_rows"] || []).indexOf(modelData.key) < 0
+                    onClicked: Shell.setAndroidRowShown(modelData.key, !checked)
+                }
+            }
+            SettingRow { visible: Settings.values["android.home_rows"] !== false && Shell.androidRows.length > 6
+                         label: "Home shows the first 6 rows that are on"; activeFocusOnTab: false
+                         detail: "Turn some off to bring others in." }
         }
     }
 

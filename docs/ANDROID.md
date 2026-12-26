@@ -45,3 +45,23 @@ opened this way goes straight back to Faction; the Android Apps tile keeps Andro
   base.apk or a density split APK) into `~/.local/state/faction/android-banners/`. Apps without a
   bitmap banner (phone apps, vector banners) keep their icon. Apps preinstalled in the Android image
   (not updated through Play) aren't under /data/app, so they keep their icon too.
+
+## Android picks on Home (Watch Next and app rows)
+
+Android TV apps publish what to watch to Android's TV provider: Watch Next (in progress, next
+episode, new, watchlist) and their own preview rows ("Recommended streams", "Trending"...). Faction
+shows them on Home: Watch Next joins Continue Watching (after Jellyfin's), the watchlist gets a row,
+and up to 6 app rows follow the live rows. Settings > Apps > Android on Home turns it off, keeps
+Watch Next out, or hides single rows. Google TV's own server-side picks ("For you") aren't in the
+provider, so they can't be shown.
+
+- `android-recs watch` runs as root from `waydroid-setup` once Android is ready
+  (`FACTION_ANDROID_RECS=0` in /etc/faction/waydroid.conf turns it off). Every 2 minutes while
+  Waydroid reports RUNNING, and right after a thaw, it reads the provider with `content query`
+  through `lxc-attach` (never `waydroid shell`, which would thaw a paused Android).
+- The copy goes to `/var/lib/waydroid/faction-recs/<uid>.json` (root:<profile group>, 0640), only for
+  the profile whose Android it is. Pictures given as content:// links are copied out to `art-<uid>/`.
+- Opening: the shell runs `android-recs open <id> <package>` (Android running) or
+  `waydroid-launch app open <package> <id>` (cold). The id goes over `faction-recs/open-<uid>`, a FIFO
+  owned by the profile; root opens only intents it read itself, and only into the app that published
+  them (`am start`). An entry without a link opens its app.

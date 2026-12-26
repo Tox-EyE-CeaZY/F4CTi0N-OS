@@ -1,6 +1,7 @@
 #!/usr/bin/bash
 # Open Android (Waydroid) from the TV session: `waydroid-launch` = full Android UI,
-# `waydroid-launch app launch <package>` = one app. Same pattern as Bazzite's waydroid-launcher.
+# `waydroid-launch app launch <package>` = one app, `waydroid-launch app open <package> <entry>` =
+# one Watch Next / app-row entry from Home (android-recs). Same pattern as Bazzite's waydroid-launcher.
 # Waydroid draws through a Wayland compositor, but the full-tier TV session is embedded gamescope,
 # which gives its clients X11 only, so plain `waydroid show-full-ui` found no display and quit.
 # Here it runs inside cage (a kiosk Wayland compositor) shown as one X11 window, which gamescope
@@ -10,11 +11,17 @@ set -u
 # One app: start the full UI and open the app once Android is ready. A cold `waydroid app launch`
 # starts the session without show-full-ui's display refresh, and the TV stayed black.
 launch_pkg=""
+open_entry=""
 if [ "${1:-}" = app ] && [ "${2:-}" = launch ] && [ -n "${3:-}" ]; then
   launch_pkg=$3
   set -- show-full-ui
+elif [ "${1:-}" = app ] && [ "${2:-}" = open ] && [ -n "${3:-}" ] && [ -n "${4:-}" ]; then
+  launch_pkg=$3
+  open_entry=$4
+  set -- show-full-ui
 fi
 ANDROID_APPS=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
+ANDROID_RECS=${FACTION_ANDROID_RECS_TOOL:-/usr/libexec/faction/android-recs}
 # Opening one app: keep Android's window hidden (untagged, so gamescope keeps showing Faction's
 # "Opening <app>..." screen) through Android's boot, and show it once the app is opened.
 hide_boot=false
@@ -145,7 +152,9 @@ boot_watch() {   # cage pid, log line count at launch
     [ "$(wc -l < "$wlog")" -lt "$from" ] && from=0     # log rotated
     if tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; then
       echo "android booted after ${t}s"
-      if [ -n "$launch_pkg" ]; then
+      if [ -n "$open_entry" ] && timeout 30 "$ANDROID_RECS" open "$open_entry" "$launch_pkg"; then
+        echo "opened $open_entry in $launch_pkg"
+      elif [ -n "$launch_pkg" ]; then
         timeout 30 "$ANDROID_APPS" launch "$launch_pkg" && echo "opened $launch_pkg" || echo "couldn't open $launch_pkg"
       fi
       $hide_boot && mark_window "$1"     # now show it: the app is (about to be) in front
