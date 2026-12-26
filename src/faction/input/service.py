@@ -99,6 +99,12 @@ class InputInterface(ServiceInterface):
         return self.core.mode
 
     @method()
+    def Held(self) -> "as":
+        """Actions a remote or pad is holding down right now. The shell asks when a key keeps
+        repeating, to tell a real hold from a key-up the display server lost."""
+        return self.core.held_actions()
+
+    @method()
     def InjectAction(self, action: "s"):
         self.core.inject_action(action)
 
