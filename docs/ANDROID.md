@@ -21,3 +21,22 @@ Android runs in Waydroid (full tier only). There are two flavors:
 Root side: `waydroid-setup [tv|tablet]` (`faction-waydroid.service`, `faction-waydroid-flavor@.service`),
 config in `/etc/faction/waydroid.conf`, installed flavor in `/var/lib/waydroid/faction-flavor`.
 User side: `waydroid-launch` swaps the profile's data when the flavor changed.
+
+## Android apps in Apps
+
+Each installed Android app is its own tile in Apps (and can be pinned to Home), so Android's own home
+screen is never needed. Pressing one starts Android with that app in front, or, when Android is
+already open behind Faction, brings its window back and switches it to that app. Home from an app
+opened this way goes straight back to Faction; the Android Apps tile keeps Android's two-step Home
+(Android's home screen first).
+
+- The list comes from `/usr/libexec/faction/android-apps list`, which asks Waydroid's platform
+  service over binder (as the TV user; `waydroid app list` refuses there). It includes TV-only apps
+  (LEANBACK_LAUNCHER), which Waydroid's own desktop files leave out. `waydroid-launch` runs it once
+  Android is ready and every 2 minutes while it runs; it writes
+  `~/.local/state/faction/android-apps.json` only when something changed.
+- Waydroid's desktop files (`~/.local/share/applications/waydroid.*.desktop`) are read too, so phone
+  apps installed while Android runs show up at once. Icons: `~/.local/share/waydroid/data/icons`.
+- Android's own parts (settings, launcher, Google services) are left out. Apps installed as
+  F4CTi0N packages keep their package tile only.
+- `android-apps launch <package>` opens an app in a running Android.

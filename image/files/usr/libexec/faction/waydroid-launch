@@ -102,6 +102,19 @@ mark_window() {   # cage pid
 # is ready" line that `waydroid show-full-ui` prints, which lands in this script's own log (it is
 # never in /var/lib/waydroid/waydroid.log: reading that one closed a working Android after 5 min).
 # `waydroid prop get` answers "session is stopped" to the TV user even while Android runs.
+# Faction's Apps page shows each Android app as its own tile, from a list only a running Android
+# can give (android-apps). Refresh it once Android is ready and every few minutes while it runs, so
+# apps installed meanwhile show up. A frozen Android doesn't answer: the timeout covers that.
+apps_watch() {   # cage pid
+  local tool=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
+  [ -x "$tool" ] || return
+  local frozen=${XDG_RUNTIME_DIR:-/run/user/$UID}/faction/android-frozen   # Faction froze Android (Home)
+  while kill -0 "$1" 2>/dev/null; do
+    [ -e "$frozen" ] || timeout 30 "$tool" list || echo "android app list failed"
+    sleep "${FACTION_ANDROID_APPS_S:-120}"
+  done
+}
+
 boot_watch() {   # cage pid, log line count at launch
   local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0 from=$2
   local wlog="$state/waydroid.log"
@@ -110,6 +123,7 @@ boot_watch() {   # cage pid, log line count at launch
     [ "$(wc -l < "$wlog")" -lt "$from" ] && from=0     # log rotated
     if tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; then
       echo "android booted after ${t}s"
+      apps_watch "$1"
       return
     fi
     if [ "$t" -ge "$limit" ]; then
