@@ -17,8 +17,9 @@ fi
 ANDROID_APPS=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
 # Opening one app: keep Android's window hidden (untagged, so gamescope keeps showing Faction's
 # "Opening <app>..." screen) through Android's boot, and show it once the app is opened.
+# Off by default: on the MacBook (12-26) a tile launch ended on a black screen with it on.
 hide_boot=false
-[ -n "$launch_pkg" ] && [ "${FACTION_ANDROID_HIDE_BOOT:-1}" = 1 ] && hide_boot=true
+[ -n "$launch_pkg" ] && [ "${FACTION_ANDROID_HIDE_BOOT:-0}" = 1 ] && hide_boot=true
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/faction
 mkdir -p "$state"

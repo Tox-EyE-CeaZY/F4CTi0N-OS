@@ -71,6 +71,22 @@ def _service():
     return svc
 
 
+def _refresh_display():
+    """Waydroid's own show-full-ui "refresh display contents" hack: a just-thawed Android can keep a
+    black window until something redraws. Best effort."""
+    try:
+        from tools.interfaces import IStatusBarService  # noqa: PLC0415
+        args = types.SimpleNamespace(work=WAYDROID_LIB, config=f"{WAYDROID_LIB}/waydroid.cfg",
+                                     log="/dev/null", cache={}, details_to_stdout=False)
+        bar = IStatusBarService.get_service(args)
+        if bar:
+            bar.expand()
+            time.sleep(0.5)
+            bar.collapse()
+    except Exception as e:  # noqa: BLE001
+        print(f"display refresh skipped: {e}", file=sys.stderr)
+
+
 def write(apps: list[dict], out: Path = OUT) -> bool:
     """Replace the list atomically; False (no write) when nothing changed, so the shell's watcher
     isn't woken for nothing."""
@@ -336,6 +352,7 @@ def main(argv: list[str]) -> int:
         svc.setprop("waydroid.active_apps", argv[1])
         svc.launchApp(argv[1])
         svc.settingsPutString(2, "policy_control", "immersive.status=*")
+        _refresh_display()
         return 0
     if argv[:1] == ["refresh"]:
         # A thawed Android has nothing new to draw, so the screen can stay black (gamescope may have
