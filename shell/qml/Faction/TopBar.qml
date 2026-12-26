@@ -9,6 +9,7 @@ FocusScope {
     signal tabChosen(int index)
     signal enterPage()                    // Down pressed
     signal openQr()
+    signal openNotifications()
     signal openProfile()
     height: 96
     width: parent ? parent.width : 1920
@@ -138,9 +139,20 @@ FocusScope {
                 Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true
                         onTriggered: clock.text = Clock.text() }
             }
-            TvButton { id: qrBtn; compact: true; icon: "phone"; focus: true; onClicked: bar.openQr()
-                       KeyNavigation.right: avatarBtn
-                       Keys.onLeftPressed: tabsRow.forceActiveFocus()
+            TvButton {
+                id: bellBtn; compact: true; icon: "bell"; focus: true; onClicked: bar.openNotifications()
+                KeyNavigation.right: qrBtn
+                Keys.onLeftPressed: tabsRow.forceActiveFocus()
+                Keys.onDownPressed: bar.enterPage()
+                Rectangle {     // unread marker
+                    visible: Notifs.unread > 0
+                    width: 20; height: 20; radius: 10; color: Theme.accent
+                    border.width: 3; border.color: bellBtn.focused ? "white" : "#0b0f1d"
+                    anchors { right: parent.right; top: parent.top; rightMargin: 14; topMargin: 12 }
+                }
+            }
+            TvButton { id: qrBtn; compact: true; icon: "phone"; onClicked: bar.openQr()
+                       KeyNavigation.left: bellBtn; KeyNavigation.right: avatarBtn
                        Keys.onDownPressed: bar.enterPage() }
             FocusScope {
                 id: avatarBtn

@@ -55,6 +55,7 @@ Window {
             // ---- overlays ----
             PairingOverlay { id: pairing }
             QrScreen { id: qr }
+            NotificationsScreen { id: notifScreen }
             QuickMenu { id: quick }
             ModeSwitcher { id: modeSwitcher }
             Recents { id: recents }
@@ -277,6 +278,7 @@ Window {
         function onRequest(what, arg) {
             switch (what) {
             case "qr": qr.show(); break
+            case "notifications": notifScreen.show(); break
             case "nowPlaying": if (Player.active) nowPlaying.show(); break
             case "pairing": pairing.reason = "user"; pairing.show(); break
             case "quick": quick.show(); break
@@ -313,6 +315,7 @@ Window {
             if (!p || p === "boot") return
             if (["home", "apps", "media", "games", "search", "settings"].indexOf(p) >= 0 && content.item.goTab) content.item.goTab(p, true)
             else if (p === "qr") qr.show()
+            else if (p === "notifications") notifScreen.show()
             else if (p === "nowplaying" || p === "playing") {
                 Player.playQueue([{title: "Midnight City", path: "/run/media/tv/SANDISK/Midnight City.flac", kind: "audio", duration: 243},
                                   {title: "Blue Hour", path: "/run/media/tv/SANDISK/Blue Hour.flac", kind: "audio", duration: 198},
