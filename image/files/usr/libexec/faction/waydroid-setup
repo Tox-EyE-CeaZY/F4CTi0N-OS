@@ -164,11 +164,15 @@ systemctl start waydroid-container.service || { echo "waydroid-container failed 
 #    faction-android-home, and every resumed app (the wm_set_resumed_activity event) to
 #    faction-android-top. Both are world-readable and removed before each start, so a stale one
 #    from an earlier session never keeps Home inside Android.
+# Ready = Android's own sys.boot_completed. (Waydroid's "is ready" line is printed by the TV user's
+# show-full-ui, never into $LIB/waydroid.log, so waiting for it here waited forever.)
+android_booted() {
+  [ "$(timeout 10 waydroid shell -- getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]
+}
 wait_ready() {
-  local wlog="$LIB/waydroid.log" t=0 from
+  local t=0
   local limit=${FACTION_WAYDROID_PADS_WAIT_S:-600} step=${FACTION_WAYDROID_BOOT_STEP_S:-2}
-  from=$(wc -l < "$wlog" 2>/dev/null || echo 0)
-  until tail -n +"$((from + 1))" "$wlog" 2>/dev/null | grep -q "is ready"; do
+  until android_booted; do
     [ "$t" -ge "$limit" ] && return 1
     sleep "$step"; t=$((t + step))
   done
