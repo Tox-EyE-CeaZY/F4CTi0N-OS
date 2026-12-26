@@ -30,6 +30,10 @@ def _run(argv: list[str]) -> bool:
     return bool(_start(argv))
 
 
+# Tile opened while Android runs: its window is shown this long after the app is asked for.
+ANDROID_SHOW_AFTER_MS = 1500
+
+
 def _start(argv: list[str]) -> int:
     """Start detached; returns the pid (0 = not started)."""
     exe = shutil.which(argv[0])
@@ -3414,9 +3418,12 @@ class Shell(QObject):
         self._android_direct, self._android_app = True, pkg
         self._android_opened = [pkg] + [p for p in self._android_opened if p != pkg]
         if was_open:
-            # Window first, so Android is awake (unfrozen) when the app is asked for.
+            # Android is woken (unfrozen) and switched to the app first; its window comes forward a
+            # moment later, so whatever was on Android's screen before (its home) never flashes up.
             log.info("android tile %s: Android is open, switching it to the app", pkg)
-            self._via_gamescope(key, name, [WAYDROID_LAUNCH])
+            self._thaw_android()
+            self.launching.emit(name)
+            QTimer.singleShot(ANDROID_SHOW_AFTER_MS, lambda: self._via_gamescope(key, name, [WAYDROID_LAUNCH]))
             # Output into the Android log, next to the launcher's, for captures.
             logf = str(_XDG_STATE / "faction" / "waydroid.log")
             if entry:    # one Watch Next / app-row entry (android-recs)
@@ -3429,6 +3436,16 @@ class Shell(QObject):
         log.info("android tile %s: starting Android with it", pkg)
         argv = [WAYDROID_LAUNCH, "app", "open", pkg, entry] if entry else [WAYDROID_LAUNCH, "app", "launch", pkg]
         self._launch_builtin("waydroid", {"name": name}, [argv])
+
+    def _thaw_android(self):
+        """Unfreeze Android (frozen behind Faction) without bringing its window forward."""
+        def work():
+            try:
+                from faction.games import ingame
+                ingame.session().thaw_android()
+            except Exception:   # noqa: BLE001 - not under gamescope / no session: nothing frozen
+                log.debug("android thaw skipped", exc_info=True)
+        self.providers.run(work, lambda _r: None)
 
     def _launch_builtin(self, bid, item, cmds):
         name = item.get("name", bid)

@@ -1550,11 +1550,20 @@ def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
 
 def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, monkeypatch):
     sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    import faction_shell.backend as be
+    thawed, timers = [], []
+    monkeypatch.setattr(sh, "_thaw_android", lambda: thawed.append(1))
+    monkeypatch.setattr(be.QTimer, "singleShot", lambda ms, fn: timers.append((ms, fn)))
     sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
-    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window back first
+    # Android is woken and switched to the app first; the window comes forward after, so
+    # Android's old screen (its home) never flashes up.
+    assert thawed and shown == []
     assert len(started) == 1 and started[0][0] == "sh"
     assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
     assert sh._android_direct
+    assert [ms for ms, _ in timers] == [be.ANDROID_SHOW_AFTER_MS]
+    timers[0][1]()
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]
 
 
 def test_home_from_an_android_tile_app_goes_straight_to_faction(qapp, tmp_path, monkeypatch):
