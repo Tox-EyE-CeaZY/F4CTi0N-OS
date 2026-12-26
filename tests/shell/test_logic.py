@@ -1585,3 +1585,45 @@ def test_opening_screen_shows_the_apps_own_picture(qapp, tmp_path, monkeypatch):
     assert sh.launchIcon == "/icons/com.cbs.ott.png"
     sh.launch({"id": "faction.store", "name": "Store", "icon": "store", "action": {"type": "navigate", "page": "store"}})
     assert sh.launchIcon == ""                            # a glyph name isn't a picture
+
+
+def test_android_recs_on_home():
+    from faction_shell.androidrecs import home_parts, merge_continue, channels
+    data = {"watch_next": [{"id": "android:w1", "title": "Ep", "package": "tv.twitch.android.app",
+                            "openable": True, "wide": True}],
+            "watchlist": [{"id": "android:w2", "title": "Later", "package": "com.vod"}],
+            "channels": [{"key": f"com.vod:Row {n}", "package": "com.vod", "title": f"Row {n}",
+                          "items": [{"id": f"android:p{n}", "title": "x", "package": "com.vod", "wide": False}]}
+                         for n in range(8)]}
+    names = {"tv.twitch.android.app": "Twitch", "com.vod": "Vod"}
+    cont, extra, rows = home_parts(data, names, {})
+    assert cont[0]["action"] == {"type": "androidrec", "id": "android:w1", "package": "tv.twitch.android.app",
+                                 "openable": True, "app": "Twitch"}
+    assert cont[0]["subtitle"] == "Twitch"
+    assert extra[0]["id"] == "android.watchlist"
+    assert len(rows) == 6 and rows[0]["title"] == "Vod: Row 0" and rows[0]["style"] == "poster"
+    cont2, _, rows2 = home_parts(data, names, {"android.hidden_rows": ["com.vod:Row 0"], "android.watch_next": False})
+    assert cont2 == [] and rows2[0]["title"] == "Vod: Row 1"
+    assert home_parts(data, names, {"android.home_rows": False}) == ([], [], [])
+    assert home_parts({}, names, {}) == ([], [], [])
+    jf = [{"id": "jellyfin.resume", "title": "Continue Watching", "items": [{"id": "j1"}]}]
+    merged = merge_continue(jf, cont)
+    assert [i["id"] for i in merged[0]["items"]] == ["j1", "android:w1"] and merged[0]["id"] == "jellyfin.resume"
+    assert merge_continue([], cont)[0]["id"] == "android.continue"
+    assert merge_continue(jf, []) is jf
+    assert channels(data, names)[0] == {"key": "com.vod:Row 0", "title": "Row 0", "app": "Vod"}
+
+
+def test_android_entry_from_home_opens_that_entry(qapp, tmp_path, monkeypatch):
+    item = {"id": "android:w12", "title": "Stream", "action": {"type": "androidrec", "id": "android:w12",
+            "package": "tv.twitch.android.app", "openable": True, "app": "Twitch"}}
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=False)
+    sh.launch(item)
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch", "app", "open",
+                                           "tv.twitch.android.app", "android:w12"])]
+    sh, started, shown = _android_shell(tmp_path / "b", monkeypatch, tracked=True)
+    sh.launch(item)
+    assert started[0][3:6] == ["/usr/libexec/faction/android-recs", "android:w12", "tv.twitch.android.app"]
+    sh, started, shown = _android_shell(tmp_path / "c", monkeypatch, tracked=False)
+    sh.launch(dict(item, action=dict(item["action"], openable=False)))     # no link: just the app
+    assert shown[0][1][-2:] == ["launch", "tv.twitch.android.app"]

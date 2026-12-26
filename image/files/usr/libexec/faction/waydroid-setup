@@ -164,6 +164,8 @@ systemctl start waydroid-container.service || { echo "waydroid-container failed 
 #    faction-android-home, and every resumed app (the wm_set_resumed_activity event) to
 #    faction-android-top. Both are world-readable and removed before each start, so a stale one
 #    from an earlier session never keeps Home inside Android.
+#  - Recommendations. android-recs copies Android's Watch Next and app rows for the profile's Home
+#    while Android runs (never while it's paused), and opens one when Home asks.
 # Ready = Android's own sys.boot_completed. (Waydroid's "is ready" line is printed by the TV user's
 # show-full-ui, never into $LIB/waydroid.log, so waiting for it here waited forever.)
 android_booted() {
@@ -223,12 +225,15 @@ top_watch() {
 FACTION_ANDROID_PADS=${FACTION_ANDROID_PADS:-1}
 FACTION_ANDROID_TOP=${FACTION_ANDROID_TOP:-1}
 FACTION_ANDROID_DISPLAY_WATCH=${FACTION_ANDROID_DISPLAY_WATCH:-1}
+FACTION_ANDROID_RECS=${FACTION_ANDROID_RECS:-1}
+RECS_TOOL=${FACTION_ANDROID_RECS_TOOL:-/usr/libexec/faction/android-recs}
 android_watch() {
   rm -f "$LIB/faction-android-home" "$LIB/faction-android-top"
   wait_ready || return
   pin_volume
   [ "$FACTION_ANDROID_PADS" = 1 ] && pads_to_android
   [ "$FACTION_ANDROID_TOP" = 1 ] && top_watch &
+  [ "$FACTION_ANDROID_RECS" = 1 ] && [ -x "$RECS_TOOL" ] && "$RECS_TOOL" watch &
   [ "$FACTION_ANDROID_DISPLAY_WATCH" = 1 ] && display_watch
 }
 [ -z "$want" ] && android_watch &

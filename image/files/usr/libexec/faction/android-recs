@@ -1,0 +1,472 @@
+#!/usr/bin/python3
+"""Android's Watch Next and app rows (the TV provider) for Faction's Home, and opening one of them.
+
+Android TV apps publish what to watch to Android's TV provider: Watch Next (things in progress,
+next episodes, watchlist) and preview channels (each app's own rows, e.g. "Trending"). Only the
+Android launcher may read every app's entries; root inside the container may too, so the root
+side reads them and leaves a copy for the profile whose Android it is. Home shows that copy, so it
+never has to wake a paused Android.
+
+  android-recs watch           root (faction-waydroid.service, after Android is ready): keep the
+                               copy current while Android runs and serve open requests
+  android-recs dump            root: one refresh now
+  android-recs open <id> [pkg] TV user: open one entry (Android must be running and awake)
+
+Files ($LIB = /var/lib/waydroid, dir faction-recs is root's, mode 0755):
+  faction-recs/<uid>.json      the copy, root:<the profile's group> 0640
+  faction-recs/art-<uid>/      pictures apps gave as content:// links (copied out of Android)
+  faction-recs/open-<uid>      FIFO owned by the profile: it writes an entry id, root opens it.
+                               Root only opens intents it read itself, and only into the app that
+                               published them.
+
+Never `waydroid shell`: it thaws a frozen Android first. This attaches only while Waydroid's own
+container service reports RUNNING.
+"""
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import threading
+import time
+import types
+from pathlib import Path
+
+WAYDROID_TOOLS = os.environ.get("FACTION_WAYDROID_TOOLS", "/usr/lib/waydroid")
+LIB = Path(os.environ.get("FACTION_WAYDROID_LIB", "/var/lib/waydroid"))
+RECS = LIB / "faction-recs"
+EVERY_S = int(os.environ.get("FACTION_ANDROID_RECS_S", "120"))      # refresh while Android runs
+POLL_S = int(os.environ.get("FACTION_ANDROID_RECS_POLL_S", "15"))   # how often its state is checked
+MAX_ITEMS = 20       # per row
+MAX_ART = 300        # copied pictures kept per profile
+WAYDROID_DBUS = ["gdbus", "call", "--system", "--dest", "id.waydro.Container",
+                 "--object-path", "/ContainerManager", "--timeout", "5"]
+
+URI = "content://android.media.tv/"
+WATCH_NEXT_COLS = ["_id", "package_name", "title", "episode_title", "season_display_number",
+                   "episode_display_number", "poster_art_uri", "thumbnail_uri", "intent_uri",
+                   "watch_next_type", "last_engagement_time_utc_millis",
+                   "last_playback_position_millis", "duration_millis", "poster_art_aspect_ratio",
+                   "browsable"]
+CHANNEL_COLS = ["_id", "package_name", "display_name", "type", "browsable", "app_link_intent_uri"]
+PROGRAM_COLS = ["_id", "channel_id", "package_name", "title", "episode_title",
+                "season_display_number", "episode_display_number", "poster_art_uri",
+                "thumbnail_uri", "intent_uri", "weight", "poster_art_aspect_ratio",
+                "last_playback_position_millis", "duration_millis", "live", "browsable"]
+# poster_art_aspect_ratio: 0 16:9, 1 3:2, 2 4:3 are wide; 3 1:1, 4 2:3, 5 movie poster are tall.
+WIDE_ASPECTS = {"0", "1", "2"}
+# watch_next_type: 0 continue, 1 next episode, 2 new, 3 watchlist.
+WATCHLIST = "3"
+
+
+# ------------------------------------------------------------------ parsing `content query`
+def parse_rows(text: str, cols: list[str]) -> list[dict]:
+    """`content query --projection a:b` output -> [{col: value or None}]. Lines look like
+    "Row: 0 a=1, b=some, text" (values aren't escaped), so split only before a known column."""
+    split = re.compile(r", (?=(?:{})=)".format("|".join(map(re.escape, cols))))
+    rows: list[str] = []
+    for line in text.splitlines():
+        m = re.match(r"Row: \d+ (.*)", line)
+        if m:
+            rows.append(m.group(1))
+        elif rows and line and not line.startswith("No result"):
+            rows[-1] = rows[-1] + "\n" + line      # a value with a newline in it
+    out = []
+    for raw in rows:
+        row = {}
+        for part in split.split(raw):
+            k, _, v = part.partition("=")
+            if k in cols:
+                row[k] = None if v == "NULL" else v
+        if row:
+            out.append(row)
+    return out
+
+
+def _int(v, default=0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def subtitle(row: dict) -> str:
+    s, e = row.get("season_display_number"), row.get("episode_display_number")
+    se = f"S{s}:E{e}" if s and e else (f"E{e}" if e else "")
+    return " · ".join(x for x in (se, row.get("episode_title") or "") if x)
+
+
+def progress(row: dict) -> float:
+    pos, total = _int(row.get("last_playback_position_millis")), _int(row.get("duration_millis"))
+    return max(0.0, min(1.0, pos / total)) if total > 0 and pos > 0 else 0.0
+
+
+def card(kind: str, row: dict, art: dict[str, str]) -> dict:
+    """One Home card. kind "w" = Watch Next, "p" = a channel's program. The image is the
+    picture itself (http) or Android's picture copied out (art: uri -> local path)."""
+    wide = (row.get("poster_art_aspect_ratio") or "0") in WIDE_ASPECTS
+    pics = [row.get("thumbnail_uri"), row.get("poster_art_uri")]
+    if not wide:
+        pics.reverse()
+    image = ""
+    for p in pics:
+        if p and p.startswith(("https://", "http://")):
+            image = p
+            break
+        if p and art.get(p):
+            image = art[p]
+            break
+    return {
+        "id": f"android:{kind}{row['_id']}",
+        "title": row.get("title") or "",
+        "subtitle": subtitle(row),
+        "image": image,
+        "progress": progress(row),
+        "kind": "android",
+        "source": "android",
+        "package": row.get("package_name") or "",
+        "wide": wide,
+        "openable": bool(row.get("intent_uri")),
+        "live": row.get("live") == "1",
+    }
+
+
+def build(watch: list[dict], channels: list[dict], programs: list[dict], art: dict[str, str],
+          now: float | None = None) -> dict:
+    """The copy Home reads: {"updated", "watch_next": [cards], "watchlist": [cards],
+    "channels": [{"key", "package", "title", "items": [cards]}]}, plus "intents" (id -> (package,
+    intent uri)) that only root's opener uses."""
+    intents: dict[str, list[str]] = {}
+
+    def keep(kind, row):
+        if row.get("browsable") == "0" or not row.get("_id") or not row.get("package_name"):
+            return None
+        c = card(kind, row, art)
+        if not c["title"]:
+            return None
+        if row.get("intent_uri"):
+            intents[c["id"]] = [row["package_name"], row["intent_uri"]]
+        return c
+
+    watch = sorted(watch, key=lambda r: -_int(r.get("last_engagement_time_utc_millis")))
+    cont, later = [], []
+    for r in watch:
+        c = keep("w", r)
+        if c:
+            (later if r.get("watch_next_type") == WATCHLIST else cont).append(c)
+    by_channel: dict[str, list[dict]] = {}
+    for r in sorted(programs, key=lambda r: (-_int(r.get("weight")), _int(r.get("_id")))):
+        c = keep("p", r)
+        if c and r.get("channel_id"):
+            by_channel.setdefault(r["channel_id"], []).append(c)
+    rows = []
+    for ch in sorted(channels, key=lambda c: _int(c.get("_id"))):
+        if (ch.get("type") or "TYPE_PREVIEW") != "TYPE_PREVIEW":
+            continue                                   # live-TV inputs, not app rows
+        items = by_channel.get(ch.get("_id") or "", [])[:MAX_ITEMS]
+        pkg, name = ch.get("package_name") or "", (ch.get("display_name") or "").strip()
+        if not items or not pkg:
+            continue
+        rows.append({"key": f"{pkg}:{name}", "package": pkg, "title": name, "items": items})
+    return {"updated": int(now if now is not None else time.time()),
+            "watch_next": cont[:MAX_ITEMS * 2], "watchlist": later[:MAX_ITEMS],
+            "channels": rows, "intents": intents}
+
+
+def public(data: dict) -> dict:
+    return {k: v for k, v in data.items() if k != "intents"}
+
+
+# ------------------------------------------------------------------ opening
+def _intent_fields(uri: str) -> dict:
+    i = uri.find("#Intent;")
+    if i < 0:
+        return {}
+    body = uri[i + len("#Intent;"):]
+    body = body[:body.rfind(";end")] if ";end" in body else body
+    out = {}
+    for part in body.split(";"):
+        k, _, v = part.partition("=")
+        out.setdefault(k, v)
+    return out
+
+
+def am_args(pkg: str, uri: str) -> list[str] | None:
+    """`am start` arguments that open uri in pkg only, or None if the intent names another app.
+    intent: URIs go to am whole (it parses them as Android does); anything else is a VIEW link."""
+    if not pkg or not uri or "\n" in uri:
+        return None
+    if uri.startswith("android-app://"):
+        host = uri[len("android-app://"):].split("/", 1)[0]
+        return ["am", "start", uri] if host == pkg else None
+    if uri.startswith("intent:") or "#Intent;" in uri:
+        f = _intent_fields(uri)
+        target = f.get("package") or ""
+        comp = f.get("component") or ""
+        if target and target != pkg:
+            return None
+        if comp and comp.split("/", 1)[0] != pkg:
+            return None
+        if f.get("SEL") is not None or any(k.startswith("SEL") for k in f):
+            return None                               # a selector could point elsewhere
+        return ["am", "start"] + ([] if target or comp else ["-p", pkg]) + [uri]
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", uri):
+        return ["am", "start", "-a", "android.intent.action.VIEW", "-p", pkg, "-d", uri]
+    return None
+
+
+# ------------------------------------------------------------------ Android (root side)
+def session() -> dict:
+    """Waydroid's session ({user_id, group_id, state, ...}) from its container service; {} if none."""
+    try:
+        out = subprocess.run(WAYDROID_DBUS + ["--method", "id.waydro.ContainerManager.GetSession"],
+                             capture_output=True, text=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict(re.findall(r"'([^']*)': '([^']*)'", out))
+
+
+_ATTACH: list[str] | None = None
+
+
+def _attach_prefix() -> list[str]:
+    global _ATTACH
+    if _ATTACH is None:
+        sys.path.insert(0, WAYDROID_TOOLS)
+        from tools import config  # noqa: PLC0415 - Waydroid's own modules, only on devices
+        from tools.helpers import lxc  # noqa: PLC0415
+        args = types.SimpleNamespace(work=str(LIB), config=f"{LIB}/waydroid.cfg", log="/dev/null",
+                                     cache={}, details_to_stdout=False)
+        _ATTACH = (["lxc-attach", "-P", config.defaults["lxc"], "-n", "waydroid", "--clear-env"]
+                   + lxc.android_env_attach_options(args) + ["--"])
+    return _ATTACH
+
+
+def android(cmd: list[str], timeout: int = 20, binary: bool = False):
+    """Run cmd inside the (running) container as root; stdout, or None on failure."""
+    try:
+        r = subprocess.run(_attach_prefix() + cmd, capture_output=True, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError, ImportError, KeyError):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def query(table: str, cols: list[str]) -> list[dict]:
+    out = android(["content", "query", "--uri", URI + table, "--projection", ":".join(cols)])
+    return parse_rows(out or "", cols)
+
+
+def copy_art(rows: list[dict], into: Path, gid: int) -> dict[str, str]:
+    """Pictures given as content:// or android.resource:// links can't be loaded by the shell:
+    copy each out once (named by a hash of the link) and drop the ones nothing uses any more."""
+    want = {}
+    for r in rows:
+        for k in ("thumbnail_uri", "poster_art_uri"):
+            u = r.get(k) or ""
+            if u.startswith(("content://", "android.resource://")):
+                want[u] = into / (hashlib.sha1(u.encode()).hexdigest()[:20] + ".img")
+    into.mkdir(mode=0o750, exist_ok=True)
+    os.chown(into, 0, gid)
+    os.chmod(into, 0o750)
+    have = {}
+    for u, f in list(want.items())[:MAX_ART]:
+        if not f.is_file():
+            data = android(["content", "read", "--uri", u], timeout=10, binary=True)
+            if not data:
+                continue
+            tmp = f.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.chmod(tmp, 0o640)
+            os.chown(tmp, 0, gid)
+            tmp.replace(f)
+        have[u] = str(f)
+    keep = {Path(p).name for p in have.values()}
+    for f in into.iterdir():
+        if f.name not in keep:
+            f.unlink(missing_ok=True)
+    return have
+
+
+def _root_dir():
+    RECS.mkdir(mode=0o755, exist_ok=True)
+    st = RECS.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0:
+        raise SystemExit(f"{RECS} isn't root's directory")
+    os.chmod(RECS, 0o755)
+
+
+def write_copy(data: dict, uid: int, gid: int) -> bool:
+    _root_dir()
+    out = RECS / f"{uid}.json"
+    text = json.dumps(data, indent=1, ensure_ascii=False)
+    try:
+        old = json.loads(out.read_text())
+        if {k: v for k, v in old.items() if k != "updated"} == \
+                {k: v for k, v in data.items() if k != "updated"}:
+            return False          # unchanged: don't wake the shell's watcher
+    except (OSError, ValueError):
+        pass
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(text)
+    os.chown(tmp, 0, gid)
+    os.chmod(tmp, 0o640)
+    tmp.replace(out)
+    return True
+
+
+def serve(uid: int, stop: threading.Event):
+    """Open requests from the profile: one entry id per line on its FIFO."""
+    _root_dir()
+    fifo = RECS / f"open-{uid}"
+    try:
+        st = fifo.lstat()
+        if not stat.S_ISFIFO(st.st_mode) or st.st_uid != uid:
+            fifo.unlink()
+            raise FileNotFoundError
+    except FileNotFoundError:
+        os.mkfifo(fifo, 0o600)
+        os.chown(fifo, uid, -1)
+    os.chmod(fifo, 0o600)
+    while not stop.is_set():
+        with open(fifo, encoding="utf-8", errors="replace") as f:   # blocks until a writer
+            for line in f:
+                open_entry(line.strip(), uid)
+
+
+def open_entry(entry: str, uid: int) -> bool:
+    if not re.fullmatch(r"android:[wp]\d{1,12}", entry):
+        return False
+    try:
+        intents = json.loads((RECS / f"{uid}.intents.json").read_text())
+    except (OSError, ValueError):
+        return False
+    pkg, uri = (intents.get(entry) or ["", ""])[:2]
+    args = am_args(pkg, uri)
+    if not args:
+        print(f"not opening {entry}: its link doesn't stay inside {pkg or 'its app'}", flush=True)
+        return False
+    for _ in range(50):      # the shell thaws Android as it asks; wait for that
+        if session().get("state") == "RUNNING":
+            break
+        time.sleep(0.2)
+    ok = android(args, timeout=15) is not None
+    print(f"opened {entry} in {pkg}" if ok else f"couldn't open {entry}", flush=True)
+    return ok
+
+
+def save_intents(data: dict, uid: int):
+    out = RECS / f"{uid}.intents.json"     # root only: the opener's allow-list
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data.get("intents") or {}))
+    os.chmod(tmp, 0o600)
+    tmp.replace(out)
+
+
+def refresh(sess: dict) -> str:
+    """Read Android's entries once and save them: the profile's copy, and root's list of
+    intents it may open."""
+    if sess.get("state") != "RUNNING":
+        return "Android isn't running (or is paused): nothing read"
+    uid, gid = _int(sess.get("user_id"), -1), _int(sess.get("group_id"), -1)
+    if uid <= 0 or gid < 0:
+        return "no profile session"
+    watch, channels = query("watch_next_program", WATCH_NEXT_COLS), query("channel", CHANNEL_COLS)
+    programs = query("preview_program", PROGRAM_COLS)
+    _root_dir()
+    art = copy_art(watch + programs, RECS / f"art-{uid}", gid)
+    data = build(watch, channels, programs, art)
+    save_intents(data, uid)
+    changed = write_copy(public(data), uid, gid)
+    return (f"{len(data['watch_next'])} in Watch Next, {len(data['channels'])} app rows"
+            + ("" if changed else " (unchanged)"))
+
+
+def watch():
+    sess = session()
+    uid = _int(sess.get("user_id"), -1)
+    if uid <= 0:
+        print("Android recommendations: no profile session", flush=True)
+        return 1
+    stop = threading.Event()
+    threading.Thread(target=serve, args=(uid, stop), daemon=True).start()
+    last, was = 0.0, ""
+    while True:
+        sess = session()
+        state = sess.get("state", "")
+        if not sess or _int(sess.get("user_id"), -1) != uid:
+            return 0                       # session over (or another profile's now)
+        # Refresh every EVERY_S while running, and straight after a thaw: what was just watched
+        # is in Watch Next by then.
+        if state == "RUNNING" and (time.time() - last >= EVERY_S or was == "FROZEN"):
+            try:
+                print("Android recommendations: " + refresh(sess), flush=True)
+            except OSError as e:
+                print(f"Android recommendations: {e}", flush=True)
+            last = time.time()
+        was = state
+        time.sleep(POLL_S)
+
+
+# ------------------------------------------------------------------ TV user side
+def request_open(entry: str, package: str = "", wait_s: float = 15.0) -> int:
+    """Hand an entry id to root's opener. The FIFO has no reader until Android is ready."""
+    fifo = RECS / f"open-{os.getuid()}"
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            break
+        except OSError as e:
+            if e.errno not in (errno.ENXIO, errno.ENOENT) or time.monotonic() > end:
+                print(f"can't reach Android's opener: {e.strerror}", file=sys.stderr)
+                return 1
+            time.sleep(0.25)
+    try:
+        os.write(fd, (entry + "\n").encode())
+    finally:
+        os.close(fd)
+    fullscreen(package)
+    return 0
+
+
+def fullscreen(package: str):
+    """As android-apps launch does: the app gets the whole screen (no status bar)."""
+    if not package:
+        return
+    try:
+        sys.path.insert(0, WAYDROID_TOOLS)
+        from tools.interfaces import IPlatform  # noqa: PLC0415
+        args = types.SimpleNamespace(work=str(LIB), config=f"{LIB}/waydroid.cfg", log="/dev/null",
+                                     cache={}, details_to_stdout=False)
+        svc = IPlatform.get_service(args)
+        if svc is not None:
+            svc.setprop("waydroid.active_apps", package)
+            svc.settingsPutString(2, "policy_control", "immersive.status=*")
+    except Exception as e:  # noqa: BLE001 - cosmetic; the entry is already opening
+        print(f"full screen: {e}", file=sys.stderr)
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["watch"]:
+        return watch() or 0
+    if argv[:1] == ["dump"]:
+        print(refresh(session()))
+        return 0
+    if len(argv) in (2, 3) and argv[0] == "open":
+        if not re.fullmatch(r"android:[wp]\d{1,12}", argv[1]):
+            print("not an Android entry id", file=sys.stderr)
+            return 2
+        return request_open(argv[1], argv[2] if len(argv) == 3 else "")
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -661,6 +661,34 @@ def test_banner_from_xml_only_is_skipped(tmp_path):
     assert m.apk_banner([apk]) == ("", b"")
 
 
+def test_one_entry_from_home_opens_through_android_recs_when_ready(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    for name in ("android-apps", "android-recs"):
+        tool = tmp_path / name
+        tool.write_text(f'#!/bin/bash\necho "{name} $*" >> "{calls}"\n')
+        tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tmp_path / "android-apps"), FACTION_ANDROID_APPS_FIRST_S="5",
+               FACTION_ANDROID_RECS_TOOL=str(tmp_path / "android-recs"))
+    r = subprocess.run(["bash", str(LAUNCH), "app", "open", "tv.twitch.android.app", "android:w12"],
+                       env=env, timeout=20)
+    assert r.returncode == 0
+    log = calls.read_text().splitlines()
+    assert "android-recs open android:w12 tv.twitch.android.app" in log
+    assert "android-apps launch tv.twitch.android.app" not in log
+
+
+def test_an_entry_that_cant_be_opened_falls_back_to_its_app(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    (tmp_path / "android-apps").write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    (tmp_path / "android-recs").write_text("#!/bin/bash\nexit 1\n")
+    for name in ("android-apps", "android-recs"):
+        (tmp_path / name).chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tmp_path / "android-apps"), FACTION_ANDROID_APPS_FIRST_S="5",
+               FACTION_ANDROID_RECS_TOOL=str(tmp_path / "android-recs"))
+    subprocess.run(["bash", str(LAUNCH), "app", "open", "com.cbs.ott", "android:p3"], env=env, timeout=20)
+    assert "android-apps launch com.cbs.ott" in calls.read_text().splitlines()
+
+
 def test_one_app_shows_androids_window_at_once_by_default(tmp_path):
     env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
     (tmp_path / "bin/xwininfo").write_text(f'#!/bin/bash\n{XWININFO}\n')
