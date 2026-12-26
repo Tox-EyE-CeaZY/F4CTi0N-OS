@@ -2737,6 +2737,16 @@ class Shell(QObject):
         self._pad_timer.start()
         self._route_pads()
 
+    frontChanged = Signal()
+    # An app owns the screen: Faction's own UI is hidden behind it, so its ambient animation stops
+    # (it kept ~25% of a core busy on the 2015 MacBook while Android or a video played).
+    appInFront = Property(bool, lambda s: s._front_id is not None, notify=frontChanged)
+
+    def _set_front(self, aid):
+        if aid != self._front_id:
+            self._front_id = aid
+            self.frontChanged.emit()
+
     def _route_pads(self):
         if self._pads is not None:
             self._pad_ticks = getattr(self, "_pad_ticks", 0) + 1
@@ -2751,7 +2761,7 @@ class Shell(QObject):
                     return
                 self._last_pad_reply = tick
                 self._mouse_follow(aid)
-                self._front_id = aid
+                self._set_front(aid)
                 self._pip_follow(aid)
                 browser_app = any(a.get("kind") == "website" and aid == "app:" + a["id"]
                                   for a in self.apps.apps) if aid and aid.startswith("app:") else False
@@ -2852,7 +2862,7 @@ class Shell(QObject):
                 if self._front_id == self._pip_app and not self._greeter:
                     self._pip_at = time.monotonic()
                     self.pip.start()            # YouTube video keeps playing in a corner of Home
-                self._front_id = None
+                self._set_front(None)
                 seq = self._home_seq
                 self.providers.game_overlay(lambda acts, over: self._guide(acts, over, seq),
                                             over_ok=self.appOverlayReady)

@@ -7,7 +7,7 @@ Item {
     id: bg
     property color accent: Theme.accent
     property color tintArt: "transparent"      // hero art color bleeds in
-    property bool animate: Theme.ambient && visible
+    property bool animate: Theme.ambient && visible && !Shell.appInFront
     // Ambient motion is stepped at a low rate: it is slow anyway, and running it at vsync kept a
     // full CPU core busy on old hardware (2015 MacBook: ~1.25 cores with the TV idle).
     property int fps: 12
