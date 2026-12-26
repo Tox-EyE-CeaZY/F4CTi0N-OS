@@ -431,6 +431,15 @@ def make_shell_interface(handler, loop):
             return await fut
 
         @method()
+        async def ReloadBlocker(self) -> "s":
+            fut = loop.create_future()
+
+            def resolve(why: str):
+                loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(str(why or "")))
+            on_qt(lambda: resolve(handler.reload_blocker()))
+            return await fut
+
+        @method()
         def Reload(self):
             on_qt(handler.reload)
 

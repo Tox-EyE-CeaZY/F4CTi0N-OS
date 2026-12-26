@@ -164,3 +164,36 @@ def test_status_shows_pending_app_update(iface, monkeypatch):
     monkeypatch.setattr(core, "app_status",
                         lambda: {"image": {"seq": 218}, "linked": None, "next": 224})
     assert svc.UpdaterInterface._app_info() == {"current": "218", "pending": "224"}
+
+
+def test_idle_blocker_names_the_open_app(monkeypatch):
+    monkeypatch.setattr(core, "_proc_cmdlines", lambda: iter(()))
+    monkeypatch.setattr(core, "shell_user", lambda: "tv")
+    outs = {"ReloadBlocker": _proc(0, 's "Android is open"\n')}
+    monkeypatch.setattr(core, "_user_bus", lambda u, *a, timeout=15: outs.get(a[-1], _proc(0, "[]")))
+    assert core.idle_blocker() == "Android is open"
+
+
+def test_idle_blocker_names_what_is_playing(monkeypatch):
+    monkeypatch.setattr(core, "_proc_cmdlines", lambda: iter(()))
+    monkeypatch.setattr(core, "shell_user", lambda: "tv")
+
+    def bus(u, *a, timeout=15):
+        if a[-1] == "ReloadBlocker":
+            return _proc(0, 's ""\n')
+        if a[-1] == "list":
+            return _proc(0, json.dumps([{"name": "org.mpris.MediaPlayer2.chromium.instance42"}]))
+        return _proc(0, 's "Playing"\n')
+    monkeypatch.setattr(core, "_user_bus", bus)
+    assert core.idle_blocker() == "Something is playing (chromium)"
+
+
+def test_watcher_reports_and_installs(iface, monkeypatch):
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 254})
+    monkeypatch.setattr(core, "idle_blocker", lambda: "Android is open")
+    monkeypatch.setattr(core, "apply_pending", lambda detach=False: pytest.fail("busy"))
+    assert asyncio.run(iface._try_pending()) is False
+    assert iface._waiting_on == "Android is open"
+    monkeypatch.setattr(core, "idle_blocker", lambda: "")
+    monkeypatch.setattr(core, "apply_pending", lambda detach=False: "started")
+    assert asyncio.run(iface._try_pending()) is True
