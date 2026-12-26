@@ -110,13 +110,15 @@ def main(argv=None) -> int:
     from .pip import PipImages
     engine.addImageProvider("pip", PipImages(shell.pip))
     ctx = engine.rootContext()
+    from .tilecolor import TileColor
+    tilecolor = TileColor(app)
     for name, obj in {
         "Shell": shell, "Apps": shell.apps, "Media": shell.media, "Devices": shell.devices,
         "Prompts": shell.prompts, "Remote": shell.remote, "Updates": shell.updates, "Osk": shell.osk,
         "Net": shell.network, "Settings": shell.settings, "Profiles": shell.profiles,
         "Changelog": shell.changelog, "Greeter": greeter, "Modes": shell.modes, "Power": shell.power_, "Clock": shell.clock,
         "Jellyfin": shell.jellyfin, "Sfx": sfx, "Player": shell.player, "Volume": shell.volume, "LiveTV": shell.livetv, "Store": shell.store, "AppUpdates": shell.app_updates,
-        "Pip": shell.pip,
+        "Pip": shell.pip, "TileColor": tilecolor,
     }.items():
         ctx.setContextProperty(name, obj)
     w, h = (int(x) for x in args.size.lower().split("x"))

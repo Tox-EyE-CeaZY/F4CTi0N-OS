@@ -6,6 +6,10 @@ Item {
     id: f
     property string source: ""
     property color color: "#5b8cff"
+    // Icon tiles take the color of the icon's own edge (Plex black, Pluto TV yellow).
+    readonly property string edgeColor: (iconSource && typeof TileColor !== "undefined" && TileColor !== null)
+                                        ? TileColor.edge(source) : ""
+    readonly property color fillColor: edgeColor !== "" ? edgeColor : color
     property string label: ""
     property string glyph: ""          // icon name for placeholder
     property real radius: Theme.radius
@@ -32,8 +36,8 @@ Item {
             anchors.fill: parent
             gradient: Gradient {
                 orientation: Gradient.Vertical
-                GradientStop { position: 0; color: Qt.lighter(f.color, 1.25) }
-                GradientStop { position: 1; color: Qt.darker(f.color, 1.9) }
+                GradientStop { position: 0; color: Qt.lighter(f.fillColor, f.edgeColor !== "" ? 1.0 : 1.25) }
+                GradientStop { position: 1; color: Qt.darker(f.fillColor, f.edgeColor !== "" ? 1.12 : 1.9) }
             }
         }
         // soft diagonal highlight on placeholders
