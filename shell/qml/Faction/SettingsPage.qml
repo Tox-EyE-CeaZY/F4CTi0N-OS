@@ -315,10 +315,6 @@ FocusScope {
                 if (row) row.forceActiveFocus()
             }
             Heading { text: "Apps" }
-            SettingRow { label: "Pause apps on Home"; toggle: true
-                         detail: "Apps and games behind Faction stop using the processor and graphics, like on a console, and carry on where they were. Music, picture-in-picture and downloads keep going. Online games may disconnect."
-                         checked: Settings.values["apps.freeze_on_home"] !== false
-                         onClicked: Settings.set("apps.freeze_on_home", !checked) }
             Repeater {
                 id: appRows
                 model: page.appSettings
@@ -328,6 +324,10 @@ FocusScope {
                     onClicked: page.selectedApp = modelData
                 }
             }
+            SettingRow { label: "Pause apps on Home"; toggle: true
+                         detail: "Apps and games behind Faction stop using the processor and graphics, like on a console, and carry on where they were. Music, picture-in-picture and downloads keep going. Online games may disconnect."
+                         checked: Settings.values["apps.freeze_on_home"] !== false
+                         onClicked: Settings.set("apps.freeze_on_home", !checked) }
         }
     }
 
