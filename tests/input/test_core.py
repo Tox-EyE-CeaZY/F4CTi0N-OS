@@ -572,6 +572,17 @@ def test_held_actions_lists_what_a_remote_holds(store):
     assert core.held_actions() == []
 
 
+def test_android_mode_keeps_volume_keys_from_android(store):
+    core, emitter, _ = mk(store)
+    assert core.set_mode("android")
+    for a in ("vol_up", "vol_down", "mute"):
+        core.inject_action(a)
+    assert emitter.keys_pressed() == []             # the shell handles volume; Android would double it
+    assert core.set_mode("dpad")
+    core.inject_action("vol_up")
+    assert emitter.keys_pressed() == ["KEY_VOLUMEUP"]
+
+
 def test_android_mode_sends_androids_own_back_and_passes_pads_through(store):
     core, emitter, _ = mk(store)
     pad = core.add_device(fakes.xbox())
