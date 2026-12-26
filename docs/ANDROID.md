@@ -39,6 +39,18 @@ opened this way goes straight back to Faction; the Android Apps tile keeps Andro
   apps installed while Android runs show up at once. Icons: `~/.local/share/waydroid/data/icons`.
 - Android's own parts (settings, launcher, Google services) are left out. Apps installed as
   F4CTi0N packages keep their package tile only.
+- An app opened from its own tile behaves as its own app, not as part of "Android":
+  - Home goes to Faction only. inputd runs in `android_app` mode there, so the key no longer reaches
+    Android too (it used to send Android to its launcher behind Faction, and coming back showed
+    Android's home screen before the app).
+  - Back on the app's first screen (or the app closing or crashing) returns to Faction's Home
+    instead of showing Android's launcher. The shell sees it in `faction-android-top` (written by
+    waydroid-setup) once the app itself has been on screen, and the app leaves open apps.
+  - `android.apps_own = false` in the profile's settings goes back to the old behavior.
+  - Android still runs as one engine: pausing on Home pauses all of it, and Android itself may close
+    apps in the background when memory is low. Real per-app windows (Waydroid's multi-window mode)
+    can't be told apart by gamescope (every Android window gets the same app id from the container's
+    cgroup), so they would need an extra compositor in the image; not done.
 - `android-apps launch <package>` opens an app in a running Android.
 - Tiles use each app's Android TV banner (its own wide tile, `android:banner`) when it has one.
   `android-apps list` reads it from the installed APK (manifest, then resources.arsc, then the bitmap in

@@ -2788,6 +2788,7 @@ class Shell(QObject):
         self._preload_timer.timeout.connect(self._preload)
         self._android_direct = False    # Android was opened from an app's own tile (launchAndroid)
         self._android_app = ""          # ... and which app (package)
+        self._android_app_seen = False  # ... and it has been on screen since (_android_back_out)
         self._android_opened: list[str] = []   # apps opened from their tiles in this Android, newest first
         self._android_home_used = False        # Android itself (Android Apps tile) was opened too
         self._launch_icon = ""
@@ -2916,7 +2917,13 @@ class Shell(QObject):
                 self._pip_follow(aid)
                 browser_app = any(a.get("kind") == "website" and aid == "app:" + a["id"]
                                   for a in self.apps.apps) if aid and aid.startswith("app:") else False
-                self._pads.update("builtin:browser" if browser_app else aid, self._overlay_shown)
+                # Fallback to the old behavior (Home also reaches Android, Back lands on its
+                # launcher): setting android.apps_own = false.
+                android_app = aid == "builtin:waydroid" and self._android_direct \
+                    and self.settings._values.get("android.apps_own") is not False
+                self._pads.update("builtin:browser" if browser_app else aid, self._overlay_shown, android_app)
+                if android_app and not self._overlay_shown:
+                    self._android_back_out()
                 browser_active = (browser_app or aid == "builtin:browser") and not self._overlay_shown
                 if self.bus.is_live("Remote") and (browser_active != getattr(self, "_phone_browser_active", None)
                                                    or tick % 40 == 0):
@@ -2925,6 +2932,30 @@ class Shell(QObject):
                 self._pads.update_touch(aid, self._overlay_shown)
 
             self.providers.front_app_id(route)
+
+    def _android_back_out(self):
+        """An Android app opened from its own tile is its own app: when it leaves the screen inside
+        Android (Back on its first screen, or it closed or crashed), Android's launcher would come up
+        in its place. Faction's Home comes up instead, as for any other app. Seen through
+        waydroid-setup's top-app file; only after the app itself was on screen since it was opened,
+        so Android's launcher showing while it boots or switches doesn't count."""
+        try:
+            home, top = ANDROID_HOME_PKG.read_text().strip(), ANDROID_TOP_PKG.read_text().strip()
+        except OSError:
+            return
+        if not home or not top:
+            return
+        if top != home:
+            self._android_app_seen = True
+            return
+        if not self._android_app_seen:
+            return
+        self._android_app_seen = False
+        pkg = self._android_app
+        log.info("Android app %s left the screen (Back on its first screen, or it closed): Faction's Home", pkg)
+        self._android_opened = [p for p in self._android_opened if p != pkg]
+        self._android_direct = False
+        self._go_home()
 
     def _mouse_follow(self, aid):
         """Mouse mode belongs to the app it was turned on in: another app coming to the front (a
@@ -3409,6 +3440,7 @@ class Shell(QObject):
         if not was_open:                  # a fresh Android: nothing else is open in it
             self._android_opened, self._android_home_used = [], False
         self._android_direct, self._android_app = True, pkg
+        self._android_app_seen = False      # _android_back_out: not on screen yet
         self._android_opened = [pkg] + [p for p in self._android_opened if p != pkg]
         if was_open:
             # Window first, so Android is awake (unfrozen) when the app is asked for.

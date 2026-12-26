@@ -590,3 +590,18 @@ def test_android_mode_sends_androids_own_back_and_passes_pads_through(store):
     assert not pad.grabbed                          # Android's games get the controller
     core.inject_action("back")
     assert emitter.keys_pressed() == ["KEY_BACK"]   # not KEY_ESC, which apps may swallow
+
+
+def test_android_app_mode_keeps_home_from_android(store):
+    core, emitter, _ = mk(store)
+    pad = core.add_device(fakes.xbox())
+    assert core.set_mode("android_app")
+    assert not pad.grabbed                          # pads still go to Android
+    core.inject_action("home")
+    core.inject_action("vol_up")
+    assert emitter.keys_pressed() == []             # Home is Faction's: the app isn't sent to Android's launcher
+    core.inject_action("back")
+    assert emitter.keys_pressed() == ["KEY_BACK"]
+    assert core.set_mode("android")
+    core.inject_action("home")
+    assert emitter.keys_pressed()[-1] == "KEY_HOMEPAGE"   # Android's own home screen still gets Home

@@ -1665,3 +1665,37 @@ def test_android_apps_are_their_own_entries_in_open_apps(qapp, tmp_path, monkeyp
     assert quit_calls == []
     sh.quitApp("android:com.cbs.ott")
     assert quit_calls == ["builtin:waydroid"]
+
+
+def test_back_out_of_a_tile_opened_android_app_goes_to_faction_home(qapp, tmp_path, monkeypatch):
+    import faction_shell.backend as be
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    home, top = tmp_path / "android-home", tmp_path / "android-top"
+    monkeypatch.setattr(be, "ANDROID_HOME_PKG", home)
+    monkeypatch.setattr(be, "ANDROID_TOP_PKG", top)
+    went_home = []
+    monkeypatch.setattr(sh, "_go_home", lambda: went_home.append(True))
+    home.write_text("com.google.android.tvlauncher\n")
+    top.write_text("com.google.android.tvlauncher\n")
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh._android_back_out()                      # Android's launcher before the app came up: not a Back
+    assert went_home == [] and sh._android_direct
+    top.write_text("com.cbs.ott\n")
+    sh._android_back_out()                      # the app is on screen
+    assert went_home == []
+    top.write_text("com.google.android.tvlauncher\n")
+    sh._android_back_out()                      # Back on its first screen: the launcher would show
+    assert went_home == [True] and not sh._android_direct
+    assert "com.cbs.ott" not in sh._android_opened
+    sh._android_back_out()                      # once
+    assert went_home == [True]
+
+
+def test_back_out_ignores_missing_android_state(qapp, tmp_path, monkeypatch):
+    import faction_shell.backend as be
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    monkeypatch.setattr(be, "ANDROID_HOME_PKG", tmp_path / "nope-home")
+    monkeypatch.setattr(be, "ANDROID_TOP_PKG", tmp_path / "nope-top")
+    monkeypatch.setattr(sh, "_go_home", lambda: pytest.fail("went home without knowing what Android shows"))
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh._android_back_out()
