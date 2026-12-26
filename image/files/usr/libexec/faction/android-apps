@@ -1,0 +1,104 @@
+#!/usr/bin/python3
+"""This profile's Android apps, for Faction's Apps page, and opening one of them.
+
+  android-apps list            write ~/.local/state/faction/android-apps.json (Android must be running)
+  android-apps launch <pkg>    bring <pkg> to the front of the running Android
+
+Talks to Waydroid's own platform service over binder, as Waydroid's session does for its desktop
+files. That works as the TV user, unlike `waydroid app list`, which first asks the container
+service for the session and is told "session is stopped". Waydroid's desktop files only cover phone
+apps (LAUNCHER); the Android TV image also reports apps that only have a TV launcher
+(LEANBACK_LAUNCHER), and those are most TV apps.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import types
+from pathlib import Path
+
+WAYDROID_TOOLS = os.environ.get("FACTION_WAYDROID_TOOLS", "/usr/lib/waydroid")
+WAYDROID_LIB = os.environ.get("FACTION_WAYDROID_LIB", "/var/lib/waydroid")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "faction"
+OUT = STATE / "android-apps.json"
+
+LAUNCHERS = {"android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"}
+TV = "android.intent.category.LEANBACK_LAUNCHER"
+# Parts of Android itself, not apps anyone opens from a TV menu. Its own home screen is skipped too
+# (faction-android-home, written by waydroid-setup).
+HIDDEN = {
+    "com.android.settings", "com.android.tv.settings", "com.android.inputmethod.latin",
+    "com.google.android.gms", "com.google.android.tvlauncher", "com.google.android.apps.tv.launcherx",
+    "com.android.launcher3", "org.lineageos.trebuchet", "com.android.documentsui",
+    "com.android.contacts", "com.android.deskclock", "com.android.calculator2", "com.android.camera2",
+    "com.android.email", "org.lineageos.aperture", "org.lineageos.recorder", "org.lineageos.etar",
+    "com.google.android.leanbacklauncher", "com.android.tv", "com.google.android.tungsten.setupwraith",
+}
+
+
+def pick(apps: list[dict], home: str = "") -> list[dict]:
+    """[{package, name, tv}] for apps with a launcher entry, sorted by name, one per package."""
+    out: dict[str, dict] = {}
+    for a in apps:
+        pkg = (a.get("packageName") or "").strip()
+        cats = {c.strip() for c in a.get("categories") or []}
+        if not pkg or pkg in HIDDEN or pkg == home or not cats & LAUNCHERS:
+            continue
+        out[pkg] = {"package": pkg, "name": (a.get("name") or "").strip() or pkg, "tv": TV in cats}
+    return sorted(out.values(), key=lambda e: e["name"].lower())
+
+
+def _home() -> str:
+    try:
+        return Path(WAYDROID_LIB, "faction-android-home").read_text().strip()
+    except OSError:
+        return ""
+
+
+def _service():
+    sys.path.insert(0, WAYDROID_TOOLS)
+    from tools.interfaces import IPlatform  # noqa: PLC0415 - Waydroid's own module, only on devices
+    args = types.SimpleNamespace(work=WAYDROID_LIB, config=f"{WAYDROID_LIB}/waydroid.cfg",
+                                 log="/dev/null", cache={}, details_to_stdout=False)
+    svc = IPlatform.get_service(args)
+    if svc is None:
+        raise SystemExit("Android's platform service isn't there")
+    return svc
+
+
+def write(apps: list[dict], out: Path = OUT) -> bool:
+    """Replace the list atomically; False (no write) when nothing changed, so the shell's watcher
+    isn't woken for nothing."""
+    data = json.dumps(apps, indent=1, ensure_ascii=False)
+    try:
+        if out.read_text() == data:
+            return False
+    except OSError:
+        pass
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(data)
+    tmp.replace(out)
+    return True
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["list"]:
+        apps = pick(_service().getAppsInfo(), _home())
+        changed = write(apps)
+        print(f"{len(apps)} Android apps" + ("" if changed else " (unchanged)"))
+        return 0
+    if len(argv) == 2 and argv[0] == "launch":
+        svc = _service()
+        # As `waydroid app launch` does: the app gets the whole screen (no status bar).
+        svc.setprop("waydroid.active_apps", argv[1])
+        svc.launchApp(argv[1])
+        svc.settingsPutString(2, "policy_control", "immersive.status=*")
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

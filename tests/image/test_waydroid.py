@@ -325,3 +325,87 @@ def test_setup_tells_the_shell_what_android_shows(tmp_path):
     top = lib / "faction-android-top"
     assert _wait_for(lambda: top.exists() and top.read_text().strip() == "com.cbs.ott")
     assert oct(top.stat().st_mode & 0o777) == "0o644"
+
+
+def test_android_app_list_is_refreshed_once_android_is_ready(tmp_path):
+    # Faction's Apps page lists Android apps from a list only a running Android can give.
+    env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_S="1")
+    assert subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20).returncode == 0
+    lists = [l for l in calls.read_text().splitlines() if l == "android-apps list"]
+    assert len(lists) >= 2                          # at ready, then again while Android runs
+
+
+def test_android_app_list_waits_for_android(tmp_path):
+    env, calls = _boot_env(tmp_path, ready=False)
+    tool = tmp_path / "android-apps"
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    tool.chmod(0o755)
+    env["FACTION_ANDROID_APPS"] = str(tool)
+    subprocess.run(["bash", str(LAUNCH)], env=env, timeout=20)
+    assert "android-apps" not in calls.read_text()
+
+
+ANDROID_APPS = FILES / "usr/libexec/faction/android-apps"
+FAKE_PLATFORM = '''
+import json, os
+CALLS = os.environ["FAKE_CALLS"]
+def _log(*a):
+    with open(CALLS, "a") as f:
+        f.write(" ".join(map(str, a)) + "\\n")
+class _Svc:
+    def getAppsInfo(self):
+        L, TV = "android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"
+        return [{"name": "Paramount+", "packageName": "com.cbs.ott", "categories": [TV]},
+                {"name": "Kodi", "packageName": "org.xbmc.kodi", "categories": [L, TV]},
+                {"name": "Settings", "packageName": "com.android.tv.settings", "categories": [TV]},
+                {"name": "TV home", "packageName": "com.example.home", "categories": [TV]},
+                {"name": "Service", "packageName": "com.example.svc", "categories": []}]
+    def setprop(self, k, v): _log("setprop", k, v)
+    def launchApp(self, p): _log("launchApp", p)
+    def settingsPutString(self, n, k, v): _log("settings", n, k, v)
+def get_service(args):
+    _log("binder", args.BINDER_DRIVER if hasattr(args, "BINDER_DRIVER") else args.config)
+    return _Svc()
+'''
+
+
+def _fake_waydroid(tmp_path):
+    tools = tmp_path / "wd/tools/interfaces"
+    tools.mkdir(parents=True)
+    (tmp_path / "wd/tools/__init__.py").write_text("")
+    (tools / "__init__.py").write_text("")
+    (tools / "IPlatform.py").write_text(FAKE_PLATFORM)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "faction-android-home").write_text("com.example.home\n")
+    calls = tmp_path / "calls"
+    env = dict(os.environ, FACTION_WAYDROID_TOOLS=str(tmp_path / "wd"), FACTION_WAYDROID_LIB=str(lib),
+               XDG_STATE_HOME=str(tmp_path / "state"), FAKE_CALLS=str(calls))
+    return env, calls
+
+
+def test_android_apps_lists_phone_and_tv_apps_without_androids_own_parts(tmp_path):
+    import json
+    env, calls = _fake_waydroid(tmp_path)
+    r = subprocess.run([str(ANDROID_APPS), "list"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = tmp_path / "state/faction/android-apps.json"
+    apps = json.loads(out.read_text())
+    assert apps == [{"package": "org.xbmc.kodi", "name": "Kodi", "tv": True},
+                    {"package": "com.cbs.ott", "name": "Paramount+", "tv": True}]
+    mtime = out.stat().st_mtime_ns
+    r = subprocess.run([str(ANDROID_APPS), "list"], env=env, capture_output=True, text=True)
+    assert "unchanged" in r.stdout and out.stat().st_mtime_ns == mtime    # no rewrite, no shell wake-up
+
+
+def test_android_apps_launch_opens_the_app_full_screen(tmp_path):
+    env, calls = _fake_waydroid(tmp_path)
+    assert subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env).returncode == 0
+    log = calls.read_text().splitlines()[1:]
+    assert log == ["setprop waydroid.active_apps com.cbs.ott", "launchApp com.cbs.ott",
+                   "settings 2 policy_control immersive.status=*"]
+    assert subprocess.run([str(ANDROID_APPS), "bogus"], env=env, capture_output=True).returncode == 2
