@@ -106,6 +106,7 @@ def stage_os() -> dict:
 
 FACTION_APP = "/usr/libexec/faction-app/faction-app"
 APP_RESULT = Path("/run/faction-app/last.json")
+APP_LOCK = Path("/var/lib/faction-app/lock")      # faction-app holds it while it works
 
 
 def update_app(apply: str = "idle") -> dict:
@@ -160,13 +161,45 @@ def _user_bus(user: str, *args: str, timeout: int = 15):
     return _run(["busctl", f"--machine={user}@.host", "--user", *args], timeout=timeout)
 
 
+def app_locked() -> bool:
+    """faction-app is running (a check, download or install holds its lock)."""
+    import fcntl
+    try:
+        with open(APP_LOCK, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def flatpak_busy() -> bool:
+    return any(cmd and cmd[0].endswith(b"flatpak") and any(
+        a in (b"install", b"update", b"uninstall") for a in cmd[1:4]) for _d, cmd in _proc_cmdlines())
+
+
+def apply_now(seq: int) -> tuple[str, str]:
+    """Install the waiting app update now, without our own idle check (the user pressed Install
+    now). Runs as its own unit: applying restarts Faction, the caller included. Returns
+    (faction-app's result, last line of its log) once it ends without restarting the caller."""
+    r = _run(["systemd-run", "--unit=faction-app-apply", "--collect", "--wait", "--pipe", "--quiet",
+              "--description=Install the waiting F4CTi0N app update", FACTION_APP, "apply", str(seq)],
+             timeout=1800)
+    err = [l.strip() for l in (r.stderr or "").splitlines() if l.strip()]
+    try:
+        res = json.loads(r.stdout.strip().splitlines()[-1]).get("result", "error")
+    except (ValueError, IndexError, AttributeError):
+        res = "error"
+    return res, (err[-1] if err else "")
+
+
 def idle_blocker() -> str:
     """Why restarting Faction for an update would interrupt someone now ("" = it wouldn't):
     an app or picture-in-picture on screen, something playing, an app install running."""
-    for _d, cmd in _proc_cmdlines():
-        if cmd and cmd[0].endswith(b"flatpak") and any(
-                a in (b"install", b"update", b"uninstall") for a in cmd[1:4]):
-            return "An app is installing"
+    if flatpak_busy():
+        return "An app is installing"
     user = shell_user()
     if not user:
         return ""

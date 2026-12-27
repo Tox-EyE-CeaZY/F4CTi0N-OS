@@ -137,9 +137,67 @@ def test_check_now_says_waiting_instead_of_up_to_date(iface, monkeypatch):
     monkeypatch.setattr(core, "stage_os", lambda: {"ok": True, "staged": None, "error": ""})
     monkeypatch.setattr(core, "app_status", lambda: {"next": 224})
     monkeypatch.setattr(core, "apply_pending", lambda detach=False: "busy")
+    monkeypatch.setattr(core, "idle_blocker", lambda: "Celeste is open (installs after you close it)")
     ev = _check(iface)
     assert ev[0] == ("UpdateReady", "app", "224")
     assert ev[1][0] == "CheckFinished" and ev[1][1] and "downloaded" in ev[1][2]
+    assert "waiting: Celeste is open" in ev[1][2] and "Install now" in ev[1][2]
+
+
+def test_check_now_installs_before_the_long_os_download(iface, monkeypatch):
+    # The OS download can take many minutes; a waiting Faction update must not sit behind it.
+    monkeypatch.setattr(svc.UpdaterInterface, "_check_app",
+                        staticmethod(lambda: {"result": "next-boot", "seq": 276}))
+    monkeypatch.setattr(core, "stage_os", lambda: pytest.fail("OS download ran first"))
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 276})
+    monkeypatch.setattr(core, "apply_pending", lambda detach=False: "started")
+    assert _check(iface)[-1][1] is True
+
+
+def test_watcher_is_not_held_back_by_an_os_download(iface, monkeypatch):
+    # On the TV 276 waited because Check now's bootc download (and the timer's) blocked the watcher.
+    monkeypatch.setattr(svc, "timer_running", lambda: True)
+    iface._checking = True
+    monkeypatch.setattr(core, "app_locked", lambda: False)
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 276})
+    monkeypatch.setattr(core, "idle_blocker", lambda: "")
+    monkeypatch.setattr(core, "apply_pending", lambda detach=False: "started")
+    assert asyncio.run(iface._try_pending()) is True
+    monkeypatch.setattr(core, "app_locked", lambda: True)          # faction-app itself is working
+    assert asyncio.run(iface._try_pending()) is False
+
+
+def test_install_now_ignores_idle_and_reports_failure(iface, monkeypatch):
+    ev = []
+    iface.InstallFinished = lambda ok, m: ev.append((ok, m))
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 277})
+    monkeypatch.setattr(core, "flatpak_busy", lambda: False)
+    monkeypatch.setattr(core, "idle_blocker", lambda: "Faction isn't answering")
+    monkeypatch.setattr(core, "apply_now", lambda seq: ("next-boot", ""))
+
+    async def go():
+        r = iface.install_now()
+        await iface._install_task
+        return r
+    assert asyncio.run(go()) == {"result": "started", "seq": 277}
+    assert ev and ev[0][0] is False and "Faction isn't answering" in ev[0][1]
+    monkeypatch.setattr(core, "app_status", lambda: {})
+    assert iface.install_now() == {"result": "none"}
+    monkeypatch.setattr(core, "app_status", lambda: {"next": 277})
+    monkeypatch.setattr(core, "flatpak_busy", lambda: True)
+    assert iface.install_now()["result"] == "busy"
+
+
+def test_apply_now_runs_its_own_unit_and_reads_the_result(monkeypatch):
+    seen = []
+
+    def run(cmd, timeout=0):
+        seen.append(cmd)
+        return _proc(0, '{"result": "applied"}\n', "bundle 277 is running\n")
+    monkeypatch.setattr(core, "_run", run)
+    assert core.apply_now(277) == ("applied", "bundle 277 is running")
+    assert seen[0][:2] == ["systemd-run", "--unit=faction-app-apply"] and "--wait" in seen[0]
+    assert seen[0][-2:] == ["apply", "277"]
 
 
 def test_apply_pending_waits_while_busy(monkeypatch):
