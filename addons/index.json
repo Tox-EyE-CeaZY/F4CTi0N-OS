@@ -1,19 +1,19 @@
 {
   "version": 1,
   "name": "Official add-ons",
-  "generated": "2026-12-27T13:20:02Z",
+  "generated": "2026-12-27T22:17:53Z",
   "addons": [
     {
-      "id": "org.faction.equalizer",
-      "asset": "*.faction",
       "repo": "Tox-EyE-CeaZY/F4CTi0N-OS",
+      "summary": "10-band equalizer for all sound on the TV, with presets and volume leveling",
       "author": "F4CTi0N",
       "tag_prefix": "equalizer-v",
-      "summary": "10-band equalizer for all sound on the TV, with presets and volume leveling",
+      "name": "Equalizer",
       "category": "tools",
+      "asset": "*.faction",
       "banner": "https://raw.githubusercontent.com/Tox-EyE-CeaZY/F4CTi0N-OS/main/addons/src/equalizer/banner.png",
       "icon": "https://raw.githubusercontent.com/Tox-EyE-CeaZY/F4CTi0N-OS/main/addons/src/equalizer/icon.png",
-      "name": "Equalizer",
+      "id": "org.faction.equalizer",
       "version": "1.0.0",
       "kinds": [
         "app"
