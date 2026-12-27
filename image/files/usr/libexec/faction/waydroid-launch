@@ -144,7 +144,7 @@ apps_watch() {   # cage pid
 
 wait_top() {   # package
   local top=${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/faction-android-top i
-  for i in $(seq 1 $(( ${FACTION_ANDROID_SHOW_WAIT_S:-8} * 5 ))); do
+  for i in $(seq 1 $(( ${FACTION_ANDROID_SHOW_WAIT_S:-12} * 5 ))); do
     [ "$(cat "$top" 2>/dev/null)" = "$1" ] && { sleep 0.25; echo "$1 on screen"; return 0; }
     sleep 0.2
   done
