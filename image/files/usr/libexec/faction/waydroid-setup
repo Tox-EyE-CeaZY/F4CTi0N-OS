@@ -119,9 +119,53 @@ gpu_props() {
     k=${kv%%=*}
     case " $want " in *" $k="*) ;; *) delprop "$k"; echo "GPU $id: removed $k" ;; esac
   done
-  for kv in $want; do setprop "${kv%%=*}" "${kv#*=}"; done
+  local hide=""
+  for kv in $want; do
+    case "$kv" in
+      faction.hide_codecs=*) hide=${kv#*=} ;;            # not a prop: see codec_overlay
+      *) setprop "${kv%%=*}" "${kv#*=}" ;;
+    esac
+  done
+  codec_overlay "$hide"
   [ -n "$want" ] && echo "GPU $id: $want"
   echo "$want" > "$done"
+}
+# faction.hide_codecs=a,b,...: take those decoders out of Android's codec list, through Waydroid's
+# vendor overlay ($LIB/overlay/vendor/etc), so apps pick a format the GPU decodes. YouTube took AV1
+# on Broadwell, which only the CPU can decode there: green picture, 350% CPU. Without AV1 and VP9
+# it plays H.264 on VA-API. The image's own XML is the source (read from vendor.img, never shipped).
+CODEC_XMLS="media_codecs_ffmpeg_c2.xml media_codecs_google_c2_video.xml"
+codec_overlay() {
+  local list=$1 ov="$LIB/overlay/vendor/etc" mark="$LIB/faction-codec-overlay" img f tmp
+  for f in $(cat "$mark" 2>/dev/null); do rm -f "$ov/$f"; done
+  rm -f "$mark"
+  [ -n "$list" ] || return 0
+  img=$(sed -n 's/^images_path *= *//p' "$LIB/waydroid.cfg" 2>/dev/null)
+  img="${img:-$LIB/images}/vendor.img"
+  [ -r "$img" ] || { echo "no $img: can't hide codecs"; return 0; }
+  command -v debugfs >/dev/null || { echo "no debugfs: can't hide codecs"; return 0; }
+  mkdir -p "$ov"
+  tmp=$(mktemp -d)
+  for f in $CODEC_XMLS; do
+    debugfs -R "dump /etc/$f $tmp/$f" "$img" >/dev/null 2>&1
+    [ -s "$tmp/$f" ] || continue
+    if python3 - "$tmp/$f" "$ov/$f" "$list" <<'PY'
+import re, sys
+src, dst, names = sys.argv[1], sys.argv[2], sys.argv[3].split(",")
+xml = open(src, encoding="utf-8").read()
+out = xml
+for n in filter(None, names):
+    out = re.sub(r'[ \t]*<MediaCodec\b[^>]*\bname="%s"[^>]*?(?:/>|>.*?</MediaCodec>)[ \t]*\n?' % re.escape(n),
+                 "", out, flags=re.S)
+if out == xml:
+    sys.exit(1)
+open(dst, "w", encoding="utf-8").write(out)
+PY
+    then
+      chmod 644 "$ov/$f"; echo "$f" >> "$mark"; echo "codec list $f: hid ${list//,/ }"
+    fi
+  done
+  rm -rf "$tmp"
 }
 if [ -w "$PROP" ]; then
   setprop persist.waydroid.udev true        # controllers and remotes reach Android as input devices

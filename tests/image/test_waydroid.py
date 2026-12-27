@@ -818,3 +818,48 @@ def test_slim_conf_never_lists_play_store_or_services():
     conf = (FILES / "usr/share/faction/waydroid/slim.conf").read_text()
     pkgs = [l.split()[1] for l in conf.splitlines() if l.strip() and not l.startswith("#")]
     assert pkgs and not {"com.android.vending", "com.google.android.gms", "com.google.android.gsf"} & set(pkgs)
+
+
+_CODECS = """<MediaCodecs>
+    <Decoders>
+        <MediaCodec name="c2.ffmpeg.av1.decoder"   type="video/av01">
+            <Limit name="size" min="2x2" max="2048x2048" />
+        </MediaCodec>
+        <MediaCodec name="c2.ffmpeg.h264.decoder"   type="video/avc">
+            <Limit name="size" min="2x2" max="4096x4096" />
+        </MediaCodec>
+        <MediaCodec name="c2.ffmpeg.vp9.decoder" type="video/x-vnd.on2.vp9" />
+    </Decoders>
+</MediaCodecs>
+"""
+
+
+def test_gpu_rule_hides_codecs_through_the_vendor_overlay_and_undoes_it(tmp_path):
+    import xml.dom.minidom
+    lib, drm, src = tmp_path / "lib", tmp_path / "drm", tmp_path / "src"
+    (lib / "images").mkdir(parents=True)
+    (lib / "images/vendor.img").write_text("img")
+    src.mkdir()
+    (src / "media_codecs_ffmpeg_c2.xml").write_text(_CODECS)
+    (drm / "renderD128/device").mkdir(parents=True)
+    (drm / "renderD128/device/vendor").write_text("0x8086\n")
+    (drm / "renderD128/device/device").write_text("0x162b\n")
+    rules = tmp_path / "gpu-props.conf"
+    rules.write_text("tv 8086:16* a.b=1 faction.hide_codecs=c2.ffmpeg.av1.decoder,c2.ffmpeg.vp9.decoder\n")
+    env, calls = _setup_env(tmp_path, lib)
+    bindir = Path(env["PATH"].split(":")[0])
+    # debugfs -R "dump /etc/<f> <dest>" <img>: hand out the fixture, if there is one
+    (bindir / "debugfs").write_text(f'#!/bin/bash\nset -- $2\nf=${{2#/etc/}}; [ -f "{src}/$f" ] && cp "{src}/$f" "$3"; exit 0\n')
+    (bindir / "debugfs").chmod(0o755)
+    env.update(FACTION_DRM_SYSFS=str(drm), FACTION_GPU_PROPS=str(rules))
+    assert subprocess.run(["bash", str(SETUP), "tv"], env=env).returncode == 0
+    out = lib / "overlay/vendor/etc/media_codecs_ffmpeg_c2.xml"
+    text = out.read_text()
+    assert "h264" in text and "av1" not in text and "vp9" not in text
+    xml.dom.minidom.parseString(text)                                   # still valid XML
+    assert not (lib / "overlay/vendor/etc/media_codecs_google_c2_video.xml").exists()   # not in image
+    prop = (lib / "waydroid_base.prop").read_text()
+    assert "a.b=1" in prop and "hide_codecs" not in prop                # not a prop
+    rules.write_text("tv 8086:16* a.b=1\n")                             # rule dropped: overlay goes
+    assert subprocess.run(["bash", str(SETUP)], env=env).returncode == 0
+    assert not out.exists()
