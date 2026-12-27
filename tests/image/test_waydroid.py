@@ -413,6 +413,21 @@ def test_android_apps_launch_opens_the_app_full_screen(tmp_path):
     assert subprocess.run([str(ANDROID_APPS), "bogus"], env=env, capture_output=True).returncode == 2
 
 
+def test_android_apps_launch_asks_again_when_the_app_did_not_come_to_front(tmp_path):
+    env, calls = _fake_waydroid(tmp_path)
+    lib = tmp_path / "lib"
+    (lib / "faction-android-top").write_text("org.lineageos.tv.launcher\n")    # still on Android's home
+    env["FACTION_ANDROID_LAUNCH_CHECK_S"] = "0.3"
+    r = subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0
+    assert calls.read_text().count("launchApp com.cbs.ott") == 2 and "asking again" in r.stderr
+    # In front: asked once
+    calls.write_text("")
+    (lib / "faction-android-top").write_text("com.cbs.ott\n")
+    subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env, check=True)
+    assert calls.read_text().count("launchApp com.cbs.ott") == 1
+
+
 def test_android_apps_refresh_redraws_like_waydroid_show_full_ui(tmp_path):
     env, calls = _fake_waydroid(tmp_path)
     (tmp_path / "wd/tools/interfaces/IStatusBarService.py").write_text(
