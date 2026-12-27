@@ -255,3 +255,22 @@ def test_watcher_reports_and_installs(iface, monkeypatch):
     monkeypatch.setattr(core, "idle_blocker", lambda: "")
     monkeypatch.setattr(core, "apply_pending", lambda detach=False: "started")
     assert asyncio.run(iface._try_pending()) is True
+
+
+def test_user_bus_runs_busctl_as_the_user_on_their_socket(monkeypatch):
+    # busctl --machine=user@.host fails from a root system service ("Transport endpoint is not
+    # connected"): every look said "Faction isn't answering" and updates waited for a restart.
+    import pwd
+    seen = {}
+    monkeypatch.setattr(pwd, "getpwnam", lambda u: types.SimpleNamespace(pw_uid=1000, pw_gid=1000))
+    monkeypatch.setattr(core.os if hasattr(core, "os") else __import__("os"), "getuid", lambda: 0)
+
+    def run(cmd, **kw):
+        seen.update(cmd=cmd, env=kw.get("env"))
+        return _proc(0, "b true\n")
+    monkeypatch.setattr(core.subprocess, "run", run)
+    assert core._user_bus("p1", "call", "org.faction.Shell", "/org/faction/Shell",
+                          "org.faction.Shell", "CanReload").stdout == "b true\n"
+    assert seen["cmd"][:4] == ["setpriv", "--reuid=1000", "--regid=1000", "--init-groups"]
+    assert seen["cmd"][4:6] == ["busctl", "--user"] and not any("--machine" in a for a in seen["cmd"])
+    assert seen["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"

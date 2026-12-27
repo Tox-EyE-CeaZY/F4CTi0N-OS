@@ -408,9 +408,30 @@ def tv_shell_user() -> str | None:
     return next((u for u in users if u != "faction-greeter"), users[0] if users else None)
 
 
+def user_bus(user: str, args: list[str], timeout: int = 15) -> subprocess.CompletedProcess:
+    """busctl on the TV user's session bus. Not busctl's machine option for user@.host: from here
+    (a root system service) that fails with "Failed to start transient service unit ... Transport
+    endpoint is not connected", so every update looked busy and only installed at a restart.
+    Run busctl as the user, on their bus socket."""
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        return subprocess.CompletedProcess([], 1, "", f"no user {user}")
+    rt = f"/run/user/{pw.pw_uid}"
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "XDG_RUNTIME_DIR": rt,
+           "DBUS_SESSION_BUS_ADDRESS": f"unix:path={rt}/bus"}
+    cmd = ["busctl", "--user", *args]
+    if os.getuid() != pw.pw_uid:
+        cmd = ["setpriv", f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--init-groups", *cmd]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
 def shell_call(user: str, method: str) -> str | None:
-    r = run(["busctl", f"--machine={user}@.host", "--user", "--json=short", "call",
-             "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell", method], timeout=15)
+    r = user_bus(user, ["--json=short", "call",
+                        "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell", method])
     if r.returncode:
         return None
     try:
@@ -421,16 +442,15 @@ def shell_call(user: str, method: str) -> str | None:
 
 def media_playing(user: str) -> bool:
     """Any MPRIS player of the user reporting Playing (music in the background, PiP, a cast)."""
-    r = run(["busctl", f"--machine={user}@.host", "--user", "--json=short", "list"], timeout=10)
+    r = user_bus(user, ["--json=short", "list"], timeout=10)
     try:
         names = [n["name"] for n in json.loads(r.stdout or "[]")]
     except (ValueError, KeyError, TypeError):
         return True              # can't tell: treat as busy
     for n in names:
         if n.startswith("org.mpris.MediaPlayer2."):
-            s = run(["busctl", f"--machine={user}@.host", "--user", "get-property", n,
-                     "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"],
-                    timeout=5)
+            s = user_bus(user, ["get-property", n, "/org/mpris/MediaPlayer2",
+                                "org.mpris.MediaPlayer2.Player", "PlaybackStatus"], timeout=5)
             if '"Playing"' in s.stdout:
                 return True
     return False
@@ -509,9 +529,8 @@ def flatpak_busy() -> bool:
 
 def notify(user: str | None, title: str, body: str) -> None:
     if user and user != "faction-greeter":
-        run(["busctl", f"--machine={user}@.host", "--user", "call", "org.faction.Shell",
-             "/org/faction/Shell", "org.faction.Shell", "Notify", "sss", title, body, "update"],
-            timeout=10)
+        user_bus(user, ["call", "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell",
+                        "Notify", "sss", title, body, "update"], timeout=10)
 
 
 # ---------------------------------------------------------------- apply / confirm / revert
