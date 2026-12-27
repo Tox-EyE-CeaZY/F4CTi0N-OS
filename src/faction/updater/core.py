@@ -158,7 +158,26 @@ def shell_user() -> str | None:
 
 
 def _user_bus(user: str, *args: str, timeout: int = 15):
-    return _run(["busctl", f"--machine={user}@.host", "--user", *args], timeout=timeout)
+    """busctl on the TV user's session bus. Not busctl's machine option for user@.host: from here
+    (a root system service) that fails with "Failed to start transient service unit ... Transport
+    endpoint is not connected", so every update looked busy and only installed at a restart.
+    Run busctl as the user, on their bus socket."""
+    import os
+    import pwd
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        return subprocess.CompletedProcess([], 1, "", f"no user {user}")
+    rt = f"/run/user/{pw.pw_uid}"
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "XDG_RUNTIME_DIR": rt,
+           "DBUS_SESSION_BUS_ADDRESS": f"unix:path={rt}/bus"}
+    cmd = ["busctl", "--user", *args]
+    if os.getuid() != pw.pw_uid:
+        cmd = ["setpriv", f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--init-groups", *cmd]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
 
 
 def app_locked() -> bool:
@@ -280,9 +299,9 @@ def update_os() -> int:
         from faction.session.accounts import active_tv_user
         user = active_tv_user()
         if user:
-            _run(["busctl", f"--machine={user}@.host", "--user", "call", "org.faction.Shell",
-                  "/org/faction/Shell", "org.faction.Shell", "Notify", "sss", "Update ready",
-                  "Restart to finish installing the update.", "update"], timeout=10)
+            _user_bus(user, "call", "org.faction.Shell", "/org/faction/Shell", "org.faction.Shell",
+                      "Notify", "sss", "Update ready", "Restart to finish installing the update.",
+                      "update", timeout=10)
     return 0
 
 

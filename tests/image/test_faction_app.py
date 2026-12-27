@@ -410,3 +410,21 @@ def test_waiting_update_applies_even_when_newest_needs_os(fa, built, monkeypatch
     monkeypatch.setattr(fa, "flatpak_busy", lambda: False)
     monkeypatch.setattr(fa, "switch_to", lambda seq, why: True)
     assert fa.check("now") == {"result": "applied", "seq": m["seq"]}
+
+
+def test_user_bus_avoids_machine_option(fa, monkeypatch):
+    # From a root service busctl --machine=user@.host fails, so updates always looked busy.
+    import pwd
+    import types
+    seen = {}
+    monkeypatch.setattr(pwd, "getpwnam", lambda u: types.SimpleNamespace(pw_uid=1000, pw_gid=1000))
+    monkeypatch.setattr(fa.os, "getuid", lambda: 0)
+
+    def run(cmd, **kw):
+        seen.update(cmd=cmd, env=kw.get("env"))
+        return subprocess.CompletedProcess(cmd, 0, '{"type":"b","data":[true]}', "")
+    monkeypatch.setattr(fa.subprocess, "run", run)
+    assert fa.shell_call("p1", "CanReload") == "[true]"
+    assert seen["cmd"][:5] == ["setpriv", "--reuid=1000", "--regid=1000", "--init-groups", "busctl"]
+    assert not any("--machine" in a for a in seen["cmd"])
+    assert seen["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"
