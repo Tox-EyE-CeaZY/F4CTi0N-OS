@@ -48,7 +48,7 @@ opened this way goes straight back to Faction; the Android Apps tile keeps Andro
     waydroid-setup) once the app itself has been on screen, and the app leaves open apps.
   - Android's home screen never flashes by on the way in. Android already open: Faction's Opening
     screen stays up while Android, still behind Faction, switches to the app, and its window comes
-    forward once the app is in front (`faction-android-top`), at most 8 s later. Android not running:
+    forward once the app is in front (`faction-android-top`), at most 12 s later. Android not running:
     `waydroid-launch` keeps the window hidden through the boot the same way
     (`FACTION_ANDROID_HIDE_BOOT=0` shows the boot instead).
   - `android.apps_own = false` in the profile's settings goes back to the old behavior.

@@ -3469,7 +3469,7 @@ class Shell(QObject):
         argv = [WAYDROID_LAUNCH, "app", "open", pkg, entry] if entry else [WAYDROID_LAUNCH, "app", "launch", pkg]
         self._launch_builtin("waydroid", {"name": name}, [argv])
 
-    ANDROID_SHOW_MAX_S = 8.0        # show Android's window by then even if the app never came up
+    ANDROID_SHOW_MAX_S = 12.0       # show it by then anyway (MacBook: the app came up ~7 s after the press)
     ANDROID_SHOW_POLL_MS = 150
     ANDROID_SHOW_SETTLE_MS = 250    # the app reports resumed a moment before its first frame
 
