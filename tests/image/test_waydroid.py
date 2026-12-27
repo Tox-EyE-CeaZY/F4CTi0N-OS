@@ -406,8 +406,10 @@ def test_android_apps_launch_opens_the_app_full_screen(tmp_path):
     env, calls = _fake_waydroid(tmp_path)
     assert subprocess.run([str(ANDROID_APPS), "launch", "com.cbs.ott"], env=env).returncode == 0
     log = calls.read_text().splitlines()[1:]
-    assert log == ["setprop waydroid.active_apps com.cbs.ott", "launchApp com.cbs.ott",
-                   "settings 2 policy_control immersive.status=*"]
+    # Full-UI mode stays: a package in waydroid.active_apps blacked out the one cage window.
+    assert log == ["setprop waydroid.active_apps Waydroid", "settings 2 policy_control null*",
+                   "launchApp com.cbs.ott"]
+    assert not any("com.cbs.ott" in l for l in log if l.startswith("setprop"))
     assert subprocess.run([str(ANDROID_APPS), "bogus"], env=env, capture_output=True).returncode == 2
 
 
@@ -419,7 +421,9 @@ def test_android_apps_refresh_redraws_like_waydroid_show_full_ui(tmp_path):
         + "def get_service(args):\n    return _Bar()\n")
     r = subprocess.run([str(ANDROID_APPS), "refresh"], env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert calls.read_text().splitlines() == ["expand", "collapse"]
+    # Also puts back full-UI mode, so an Android left in per-app window mode (black) recovers
+    assert [l for l in calls.read_text().splitlines() if not l.startswith("binder")] == [
+        "setprop waydroid.active_apps Waydroid", "settings 2 policy_control null*", "expand", "collapse"]
 
 
 def test_shipped_gpu_props_give_broadwell_the_intel_gralloc_only(tmp_path):
@@ -734,3 +738,15 @@ def test_one_app_shows_androids_window_at_once_by_default(tmp_path):
     assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
     lines = (tmp_path / "state/faction/waydroid.log").read_text()
     assert lines.index("tagged cage window") < lines.index("android booted")
+
+
+def test_android_recs_control_requests_are_narrow(tmp_path):
+    from importlib.machinery import SourceFileLoader
+    import types
+    loader = SourceFileLoader("android_recs_helper", str(FILES / "usr/libexec/faction/android-recs"))
+    m = types.ModuleType(loader.name)
+    loader.exec_module(m)
+    assert m.control("home")[-1] == "android.intent.category.HOME"
+    assert m.control("stop:com.cbs.ott") == ["am", "force-stop", "com.cbs.ott"]
+    for bad in ("stop:android", "stop:com.android.systemui", "stop:x; reboot", "stop:", "stop:com..x", "reboot"):
+        assert m.control(bad) is None, bad

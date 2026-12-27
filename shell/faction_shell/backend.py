@@ -30,6 +30,10 @@ def _run(argv: list[str]) -> bool:
     return bool(_start(argv))
 
 
+# Tile opened while Android runs: its window is shown this long after the app is asked for.
+ANDROID_SHOW_AFTER_MS = 1500
+
+
 def _start(argv: list[str]) -> int:
     """Start detached; returns the pid (0 = not started)."""
     exe = shutil.which(argv[0])
@@ -2788,6 +2792,8 @@ class Shell(QObject):
         self._preload_timer.timeout.connect(self._preload)
         self._android_direct = False    # Android was opened from an app's own tile (launchAndroid)
         self._android_app = ""          # ... and which app (package)
+        self._android_opened: list[str] = []   # apps opened from their tiles in this Android, newest first
+        self._android_home_used = False        # Android itself (Android Apps tile) was opened too
         self._launch_icon = ""
         self._android_setup = None      # QProcess while faction-waydroid.service starts (first: ~1 GB)
         self._pads = None
@@ -3382,7 +3388,10 @@ class Shell(QObject):
         if cmds and self._opening(f"builtin:{bid}", name):
             return
         if bid == "waydroid":
+            if not self.providers.tracked("builtin:waydroid"):
+                self._android_opened = []
             self._android_direct = False    # Android's own home screen: Home goes there first
+            self._android_home_used = True
             if not self._android_ready(item, cmds):
                 return
         self._launch_builtin(bid, item, cmds)
@@ -3404,11 +3413,17 @@ class Shell(QObject):
         was_open = self.providers.tracked(key)
         if self._opening(key, name):
             return
+        if not was_open:                  # a fresh Android: nothing else is open in it
+            self._android_opened, self._android_home_used = [], False
         self._android_direct, self._android_app = True, pkg
+        self._android_opened = [pkg] + [p for p in self._android_opened if p != pkg]
         if was_open:
-            # Window first, so Android is awake (unfrozen) when the app is asked for.
+            # Android is woken (unfrozen) and switched to the app first; its window comes forward a
+            # moment later, so whatever was on Android's screen before (its home) never flashes up.
             log.info("android tile %s: Android is open, switching it to the app", pkg)
-            self._via_gamescope(key, name, [WAYDROID_LAUNCH])
+            self._thaw_android()
+            self.launching.emit(name)
+            QTimer.singleShot(ANDROID_SHOW_AFTER_MS, lambda: self._via_gamescope(key, name, [WAYDROID_LAUNCH]))
             # Output into the Android log, next to the launcher's, for captures.
             logf = str(_XDG_STATE / "faction" / "waydroid.log")
             if entry:    # one Watch Next / app-row entry (android-recs)
@@ -3421,6 +3436,16 @@ class Shell(QObject):
         log.info("android tile %s: starting Android with it", pkg)
         argv = [WAYDROID_LAUNCH, "app", "open", pkg, entry] if entry else [WAYDROID_LAUNCH, "app", "launch", pkg]
         self._launch_builtin("waydroid", {"name": name}, [argv])
+
+    def _thaw_android(self):
+        """Unfreeze Android (frozen behind Faction) without bringing its window forward."""
+        def work():
+            try:
+                from faction.games import ingame
+                ingame.session().thaw_android()
+            except Exception:   # noqa: BLE001 - not under gamescope / no session: nothing frozen
+                log.debug("android thaw skipped", exc_info=True)
+        self.providers.run(work, lambda _r: None)
 
     def _launch_builtin(self, bid, item, cmds):
         name = item.get("name", bid)
@@ -3768,6 +3793,31 @@ class Shell(QObject):
                 "icon": icon if icon and not file_icon else ("gamepad" if e.get("kind", "game") == "game" else "apps"),
                 "color": (app or {}).get("color") or mock.color_for(title)}
 
+    def _android_recents(self, e) -> list[dict]:
+        """Android is one window, but each app opened from its own tile is its own entry in open
+        apps, and Android itself (its home screen) is another; the one on screen comes first."""
+        front = bool(e.get("front"))
+        apps = {a.get("id"): a for a in self.apps._apps}
+        items = []
+        for pkg in self._android_opened:
+            app = apps.get(ANDROID_TILE + pkg)
+            if not app:
+                continue
+            icon = app.get("icon") or ""
+            file_icon = icon.startswith(("/", "file://"))
+            items.append({"id": ANDROID_TILE + pkg, "title": app.get("name") or pkg, "kind": "app",
+                          "front": front and self._android_direct and pkg == self._android_app,
+                          "preview": "", "image": app.get("banner") or (icon if file_icon else ""),
+                          "icon": "android" if file_icon or not icon else icon,
+                          "color": app.get("color") or mock.color_for(pkg)})
+        if self._android_home_used or not items:
+            android = next((a for a in self.apps._apps if (a.get("action") or {}).get("id") == "waydroid"), {})
+            items.append({"id": "builtin:waydroid", "title": android.get("name") or "Android Apps", "kind": "app",
+                          "front": front and not (self._android_direct and items), "preview": e.get("preview") or "",
+                          "image": "", "icon": "android", "color": android.get("color") or "#1f2a24"})
+        items.sort(key=lambda r: not r["front"])
+        return items
+
     @Slot()
     def openRecents(self):
         """Bring the shell forward (apps keep running), then show what's open."""
@@ -3776,7 +3826,12 @@ class Shell(QObject):
         self.appOverlayDismiss.emit()           # close menus over the app without resuming it
 
         def got(items):
-            self._recents = [self._recent_item(e) for e in items]
+            out = []
+            for e in items:
+                out += self._android_recents(e) if e.get("id") == "builtin:waydroid" else [self._recent_item(e)]
+            if not any(e.get("id") == "builtin:waydroid" for e in items):
+                self._android_opened, self._android_home_used = [], False   # Android is closed
+            self._recents = out
             self.recentsChanged.emit()
             self.recentsRequested.emit()
         self.providers.focus_shell(lambda _r: self.providers.running_apps(got))
@@ -3787,6 +3842,14 @@ class Shell(QObject):
 
     @Slot(str)
     def switchToApp(self, app_id):
+        if app_id.startswith(ANDROID_TILE):      # one app inside the Android window
+            self.launchAndroid(app_id[len(ANDROID_TILE):])
+            return
+        if app_id == "builtin:waydroid" and self._android_direct:
+            # Android itself, while one of its apps is in front: show its home screen
+            self._android_direct = False
+            _start([ANDROID_RECS_TOOL, "home"])
+
         def done(ok):
             if not ok:
                 self.toast.emit("Already closed", "That app isn't open any more", "info")
@@ -3795,6 +3858,22 @@ class Shell(QObject):
 
     @Slot(str)
     def quitApp(self, app_id):
+        if app_id.startswith(ANDROID_TILE) or app_id == "builtin:waydroid":
+            pkg = app_id[len(ANDROID_TILE):] if app_id.startswith(ANDROID_TILE) else ""
+            if pkg:
+                self._android_opened = [p for p in self._android_opened if p != pkg]
+            else:
+                self._android_home_used = False
+            self._drop_recent(app_id)
+            if self._android_opened or self._android_home_used:
+                # Others are still open in Android: close only this one, Android keeps running
+                if pkg:
+                    _start([ANDROID_RECS_TOOL, "stop", pkg])
+                    if pkg == self._android_app:
+                        self._android_direct = False
+                return
+            app_id = "builtin:waydroid"           # the last one: close Android
+            self._android_direct = False
         self._drop_recent(app_id)
         self._launches._started.pop(app_id, None)
         self.providers.quit_app(app_id)

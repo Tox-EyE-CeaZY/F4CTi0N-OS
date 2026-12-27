@@ -1550,11 +1550,20 @@ def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
 
 def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, monkeypatch):
     sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    import faction_shell.backend as be
+    thawed, timers = [], []
+    monkeypatch.setattr(sh, "_thaw_android", lambda: thawed.append(1))
+    monkeypatch.setattr(be.QTimer, "singleShot", lambda ms, fn: timers.append((ms, fn)))
     sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
-    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window back first
+    # Android is woken and switched to the app first; the window comes forward after, so
+    # Android's old screen (its home) never flashes up.
+    assert thawed and shown == []
     assert len(started) == 1 and started[0][0] == "sh"
     assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
     assert sh._android_direct
+    assert [ms for ms, _ in timers] == [be.ANDROID_SHOW_AFTER_MS]
+    timers[0][1]()
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]
 
 
 def test_home_from_an_android_tile_app_goes_straight_to_faction(qapp, tmp_path, monkeypatch):
@@ -1634,3 +1643,41 @@ def test_android_entry_from_home_opens_that_entry(qapp, tmp_path, monkeypatch):
     sh, started, shown = _android_shell(tmp_path / "c", monkeypatch, tracked=False)
     sh.launch(dict(item, action=dict(item["action"], openable=False)))     # no link: just the app
     assert shown[0][1][-2:] == ["launch", "tv.twitch.android.app"]
+
+
+def test_android_apps_are_their_own_entries_in_open_apps(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    for pkg, name in (("com.cbs.ott", "Paramount+"), ("com.google.android.youtube.tv", "YouTube")):
+        sh.apps._apps.append({"id": "android:" + pkg, "name": name, "icon": f"/i/{pkg}.png", "banner": f"/b/{pkg}.png",
+                              "color": "#123456", "action": {"type": "android", "package": pkg}})
+    monkeypatch.setattr(sh.providers, "focus_shell", lambda cb: cb(True))
+    monkeypatch.setattr(sh.providers, "running_apps",
+                        lambda cb: cb([{"id": "builtin:waydroid", "title": "Android Apps", "kind": "app", "front": True}]))
+    sh._builtin("waydroid", {"name": "Android Apps"})          # Android itself first
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh.launchAndroid("com.google.android.youtube.tv", "YouTube")
+    sh.openRecents()
+    ids = [r["id"] for r in sh.recents]
+    assert ids[0] == "android:com.google.android.youtube.tv" and sh.recents[0]["front"]   # on screen now
+    assert set(ids) == {"android:com.google.android.youtube.tv", "android:com.cbs.ott", "builtin:waydroid"}
+    assert next(r for r in sh.recents if r["id"] == "android:com.cbs.ott")["image"] == "/b/com.cbs.ott.png"
+    # Picking Paramount+ switches Android to it
+    started.clear()
+    sh.switchToApp("android:com.cbs.ott")
+    assert started[-1][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
+    # Closing YouTube closes only that app; Android keeps running
+    quit_calls = []
+    monkeypatch.setattr(sh.providers, "quit_app", lambda aid, cb=None: quit_calls.append(aid))
+    started.clear()
+    sh.quitApp("android:com.google.android.youtube.tv")
+    assert started == [["/usr/libexec/faction/android-recs", "stop", "com.google.android.youtube.tv"]]
+    assert quit_calls == []
+    # Android itself, picked while an app is in front: its home screen
+    started.clear()
+    sh.switchToApp("builtin:waydroid")
+    assert ["/usr/libexec/faction/android-recs", "home"] in started and not sh._android_direct
+    # Closing the last entries closes Android
+    sh.quitApp("builtin:waydroid")
+    assert quit_calls == []
+    sh.quitApp("android:com.cbs.ott")
+    assert quit_calls == ["builtin:waydroid"]
