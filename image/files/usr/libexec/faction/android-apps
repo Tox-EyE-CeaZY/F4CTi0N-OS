@@ -337,6 +337,24 @@ def glob_escape(s: str) -> str:
     return s.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
 
 
+TOP = Path(os.environ.get("FACTION_WAYDROID_LIB") or "/var/lib/waydroid") / "faction-android-top"
+LAUNCH_CHECK_S = float(os.environ.get("FACTION_ANDROID_LAUNCH_CHECK_S") or 4)
+
+
+def _came_to_front(pkg: str) -> bool:
+    """True once the app is Android's top app, or when that can't be told (no top file)."""
+    end = time.monotonic() + LAUNCH_CHECK_S
+    while True:
+        try:
+            if TOP.read_text().strip() == pkg:
+                return True
+        except OSError:
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.2)
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["list"]:
         apps = pick(_service().getAppsInfo(), _home())
@@ -359,6 +377,14 @@ def main(argv: list[str]) -> int:
         svc = _service()
         full_ui(svc)
         svc.launchApp(argv[1])
+        # A launch into a just-woken Android can be dropped (it stays on its home screen): check
+        # which app is in front (waydroid-setup's faction-android-top) and ask once more if needed.
+        if not _came_to_front(argv[1]):
+            print(f"launch: {argv[1]} not in front after {LAUNCH_CHECK_S:g} s, asking again", file=sys.stderr)
+            full_ui(svc)
+            svc.launchApp(argv[1])
+            if not _came_to_front(argv[1]):
+                print(f"launch: {argv[1]} still not in front", file=sys.stderr)
         _refresh_display()
         return 0
     if argv[:1] == ["refresh"]:
