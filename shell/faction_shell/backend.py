@@ -1704,6 +1704,37 @@ class Remote(QObject):
             self.bus.call_json("Remote", "Clients", cb=self._got_clients, default=[])
 
 
+def _join_names(names: list[str]) -> str:
+    names = [n for n in names if n]
+    if len(names) <= 1:
+        return names[0] if names else "what's open"
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _pause_all_media() -> None:
+    """Pause every MPRIS player on the session bus (Install now: the updater won't restart Faction
+    while something plays). In a thread: busctl can take a moment per player."""
+    import subprocess
+    import threading
+
+    def work():
+        try:
+            r = subprocess.run(["busctl", "--user", "--json=short", "list"], capture_output=True,
+                               text=True, timeout=10)
+            names = [n["name"] for n in json.loads(r.stdout or "[]")]
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return
+        for n in names:
+            if n.startswith("org.mpris.MediaPlayer2."):
+                try:
+                    subprocess.run(["busctl", "--user", "call", n, "/org/mpris/MediaPlayer2",
+                                    "org.mpris.MediaPlayer2.Player", "Pause"],
+                                   capture_output=True, timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+    threading.Thread(target=work, daemon=True).start()
+
+
 # --------------------------------------------------------------------------- Updates
 class Updates(QObject):
     statusChanged = Signal()
@@ -1779,6 +1810,14 @@ class Updates(QObject):
                                     "or once the screen turns off", "download")
             else:
                 self.toast.emit("Update ready", f"{args[0].upper()} {args[1]} — applies on restart", "download")
+            self.refresh()
+        elif comp == "Updater" and member == "InstallFinished":
+            ok, message = (list(args) + [False, ""])[:2]
+            sh = self.parent()
+            if not ok:
+                if hasattr(sh, "_install_forced_until"):
+                    sh._install_forced_until = 0.0
+                self.toast.emit("Faction update didn't install", _short(message), "warning")
             self.refresh()
         elif comp == "Updater" and member == "CheckFinished":
             ok, message = (list(args) + [False, ""])[:2]
@@ -2760,6 +2799,7 @@ class Shell(QObject):
     quitRequested = Signal()
     button = Signal(str, str)            # raw gamepad button (passkeys): a b x y lb rb up down left right guide...
     remoteAction = Signal(str, str)      # org.faction.Input.Action passthrough (swipe:*, etc.)
+    installPrompt = Signal(str, bool)   # Install now: what it closes (text), whether a game is among them
     desktopPicker = Signal("QVariantList", bool)   # desktop environments to choose from (first Switch to Desktop, or Settings)
     toastOverApp = Signal(str, str, str)  # a notification while an app is in front: drawn in the overlay window
     volumeHud = Signal(bool)             # show the volume HUD; True = over a running app (overlay window)
@@ -4028,6 +4068,8 @@ class Shell(QObject):
         the TV is resting (screen off after the idle timeout, which never happens during a game or
         playback); the open apps are then closed first, like a console updating in rest mode.
         Games are never closed: with a game open (even frozen behind Home) the update waits."""
+        if self.install_forced():
+            return ""                   # the user pressed Install now and agreed to close things
         if self.pip.active:
             return "Picture-in-picture is on"
         open_ = self._open_apps()
@@ -4048,6 +4090,54 @@ class Shell(QObject):
     RELOAD_ASLEEP = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "faction" / "reload-asleep"
     RELOAD_CLOSE_S = 4000           # ms for open apps to close before the shell restarts
 
+    # --- Install now (Settings > Updates): the press is the user's go-ahead, no waiting for idle ---
+    INSTALL_FORCE_S = 600
+    _install_forced_until = 0.0
+
+    def install_forced(self) -> bool:
+        return time.monotonic() < self._install_forced_until
+
+    @Slot(bool)
+    def installUpdateNow(self, confirmed=False):
+        """Install the downloaded Faction update now. Says first what it closes (and asks before
+        closing a game); then closes it, pauses whatever plays and asks the updater to install."""
+        open_ = self._open_apps()
+        games = [e.get("title") or "a game" for e in open_ if e.get("kind", "game") != "app"]
+        if not confirmed and (open_ or self.pip.active):
+            names = [e.get("title") or "an app" for e in open_]
+            if self.pip.active:
+                names.append("picture-in-picture")
+            text = f"Installing now closes {_join_names(names)}, then Faction restarts."
+            if games:
+                text += (f" {_join_names(games)} {'is a game' if len(games) == 1 else 'are games'}:"
+                         " anything not saved is lost.")
+            self.installPrompt.emit(text, bool(games))
+            return
+        self._install_forced_until = time.monotonic() + self.INSTALL_FORCE_S
+        for e in open_:
+            if e.get("id"):
+                self.quitApp(e["id"])
+        if self.pip.active:
+            self.pip.close()
+        _pause_all_media()
+        self.toast.emit("Installing Faction update…", "Faction restarts in a moment", "download")
+        log.info("Install now: closing %d app(s), then installing", len(open_))
+        QTimer.singleShot(self.RELOAD_CLOSE_S if open_ else 500, self._install_now_call)
+
+    def _install_now_call(self):
+        def done(res, err):
+            res = res if isinstance(res, dict) else {}
+            if err or res.get("result") != "started":
+                self._install_forced_until = 0.0
+                if res.get("result") == "none":
+                    self.toast.emit("Faction is up to date", "There's no downloaded update to install", "check")
+                else:
+                    self.toast.emit("Faction update didn't install",
+                                    _short(err) if err else (res.get("message") or "The updater didn't answer"),
+                                    "warning")
+                self.updates.refresh()
+        self.bus.call_json("Updater", "InstallNow", cb=done, default=None)
+
     def reload(self):
         if self._mock:
             return
@@ -4059,7 +4149,10 @@ class Shell(QObject):
             except OSError:
                 pass
         # reload_blocker() said yes: no games are open, only apps, closed while the TV rests.
-        open_ = [e for e in self._open_apps() if e.get("kind") == "app"] if resting else []
+        if self.install_forced():
+            open_ = self._open_apps()   # Install now: the user agreed to close them, games too
+        else:
+            open_ = [e for e in self._open_apps() if e.get("kind") == "app"] if resting else []
         for e in open_:
             if e.get("id"):
                 self.quitApp(e["id"])

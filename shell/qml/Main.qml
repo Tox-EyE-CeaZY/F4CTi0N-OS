@@ -75,6 +75,7 @@ Window {
                     if (id === "desktop") Shell.requestDesktop(false)
                     else if (id.indexOf("de:") === 0) Shell.chooseDesktop(id.substring(3), t && t.thenSwitch)
                     else if (id === "rollback") Updates.rollback()
+                    else if (id === "installNow") Shell.installUpdateNow(true)
                     else if (id === "forget") Devices.forget(t.id)
                     else if (id === "reset") Devices.resetDevice(t.id)
                     else if (id === "remap") remap.start(t.id)
@@ -245,6 +246,10 @@ Window {
     // picking a song opens the player (music plays in Faction, not in a separate window)
     Connections {
         target: Shell
+        function onInstallPrompt(text, game) {
+            confirm.popup(null, [{id: "installNow", label: game ? "Close the game and install" : "Close and install",
+                                  icon: "download", danger: game}, {id: "cancel", label: "Cancel"}], text)
+        }
         function onDesktopPicker(opts, thenSwitch) {
             var acts = opts.map(o => ({id: "de:" + o.id, icon: "desktop",
                 label: o.name + (o.recommended ? " (recommended)" : "") + (o.current ? " \u2713" : "") + (o.method === "layer" ? " \u2022 advanced" : "")}))

@@ -409,6 +409,9 @@ class Updater(MockService):
         self.later(2500, done)
         return True
 
+    def InstallNow(self):
+        return json.dumps({"result": "none"})
+
     def RebootToApply(self):
         return None
 

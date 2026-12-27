@@ -14,7 +14,8 @@ def _me(front=None, pip=False, off=False, apps=(), hidden=()):
                          providers=SimpleNamespace(hidden_apps=lambda: list(hidden),
                                                    quit_app=lambda i: quit_.append(("hidden", i))),
                          _open_apps=lambda: list(apps), quitApp=quit_.append,
-                         RELOAD_ASLEEP=None, RELOAD_CLOSE_S=Shell.RELOAD_CLOSE_S)
+                         RELOAD_ASLEEP=None, RELOAD_CLOSE_S=Shell.RELOAD_CLOSE_S,
+                         install_forced=lambda: False)
     return Shell, me, quit_
 
 
@@ -72,3 +73,27 @@ def test_preloaded_android_never_blocks_but_is_closed_before_the_restart(monkeyp
     Shell.reload(me)
     assert quit_ == [("hidden", "builtin:waydroid")]
     assert not exits and timers[0][0] == Shell.RELOAD_CLOSE_S
+
+
+def test_install_now_closes_everything_after_asking(monkeypatch):
+    # Install now: the press (and the OK on the prompt for a game) is the go-ahead.
+    Shell, me, quit_ = _me(apps=[{"id": "steam:1", "title": "Celeste", "kind": "game"},
+                                 {"id": "builtin:browser", "title": "Browser", "kind": "app"}])
+    asked = []
+    me.installPrompt = SimpleNamespace(emit=lambda t, g: asked.append((t, g)))
+    me._install_forced_until = 0.0
+    me.INSTALL_FORCE_S = Shell.INSTALL_FORCE_S
+    me.install_forced = lambda: Shell.install_forced(me)
+    Shell.installUpdateNow(me, False)
+    assert asked and asked[0][1] is True
+    assert "closes Celeste and Browser" in asked[0][0] and "Celeste is a game" in asked[0][0]
+    assert quit_ == [] and not me.install_forced()
+
+    from faction_shell import backend
+    monkeypatch.setattr(backend, "_pause_all_media", lambda: None)
+    monkeypatch.setattr(backend.QTimer, "singleShot", lambda ms, fn: None)
+    me.toast = SimpleNamespace(emit=lambda *a: None)
+    me._install_now_call = lambda: None
+    Shell.installUpdateNow(me, True)
+    assert quit_ == ["steam:1", "builtin:browser"]
+    assert me.install_forced() and Shell.reload_blocker(me) == ""

@@ -570,7 +570,7 @@ FocusScope {
             SettingRow { label: "Faction"; visible: !!Updates.status.app
                          value: (Updates.status.app && Updates.status.app.current) || "—"
                          detail: Updates.status.app && Updates.status.app.pending
-                                 ? "Update " + Updates.status.app.pending + " downloaded: installs when nothing is open or playing, or once the screen turns off (never closes a game)"
+                                 ? "Update " + Updates.status.app.pending + " downloaded: installs when nothing is open or playing, or once the screen turns off (never closes a game). Select Install now to install it right away"
                                    + (Updates.status.app.waiting_on ? " · waiting: " + Updates.status.app.waiting_on : "")
                                  : "Up to date"
                          activeFocusOnTab: true }
@@ -585,14 +585,23 @@ FocusScope {
                     TvButton {
                         id: checkNow
                         text: "Check now"; icon: "refresh"; focus: true
-                        KeyNavigation.right: restart.visible ? restart : null
+                        KeyNavigation.right: installNow.visible ? installNow : restart.visible ? restart : null
                         onClicked: Updates.checkNow()
+                    }
+                    TvButton {
+                        id: installNow
+                        visible: !!(Updates.status.app && Updates.status.app.pending)
+                        text: "Install now"; icon: "download"; primary: true
+                        KeyNavigation.left: checkNow
+                        KeyNavigation.right: restart.visible ? restart : null
+                        onVisibleChanged: if (!visible && focus) checkNow.focus = true
+                        onClicked: Shell.installUpdateNow(false)
                     }
                     TvButton {
                         id: restart
                         visible: Updates.ready
                         text: "Restart to update"; icon: "restart"; primary: true
-                        KeyNavigation.left: checkNow
+                        KeyNavigation.left: installNow.visible ? installNow : checkNow
                         onVisibleChanged: if (!visible && focus) checkNow.focus = true
                         onClicked: Updates.rebootToApply()
                     }
