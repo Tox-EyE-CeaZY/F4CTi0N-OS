@@ -24,9 +24,11 @@ ANDROID_APPS=${FACTION_ANDROID_APPS:-/usr/libexec/faction/android-apps}
 ANDROID_RECS=${FACTION_ANDROID_RECS_TOOL:-/usr/libexec/faction/android-recs}
 # Opening one app: keep Android's window hidden (untagged, so gamescope keeps showing Faction's
 # "Opening <app>..." screen) through Android's boot, and show it once the app is opened.
-# Off by default: on the MacBook (12-26) a tile launch ended on a black screen with it on.
+# The window comes forward once the app itself is in front (wait_top), so Android's home screen
+# never flashes by. FACTION_ANDROID_HIDE_BOOT=0 shows Android's boot instead. (A black screen seen
+# with this on, 12-26, was the composer switched to per-app windows, fixed in android-apps.)
 hide_boot=false
-[ -n "$launch_pkg" ] && [ "${FACTION_ANDROID_HIDE_BOOT:-0}" = 1 ] && hide_boot=true
+[ -n "$launch_pkg" ] && [ "${FACTION_ANDROID_HIDE_BOOT:-1}" = 1 ] && hide_boot=true
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/faction
 mkdir -p "$state"
@@ -140,6 +142,15 @@ apps_watch() {   # cage pid
   done
 }
 
+wait_top() {   # package
+  local top=${FACTION_WAYDROID_LIB:-/var/lib/waydroid}/faction-android-top i
+  for i in $(seq 1 $(( ${FACTION_ANDROID_SHOW_WAIT_S:-8} * 5 ))); do
+    [ "$(cat "$top" 2>/dev/null)" = "$1" ] && { sleep 0.25; echo "$1 on screen"; return 0; }
+    sleep 0.2
+  done
+  echo "$1 not seen on screen: showing Android anyway"
+}
+
 boot_watch() {   # cage pid, log line count at launch
   local limit=${FACTION_WAYDROID_BOOT_S:-300} step=${FACTION_WAYDROID_BOOT_STEP_S:-5} t=0 from=$2
   local wlog="$state/waydroid.log"
@@ -158,7 +169,12 @@ boot_watch() {   # cage pid, log line count at launch
       elif [ -n "$launch_pkg" ]; then
         timeout 30 "$ANDROID_APPS" launch "$launch_pkg" && echo "opened $launch_pkg" || echo "couldn't open $launch_pkg"
       fi
-      $hide_boot && mark_window "$1"     # now show it: the app is (about to be) in front
+      # Now show it, once the app itself is in front (waydroid-setup's top-app file), so Android's
+      # home screen never flashes by; at most FACTION_ANDROID_SHOW_WAIT_S.
+      if $hide_boot; then
+        wait_top "$launch_pkg"
+        mark_window "$1"
+      fi
       apps_watch "$1"
       return
     fi

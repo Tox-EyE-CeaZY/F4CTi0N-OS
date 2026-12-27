@@ -61,7 +61,12 @@ HOLD_LEARN_S = 0.8      # in learn mode, holding a button this long binds it as 
 HOLD_MS = 700           # the long-press time stored for such a binding
 # "android": like "gamepad" (pads go straight to Android), but the remote's Back is Android's own
 # Back key (KEY_BACK). KEY_ESC only falls back to Back where the app doesn't take Escape itself.
-PASSTHROUGH_MODES = ("gamepad", "android", "passthrough")
+# "android_app": the same, for an Android app opened from its own Faction tile. Home is Faction's
+# alone there: sent on, it took Android to its launcher behind Faction, so coming back to the app
+# showed Android's home screen first (and an app reopened that way restarted instead of resuming).
+PASSTHROUGH_MODES = ("gamepad", "android", "android_app", "passthrough")
+ANDROID_MODES = ("android", "android_app")
+ANDROID_APP_SHELL_ACTIONS = ("home",)
 # Volume is the shell's (PipeWire, one step per press, its own bar). In android mode the key is not
 # sent on, or Android also moves its own level and draws its own bar: a doubled step and two bars.
 ANDROID_SHELL_ACTIONS = ("vol_up", "vol_down", "mute")
@@ -477,9 +482,11 @@ class InputCore:
         if browser and self.mouse and action == "search":
             self.emitter.key("KEY_F11", value)
             return
-        if self.mode == "android" and action in ANDROID_SHELL_ACTIONS:
+        if self.mode in ANDROID_MODES and action in ANDROID_SHELL_ACTIONS:
             return                      # the shell sets the system volume; Android must not step it too
-        if (browser or self.mode == "android") and action == "back":
+        if self.mode == "android_app" and action in ANDROID_APP_SHELL_ACTIONS:
+            return                      # Home goes to Faction only; the app stays as it is behind it
+        if (browser or self.mode in ANDROID_MODES) and action == "back":
             self.emitter.key("KEY_BACK", value)
             return
         self.emitter.action(action, value)

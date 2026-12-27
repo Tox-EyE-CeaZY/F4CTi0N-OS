@@ -22,13 +22,15 @@ BROWSER_APPS = frozenset({"builtin:browser", "builtin:paramount"})
 ANDROID = "builtin:waydroid"      # inputd's "android" mode: pads pass through, Back is Android's Back
 
 
-def wanted(front_id: str | None, overlay_shown: bool) -> str:
+def wanted(front_id: str | None, overlay_shown: bool, android_app: bool = False) -> str:
+    """android_app: Android shows an app opened from its own Faction tile (not Android's home
+    screen), so Home stays Faction's ("android_app" mode) instead of also reaching Android."""
     if front_id is None or overlay_shown:
         return UI
     if front_id in BROWSER_APPS:
         return "browser"
     if front_id == ANDROID:
-        return "android"
+        return "android_app" if android_app else "android"
     return APP
 
 
@@ -58,8 +60,8 @@ class PadRouter:
                 self._set_touch(t)
         return t
 
-    def update(self, front_id: str | None, overlay_shown: bool) -> str:
-        m = wanted(front_id, overlay_shown)
+    def update(self, front_id: str | None, overlay_shown: bool, android_app: bool = False) -> str:
+        m = wanted(front_id, overlay_shown, android_app)
         if m != self.mode:
             self.mode = m
             self._set(m)

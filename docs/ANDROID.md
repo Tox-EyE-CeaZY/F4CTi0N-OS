@@ -39,6 +39,23 @@ opened this way goes straight back to Faction; the Android Apps tile keeps Andro
   apps installed while Android runs show up at once. Icons: `~/.local/share/waydroid/data/icons`.
 - Android's own parts (settings, launcher, Google services) are left out. Apps installed as
   F4CTi0N packages keep their package tile only.
+- An app opened from its own tile behaves as its own app, not as part of "Android":
+  - Home goes to Faction only. inputd runs in `android_app` mode there, so the key no longer reaches
+    Android too (it used to send Android to its launcher behind Faction, and coming back showed
+    Android's home screen before the app).
+  - Back on the app's first screen (or the app closing or crashing) returns to Faction's Home
+    instead of showing Android's launcher. The shell sees it in `faction-android-top` (written by
+    waydroid-setup) once the app itself has been on screen, and the app leaves open apps.
+  - Android's home screen never flashes by on the way in. Android already open: Faction's Opening
+    screen stays up while Android, still behind Faction, switches to the app, and its window comes
+    forward once the app is in front (`faction-android-top`), at most 8 s later. Android not running:
+    `waydroid-launch` keeps the window hidden through the boot the same way
+    (`FACTION_ANDROID_HIDE_BOOT=0` shows the boot instead).
+  - `android.apps_own = false` in the profile's settings goes back to the old behavior.
+  - Android still runs as one engine: pausing on Home pauses all of it, and Android itself may close
+    apps in the background when memory is low. Real per-app windows (Waydroid's multi-window mode)
+    can't be told apart by gamescope (every Android window gets the same app id from the container's
+    cgroup), so they would need an extra compositor in the image; not done.
 - `android-apps launch <package>` opens an app in a running Android.
 - Tiles use each app's Android TV banner (its own wide tile, `android:banner`) when it has one.
   `android-apps list` reads it from the installed APK (manifest, then resources.arsc, then the bitmap in
@@ -65,3 +82,15 @@ provider, so they can't be shown.
   `waydroid-launch app open <package> <id>` (cold). The id goes over `faction-recs/open-<uid>`, a FIFO
   owned by the profile; root opens only intents it read itself, and only into the app that published
   them (`am start`). An entry without a link opens its app.
+
+## Slimmed Android
+
+Once Android is ready, `waydroid-setup` switches off the parts of Android that Faction doesn't use,
+listed in `/usr/share/faction/waydroid/slim.conf` (`<flavor> <package>`): Google Assistant / voice
+search (about 200 MB, always running), the Chromecast receiver (phones can't reach it behind
+Waydroid's NAT) and the Google TV phone-remote service. It uses `pm disable-user`, so nothing is
+uninstalled. What it switched off is recorded in `/var/lib/waydroid/faction-slimmed`. A package whose
+line is removed is switched back on at the next start, and so is everything when
+`FACTION_ANDROID_SLIM=0` is set in `/etc/faction/waydroid.conf`. Play Store and Play services are never
+listed. Android's own launcher stays installed (Android needs a home app) but is never shown for
+apps opened from their tiles.

@@ -8,6 +8,8 @@ def test_wanted():
     assert wanted(None, True) == "dpad"
     assert wanted("builtin:waydroid", False) == "android"   # Android: pads through, Back = Android Back
     assert wanted("builtin:waydroid", True) == "dpad"
+    assert wanted("builtin:waydroid", False, android_app=True) == "android_app"   # app from its own tile
+    assert wanted("builtin:waydroid", True, android_app=True) == "dpad"
 
 
 def test_router_sends_only_changes():

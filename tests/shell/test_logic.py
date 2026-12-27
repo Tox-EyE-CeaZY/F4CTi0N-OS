@@ -1537,7 +1537,29 @@ def _android_shell(tmp_path, monkeypatch, tracked):
     monkeypatch.setattr(be, "_start", lambda argv: started.append(argv) or 4242)
     monkeypatch.setattr(sh.providers, "tracked", lambda key: tracked and key == "builtin:waydroid")
     monkeypatch.setattr(sh, "_via_gamescope", lambda key, name, argv: shown.append((key, argv)) or True)
+    monkeypatch.setattr(sh.providers, "android_thaw", lambda hold_s, cb: cb(True))
+    # The tile shows Android once the app is in front (waydroid-setup's top-app file); by default
+    # here it already is, and timers run at once.
+    top = tmp_path / "android-top"
+    top.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(be, "ANDROID_TOP_PKG", top)
+    sh._test_top = top
+    sh._test_timers = []
+
+    class Timer(be.QTimer):
+        @staticmethod
+        def singleShot(ms, fn):
+            sh._test_timers.append(fn)
+
+    monkeypatch.setattr(be, "QTimer", Timer)
     return sh, started, shown
+
+
+def _run_timers(sh, limit=200):
+    for _ in range(limit):
+        if not sh._test_timers:
+            return
+        sh._test_timers.pop(0)()
 
 
 def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
@@ -1550,20 +1572,45 @@ def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
 
 def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, monkeypatch):
     sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
-    import faction_shell.backend as be
-    thawed, timers = [], []
-    monkeypatch.setattr(sh, "_thaw_android", lambda: thawed.append(1))
-    monkeypatch.setattr(be.QTimer, "singleShot", lambda ms, fn: timers.append((ms, fn)))
+    opening = []
+    sh.launching.connect(opening.append)
+    sh._test_top.write_text("com.google.android.tvlauncher\n")      # Android's home screen behind Faction
     sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
-    # Android is woken and switched to the app first; the window comes forward after, so
-    # Android's old screen (its home) never flashes up.
-    assert thawed and shown == []
+    assert opening == ["Paramount+"]                       # Faction's Opening screen, not Android's home
     assert len(started) == 1 and started[0][0] == "sh"
     assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
     assert sh._android_direct
-    assert [ms for ms, _ in timers] == [be.ANDROID_SHOW_AFTER_MS]
-    timers[0][1]()
+    sh._test_timers.pop(0)()                               # still the launcher: keep waiting
+    assert shown == []
+    sh._test_top.write_text("com.cbs.ott\n")              # the app is on screen
+    _run_timers(sh)
     assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]
+
+
+def test_android_tile_shows_android_after_a_time_limit(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh._test_top.write_text("com.google.android.tvlauncher\n")
+    monkeypatch.setattr(sh, "ANDROID_SHOW_MAX_S", 0.0)
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # never stuck
+
+
+def test_back_on_opening_screen_keeps_android_hidden(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh._test_top.write_text("com.google.android.tvlauncher\n")
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh.cancelLaunch()
+    sh._test_top.write_text("com.cbs.ott\n")
+    _run_timers(sh)
+    assert shown == []
+
+
+def test_android_tile_old_way_when_turned_off(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh.settings._values["android.apps_own"] = False
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window first
+    assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
 
 
 def test_home_from_an_android_tile_app_goes_straight_to_faction(qapp, tmp_path, monkeypatch):
@@ -1681,3 +1728,37 @@ def test_android_apps_are_their_own_entries_in_open_apps(qapp, tmp_path, monkeyp
     assert quit_calls == []
     sh.quitApp("android:com.cbs.ott")
     assert quit_calls == ["builtin:waydroid"]
+
+
+def test_back_out_of_a_tile_opened_android_app_goes_to_faction_home(qapp, tmp_path, monkeypatch):
+    import faction_shell.backend as be
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    home, top = tmp_path / "android-home", tmp_path / "android-top"
+    monkeypatch.setattr(be, "ANDROID_HOME_PKG", home)
+    monkeypatch.setattr(be, "ANDROID_TOP_PKG", top)
+    went_home = []
+    monkeypatch.setattr(sh, "_go_home", lambda: went_home.append(True))
+    home.write_text("com.google.android.tvlauncher\n")
+    top.write_text("com.google.android.tvlauncher\n")
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh._android_back_out()                      # Android's launcher before the app came up: not a Back
+    assert went_home == [] and sh._android_direct
+    top.write_text("com.cbs.ott\n")
+    sh._android_back_out()                      # the app is on screen
+    assert went_home == []
+    top.write_text("com.google.android.tvlauncher\n")
+    sh._android_back_out()                      # Back on its first screen: the launcher would show
+    assert went_home == [True] and not sh._android_direct
+    assert "com.cbs.ott" not in sh._android_opened
+    sh._android_back_out()                      # once
+    assert went_home == [True]
+
+
+def test_back_out_ignores_missing_android_state(qapp, tmp_path, monkeypatch):
+    import faction_shell.backend as be
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    monkeypatch.setattr(be, "ANDROID_HOME_PKG", tmp_path / "nope-home")
+    monkeypatch.setattr(be, "ANDROID_TOP_PKG", tmp_path / "nope-top")
+    monkeypatch.setattr(sh, "_go_home", lambda: pytest.fail("went home without knowing what Android shows"))
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh._android_back_out()

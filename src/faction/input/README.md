@@ -16,7 +16,9 @@ keys on the uinput device **"F4CTi0N Remote"** (docs/REMOTE-API.md), plus `org.f
 
 ## Modes (`SetProfile`)
 `dpad` (default) · `pointer` (left stick / touch surface = mouse, right stick = scroll, select = click) ·
-`keyboard` (= dpad) · `gamepad` / `passthrough` (pads ungrabbed and not re-emitted so games get them; Guide still sends Home).
+`keyboard` (= dpad) · `gamepad` / `passthrough` (pads ungrabbed and not re-emitted so games get them; Guide still sends Home) ·
+`android` (as gamepad; Back = Android's KEY_BACK, volume keys stay the shell's) · `android_app` (an Android app opened from its own
+Faction tile: as `android`, and Home is Faction's only, so the app isn't sent to Android's launcher behind Faction).
 
 ## Mouse mode (any app, any screen)
 Action `mouse_mode` toggles it (defaults: hold Play/Pause on the Siri Remote, hold Back on the onn remote,
