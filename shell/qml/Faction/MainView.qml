@@ -45,6 +45,7 @@ FocusScope {
         onTabChosen: (i) => mv.tab = i
         onEnterPage: mv.pageItem.focusContent()
         onOpenQr: Nav.go("qr")
+        onOpenNotifications: Nav.go("notifications")
         onOpenProfile: Nav.go("settings", "profile")
     }
 
