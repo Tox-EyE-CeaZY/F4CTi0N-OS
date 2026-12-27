@@ -203,6 +203,16 @@ class Providers(QObject):
                 getattr(g, fn)()
         self.run(work, lambda _r: None)
 
+    def android_thaw(self, hold_s, cb):
+        """Wake a paused Android behind Faction (not shown), then cb(ok)."""
+        def work():
+            g = _module("faction.games")
+            if g is None or not hasattr(g, "thaw_android"):
+                return False
+            g.thaw_android(hold_s)
+            return True
+        self.run(work, lambda r: cb(bool(r)), pool=_launch_pool)
+
     def game_launch(self, game):
         def work():
             g = _module("faction.games")

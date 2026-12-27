@@ -327,3 +327,18 @@ def test_thawed_android_is_made_to_draw_again(tmp_path):
     assert spawned == []
     f.thaw("builtin:waydroid")
     assert spawned == [[freeze.ANDROID_APPS, "refresh"]]
+
+
+def test_android_woken_behind_faction_is_not_frozen_again_while_held():
+    t = [0.0]
+    s, fz = make(t)
+    opened(s, {"id": "builtin:waydroid", "title": "Android", "kind": "app"}, 300)
+    s.back_to_home()
+    t[0] = 10.0
+    fz.frozen["builtin:waydroid"] = (set(), True)
+    s.thaw_android(hold_s=13.0)            # an Android app's tile: switch it behind Faction, then show
+    assert not fz.frozen
+    t[0] = 20.0
+    s.freeze_tick()
+    assert not fz.frozen                   # still held
+    assert s.apps["builtin:waydroid"].bg_since == 23.0   # then the usual delay applies again

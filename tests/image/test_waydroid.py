@@ -560,13 +560,17 @@ def test_one_app_keeps_androids_window_hidden_until_the_app_is_open(tmp_path):
     stub = tmp_path / "bin"
     (stub / "xwininfo").write_text(f'#!/bin/bash\necho "xwininfo $*" >> "{calls}"\n{XWININFO}\n')
     tool = tmp_path / "android-apps"
-    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n')
+    # The app comes to the front a moment after it is asked for (waydroid-setup's top-app file).
+    tool.write_text(f'#!/bin/bash\necho "android-apps $*" >> "{calls}"\n'
+                    f'[ "$1" = launch ] && (sleep 0.6; echo "$2" > "$FACTION_WAYDROID_LIB/faction-android-top") &\n')
     tool.chmod(0o755)
     env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5",
                FACTION_ANDROID_HIDE_BOOT="1")
+    (Path(env["FACTION_WAYDROID_LIB"]) / "faction-android-top").write_text("org.lineageos.tv.launcher\n")
     assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
     log = [l for l in calls.read_text().splitlines() if l.startswith(("android-apps launch", "xprop"))]
     assert log[0] == "android-apps launch com.cbs.ott" and log[1].startswith("xprop -id 0x400003")
+    assert "com.cbs.ott on screen" in (tmp_path / "state/faction/waydroid.log").read_text()
 
 
 def test_full_android_ui_is_shown_at_once(tmp_path):
@@ -728,13 +732,14 @@ def test_an_entry_that_cant_be_opened_falls_back_to_its_app(tmp_path):
     assert "android-apps launch com.cbs.ott" in calls.read_text().splitlines()
 
 
-def test_one_app_shows_androids_window_at_once_by_default(tmp_path):
+def test_one_app_shows_androids_boot_when_hiding_is_off(tmp_path):
     env, calls = _boot_env(tmp_path, ready=True, cage="sleep 3")
     (tmp_path / "bin/xwininfo").write_text(f'#!/bin/bash\n{XWININFO}\n')
     tool = tmp_path / "android-apps"
     tool.write_text("#!/bin/bash\n")
     tool.chmod(0o755)
-    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5")
+    env.update(FACTION_ANDROID_APPS=str(tool), FACTION_ANDROID_APPS_FIRST_S="5", FACTION_WAYDROID_TAG_TRIES="5",
+               FACTION_ANDROID_HIDE_BOOT="0")
     assert subprocess.run(["bash", str(LAUNCH), "app", "launch", "com.cbs.ott"], env=env, timeout=20).returncode == 0
     lines = (tmp_path / "state/faction/waydroid.log").read_text()
     assert lines.index("tagged cage window") < lines.index("android booted")

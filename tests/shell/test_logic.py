@@ -1530,7 +1530,29 @@ def _android_shell(tmp_path, monkeypatch, tracked):
     monkeypatch.setattr(be, "_start", lambda argv: started.append(argv) or 4242)
     monkeypatch.setattr(sh.providers, "tracked", lambda key: tracked and key == "builtin:waydroid")
     monkeypatch.setattr(sh, "_via_gamescope", lambda key, name, argv: shown.append((key, argv)) or True)
+    monkeypatch.setattr(sh.providers, "android_thaw", lambda hold_s, cb: cb(True))
+    # The tile shows Android once the app is in front (waydroid-setup's top-app file); by default
+    # here it already is, and timers run at once.
+    top = tmp_path / "android-top"
+    top.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(be, "ANDROID_TOP_PKG", top)
+    sh._test_top = top
+    sh._test_timers = []
+
+    class Timer(be.QTimer):
+        @staticmethod
+        def singleShot(ms, fn):
+            sh._test_timers.append(fn)
+
+    monkeypatch.setattr(be, "QTimer", Timer)
     return sh, started, shown
+
+
+def _run_timers(sh, limit=200):
+    for _ in range(limit):
+        if not sh._test_timers:
+            return
+        sh._test_timers.pop(0)()
 
 
 def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
@@ -1543,11 +1565,45 @@ def test_android_tile_starts_android_with_that_app(qapp, tmp_path, monkeypatch):
 
 def test_android_tile_switches_a_running_android_to_that_app(qapp, tmp_path, monkeypatch):
     sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    opening = []
+    sh.launching.connect(opening.append)
+    sh._test_top.write_text("com.google.android.tvlauncher\n")      # Android's home screen behind Faction
     sh.launchApp("android:com.cbs.ott", "Paramount+")      # remote button / recents use the tile id
-    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window back first
+    assert opening == ["Paramount+"]                       # Faction's Opening screen, not Android's home
     assert len(started) == 1 and started[0][0] == "sh"
     assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
     assert sh._android_direct
+    sh._test_timers.pop(0)()                               # still the launcher: keep waiting
+    assert shown == []
+    sh._test_top.write_text("com.cbs.ott\n")              # the app is on screen
+    _run_timers(sh)
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]
+
+
+def test_android_tile_shows_android_after_a_time_limit(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh._test_top.write_text("com.google.android.tvlauncher\n")
+    monkeypatch.setattr(sh, "ANDROID_SHOW_MAX_S", 0.0)
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # never stuck
+
+
+def test_back_on_opening_screen_keeps_android_hidden(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh._test_top.write_text("com.google.android.tvlauncher\n")
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    sh.cancelLaunch()
+    sh._test_top.write_text("com.cbs.ott\n")
+    _run_timers(sh)
+    assert shown == []
+
+
+def test_android_tile_old_way_when_turned_off(qapp, tmp_path, monkeypatch):
+    sh, started, shown = _android_shell(tmp_path, monkeypatch, tracked=True)
+    sh.settings._values["android.apps_own"] = False
+    sh.launchAndroid("com.cbs.ott", "Paramount+")
+    assert shown == [("builtin:waydroid", ["/usr/libexec/faction/waydroid-launch"])]   # window first
+    assert started[0][3:5] == ["/usr/libexec/faction/android-apps", "com.cbs.ott"]
 
 
 def test_home_from_an_android_tile_app_goes_straight_to_faction(qapp, tmp_path, monkeypatch):

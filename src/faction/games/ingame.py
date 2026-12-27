@@ -752,10 +752,15 @@ class Session:
         except OSError:
             return []
 
-    def thaw_android(self) -> None:
+    def thaw_android(self, hold_s: float = 0.0) -> None:
         """Before anything new opens in Android (an Android app's own tile): a frozen container
-        would leave its launch hanging on binder."""
+        would leave its launch hanging on binder. hold_s: Android stays behind Faction meanwhile
+        (the shell switches it to the app before showing it), so keep the freezer off it that long."""
         with self._lock:
+            if hold_s > 0:
+                for app in self.apps.values():
+                    if app.id != self.front and self._is_android(app):
+                        app.bg_since = self._clock() + hold_s
             for app in list(self.apps.values()):
                 if self.freezer.is_frozen(app.id) and self._is_android(app):
                     self._thaw(app)

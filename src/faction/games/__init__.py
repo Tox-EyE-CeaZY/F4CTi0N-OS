@@ -119,5 +119,13 @@ def in_front() -> bool:
     return _running.session().in_front()
 
 
+def thaw_android(hold_s: float = 0.0) -> None:
+    """Wake a paused Android without showing it, and keep it awake behind Faction for hold_s
+    (an Android app's tile switches Android to the app before its window is shown)."""
+    s = _running.session()
+    if s.available():
+        s.thaw_android(hold_s)
+
+
 def front_id() -> str | None:
     return _running.session().front_id()

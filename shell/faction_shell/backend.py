@@ -2789,6 +2789,7 @@ class Shell(QObject):
         self._android_direct = False    # Android was opened from an app's own tile (launchAndroid)
         self._android_app = ""          # ... and which app (package)
         self._android_app_seen = False  # ... and it has been on screen since (_android_back_out)
+        self._android_show_seq = 0      # pending "show Android once the app is up" (launchAndroid)
         self._android_opened: list[str] = []   # apps opened from their tiles in this Android, newest first
         self._android_home_used = False        # Android itself (Android Apps tile) was opened too
         self._launch_icon = ""
@@ -3277,6 +3278,7 @@ class Shell(QObject):
         one that is still starting is stopped, or it would take over the screen a few seconds later."""
         key, was_open = self._pending_launch
         self._pending_launch = ("", True)
+        self._android_show_seq += 1             # an Android app being switched to: don't show it
         if not key or was_open:
             return
         pid = self._launches._started.pop(key, (0, 0))[0]
@@ -3443,21 +3445,68 @@ class Shell(QObject):
         self._android_app_seen = False      # _android_back_out: not on screen yet
         self._android_opened = [pkg] + [p for p in self._android_opened if p != pkg]
         if was_open:
-            # Window first, so Android is awake (unfrozen) when the app is asked for.
             log.info("android tile %s: Android is open, switching it to the app", pkg)
-            self._via_gamescope(key, name, [WAYDROID_LAUNCH])
-            # Output into the Android log, next to the launcher's, for captures.
-            logf = str(_XDG_STATE / "faction" / "waydroid.log")
-            if entry:    # one Watch Next / app-row entry (android-recs)
-                _start(["sh", "-c", 'exec >>"$3" 2>&1; echo "=== $(date -Is) home: $0 open $1"; exec "$0" open "$1" "$2"',
-                        ANDROID_RECS_TOOL, entry, pkg, logf])
-            else:
-                _start(["sh", "-c", 'exec >>"$2" 2>&1; echo "=== $(date -Is) tile: $0 launch $1"; exec "$0" launch "$1"',
-                        ANDROID_APPS_TOOL, pkg, logf])
+            if self.settings._values.get("android.apps_own") is False:
+                # Old way: window first (that also wakes Android), then the app; Android's home
+                # screen or the last app shows until it switches.
+                self._via_gamescope(key, name, [WAYDROID_LAUNCH])
+                self._android_switch(pkg, entry)
+                return
+            # Faction's Opening screen stays up while Android, still behind it, switches to the app;
+            # the window comes forward once the app is on screen (never Android's home screen).
+            self._android_show_seq += 1
+            seq = self._android_show_seq
+            self.launching.emit(name)
+            self.providers.android_thaw(self.ANDROID_SHOW_MAX_S + 5,
+                                        lambda _ok: self._android_switch_then_show(seq, key, name, pkg, entry))
             return
         log.info("android tile %s: starting Android with it", pkg)
         argv = [WAYDROID_LAUNCH, "app", "open", pkg, entry] if entry else [WAYDROID_LAUNCH, "app", "launch", pkg]
         self._launch_builtin("waydroid", {"name": name}, [argv])
+
+    ANDROID_SHOW_MAX_S = 8.0        # show Android's window by then even if the app never came up
+    ANDROID_SHOW_POLL_MS = 150
+    ANDROID_SHOW_SETTLE_MS = 250    # the app reports resumed a moment before its first frame
+
+    def _android_switch(self, pkg, entry=""):
+        """Ask the running Android for the app (or one Watch Next / app-row entry of it).
+        Output goes into the Android log, next to the launcher's, for captures."""
+        logf = str(_XDG_STATE / "faction" / "waydroid.log")
+        if entry:    # one Watch Next / app-row entry (android-recs)
+            _start(["sh", "-c", 'exec >>"$3" 2>&1; echo "=== $(date -Is) home: $0 open $1"; exec "$0" open "$1" "$2"',
+                    ANDROID_RECS_TOOL, entry, pkg, logf])
+        else:
+            _start(["sh", "-c", 'exec >>"$2" 2>&1; echo "=== $(date -Is) tile: $0 launch $1"; exec "$0" launch "$1"',
+                    ANDROID_APPS_TOOL, pkg, logf])
+
+    def _android_switch_then_show(self, seq, key, name, pkg, entry):
+        if seq != self._android_show_seq:
+            return
+        self._android_switch(pkg, entry)
+        deadline = time.monotonic() + self.ANDROID_SHOW_MAX_S
+        self._android_show_poll(seq, key, name, pkg, deadline)
+
+    def _android_show_poll(self, seq, key, name, pkg, deadline):
+        if seq != self._android_show_seq:
+            return                          # cancelled (Back on the Opening screen) or another tile
+        try:
+            top = ANDROID_TOP_PKG.read_text().strip()
+        except OSError:
+            top = ""
+        if top == pkg:
+            QTimer.singleShot(self.ANDROID_SHOW_SETTLE_MS, lambda: self._android_show(seq, key, name, pkg, "on screen"))
+        elif time.monotonic() >= deadline:
+            self._android_show(seq, key, name, pkg, f"not seen after {self.ANDROID_SHOW_MAX_S:.0f} s (top {top or '?'})")
+        else:
+            QTimer.singleShot(self.ANDROID_SHOW_POLL_MS,
+                              lambda: self._android_show_poll(seq, key, name, pkg, deadline))
+
+    def _android_show(self, seq, key, name, pkg, why):
+        if seq != self._android_show_seq:
+            return
+        self._android_show_seq += 1
+        log.info("android tile %s: %s, showing Android", pkg, why)
+        self._via_gamescope(key, name, [WAYDROID_LAUNCH])
 
     def _launch_builtin(self, bid, item, cmds):
         name = item.get("name", bid)
