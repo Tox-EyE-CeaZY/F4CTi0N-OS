@@ -82,3 +82,15 @@ provider, so they can't be shown.
   `waydroid-launch app open <package> <id>` (cold). The id goes over `faction-recs/open-<uid>`, a FIFO
   owned by the profile; root opens only intents it read itself, and only into the app that published
   them (`am start`). An entry without a link opens its app.
+
+## Slimmed Android
+
+Once Android is ready, `waydroid-setup` switches off the parts of Android that Faction doesn't use,
+listed in `/usr/share/faction/waydroid/slim.conf` (`<flavor> <package>`): Google Assistant / voice
+search (about 200 MB, always running), the Chromecast receiver (phones can't reach it behind
+Waydroid's NAT) and the Google TV phone-remote service. It uses `pm disable-user`, so nothing is
+uninstalled. What it switched off is recorded in `/var/lib/waydroid/faction-slimmed`. A package whose
+line is removed is switched back on at the next start, and so is everything when
+`FACTION_ANDROID_SLIM=0` is set in `/etc/faction/waydroid.conf`. Play Store and Play services are never
+listed. Android's own launcher stays installed (Android needs a home app) but is never shown for
+apps opened from their tiles.

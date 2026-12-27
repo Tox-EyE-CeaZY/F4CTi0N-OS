@@ -755,3 +755,51 @@ def test_android_recs_control_requests_are_narrow(tmp_path):
     assert m.control("stop:com.cbs.ott") == ["am", "force-stop", "com.cbs.ott"]
     for bad in ("stop:android", "stop:com.android.systemui", "stop:x; reboot", "stop:", "stop:com..x", "reboot"):
         assert m.control(bad) is None, bad
+
+
+def _run_slim(tmp_path, rules, enabled, slim="1"):
+    """Run waydroid-setup's slim() alone against a fake Android whose enabled packages are a file."""
+    import re as _re
+    body = _re.search(r"^slim\(\) \{.*?^\}\n", SETUP.read_text(), _re.S | _re.M).group(0)
+    lib = tmp_path / "lib"
+    lib.mkdir(exist_ok=True)
+    (lib / "faction-flavor").write_text("tv\n")
+    en = tmp_path / "enabled"
+    if not en.exists():
+        en.write_text("".join(p + "\n" for p in enabled))
+    conf = tmp_path / "slim.conf"
+    conf.write_text(rules)
+    bindir = tmp_path / "slimbin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "waydroid").write_text(
+        f'#!/bin/bash\nshift 3; case "$1 $2" in '
+        f'"list packages") grep -qx "$4" "{en}" && echo "package:$4";; '
+        f'"disable-user --user") grep -vx "$4" "{en}" > "{en}.n"; mv "{en}.n" "{en}";; '
+        f'"enable "*) echo "$2" >> "{en}";; esac; exit 0\n')
+    (bindir / "waydroid").chmod(0o755)
+    script = f'PATH="{bindir}:$PATH"; LIB="{lib}"; MARK="$LIB/faction-flavor"; FACTION_SLIM_CONF="{conf}"; ' \
+             f'FACTION_ANDROID_SLIM={slim}\n' + body + "slim\n"
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return set(en.read_text().split()), set((lib / "faction-slimmed").read_text().split())
+
+
+def test_slim_switches_listed_android_parts_off_and_back_on(tmp_path):
+    rules = ("# comment\ntv com.google.android.katniss\ntablet com.only.tablet\n* com.google.android.apps.mediashell\n"
+             "tv not-a-package;rm\ntv com.not.installed\n")
+    apps = ["com.google.android.katniss", "com.google.android.apps.mediashell", "com.android.vending", "com.cbs.ott"]
+    enabled, slimmed = _run_slim(tmp_path, rules, apps)
+    assert enabled == {"com.android.vending", "com.cbs.ott"}          # Play Store and apps untouched
+    assert slimmed == {"com.google.android.katniss", "com.google.android.apps.mediashell"}
+    enabled, slimmed = _run_slim(tmp_path, rules, apps)                # next start: still off, still ours
+    assert slimmed == {"com.google.android.katniss", "com.google.android.apps.mediashell"}
+    enabled, slimmed = _run_slim(tmp_path, "tv com.google.android.katniss\n", apps)   # line removed
+    assert "com.google.android.apps.mediashell" in enabled and slimmed == {"com.google.android.katniss"}
+    enabled, slimmed = _run_slim(tmp_path, "tv com.google.android.katniss\n", apps, slim="0")   # turned off
+    assert "com.google.android.katniss" in enabled and slimmed == set()
+
+
+def test_slim_conf_never_lists_play_store_or_services():
+    conf = (FILES / "usr/share/faction/waydroid/slim.conf").read_text()
+    pkgs = [l.split()[1] for l in conf.splitlines() if l.strip() and not l.startswith("#")]
+    assert pkgs and not {"com.android.vending", "com.google.android.gms", "com.google.android.gsf"} & set(pkgs)

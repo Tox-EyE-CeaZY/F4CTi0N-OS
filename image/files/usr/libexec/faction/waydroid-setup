@@ -233,6 +233,43 @@ top_watch() {
       pin_volume &
     done
 }
+# Android, slimmed: packages listed in slim.conf (Assistant, Cast receiver...) are switched off with
+# `pm disable-user` once Android is ready; nothing is uninstalled. What this switched off is kept in
+# $LIB/faction-slimmed, so a package whose line goes away (or everything, with FACTION_ANDROID_SLIM=0)
+# is switched back on at the next start. Each profile's Android has its own data, so this runs per start.
+slim() {
+  local rules=${FACTION_SLIM_CONF:-/usr/share/faction/waydroid/slim.conf} done="$LIB/faction-slimmed"
+  local flavor=tablet want=() had=() pkg f p keep
+  [ -s "$MARK" ] && flavor=$(tr -dc 'a-z' < "$MARK")
+  if [ "${FACTION_ANDROID_SLIM:-1}" = 1 ] && [ -r "$rules" ]; then
+    while read -r f p _; do
+      case "$f" in ''|\#*) continue ;; esac
+      [ "$f" = "*" ] || [ "$f" = "$flavor" ] || continue
+      [[ "$p" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] && want+=("$p")
+    done < "$rules"
+  fi
+  [ -r "$done" ] && mapfile -t had < "$done"
+  for pkg in "${had[@]}"; do
+    keep=0
+    for p in "${want[@]}"; do [ "$p" = "$pkg" ] && keep=1; done
+    if [ "$keep" = 0 ] && [[ "$pkg" =~ ^[A-Za-z0-9_.]+$ ]]; then
+      timeout 20 waydroid shell -- pm enable "$pkg" >/dev/null 2>&1 && echo "Android: switched $pkg back on"
+    fi
+  done
+  : > "$done.tmp"
+  for pkg in "${want[@]}"; do
+    # Not enabled: either switched off by an earlier start (still ours to switch back) or not installed.
+    if ! timeout 20 waydroid shell -- pm list packages -e "$pkg" 2>/dev/null | tr -d '\r' | grep -qx "package:$pkg"; then
+      printf '%s\n' "${had[@]}" | grep -qx "$pkg" && printf '%s\n' "$pkg" >> "$done.tmp"
+      continue
+    fi
+    if timeout 20 waydroid shell -- pm disable-user --user 0 "$pkg" >/dev/null 2>&1; then
+      echo "Android: switched off $pkg (slim.conf)"
+      printf '%s\n' "$pkg" >> "$done.tmp"
+    fi
+  done
+  mv -f "$done.tmp" "$done"
+}
 # Each step after ready can be turned off in /etc/faction/waydroid.conf (1 = on, 0 = off).
 FACTION_ANDROID_PADS=${FACTION_ANDROID_PADS:-1}
 FACTION_ANDROID_TOP=${FACTION_ANDROID_TOP:-1}
@@ -243,6 +280,7 @@ android_watch() {
   rm -f "$LIB/faction-android-home" "$LIB/faction-android-top"
   wait_ready || return
   pin_volume
+  slim
   [ "$FACTION_ANDROID_PADS" = 1 ] && pads_to_android
   [ "$FACTION_ANDROID_TOP" = 1 ] && top_watch &
   [ "$FACTION_ANDROID_RECS" = 1 ] && [ -x "$RECS_TOOL" ] && "$RECS_TOOL" watch &
